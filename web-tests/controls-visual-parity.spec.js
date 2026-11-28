@@ -27,15 +27,14 @@ const stored = (page) => page.evaluate(() => localStorage.getItem('reading-plan-
 const near = (actual, expected) => expect(Math.abs(actual - expected)).toBeLessThan(1 / 3);
 const capture = (page, info, name) => page.screenshot({ path: info.outputPath(`${name}.png`) });
 
-test('Books and Charts popup bounds follow native heading and label line boxes', async ({ page }) => {
+test('Charts popup bounds follow native heading and label line boxes', async ({ page }) => {
   const before = await stored(page);
   // Accepted native-control crop: 360x732 CSS px, 48dp rows.
   for (const [screen, selector, bounds] of [
-    ['Books', '#screen-books', { x: 24, y: 167 + 1 / 3, width: 312, height: 144 }],
     ['Charts', '#screen-charts', { x: 0, y: 148 + 1 / 3, width: 360, height: 96 }],
   ]) {
     await tab(page, screen);
-    const combo = page.locator(selector).getByRole('combobox', { name: screen === 'Books' ? 'Format' : 'Book', exact: true });
+    const combo = page.locator(selector).getByRole('combobox', { name: 'Book', exact: true });
     await combo.click();
     const popup = page.getByRole('listbox');
     const box = await popup.boundingBox();

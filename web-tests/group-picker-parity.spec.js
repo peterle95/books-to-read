@@ -3,8 +3,9 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
+const { arrange } = require('./books-helper');
 
-test('Books simultaneous picker replaces overlaps, isolates formats and preserves drafts and history', async ({ page }) => {
+test('Books Arrange links neighbours, splits and clears groups per format and survives export', async ({ page }) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'group-picker-'));
   const names = ['plan.json', 'books.json', 'sessions.json', 'manifest.json'];
   try {
@@ -29,49 +30,28 @@ write_json_bundle(sys.argv[1], sections, date(2030,1,1), date(2030,3,31), 'Quart
     await page.getByRole('button', { name: 'Books', exact: true }).click();
     const raw = () => page.evaluate(() => localStorage.getItem(bundleKey));
     const snapshot = () => page.evaluate(() => readBundleFiles());
-    const dialog = page.locator('#book-group-dialog');
-    const trigger = page.getByRole('button', { name: 'Select simultaneous books', exact: true });
-    const save = () => dialog.getByRole('button', { name: 'Apply', exact: true }).click();
-    const choose = async (titles) => {
-      for (const checkbox of await dialog.getByRole('checkbox').all()) await checkbox.uncheck();
-      for (const title of titles) await dialog.getByRole('checkbox', { name: `${title.charCodeAt(0) - 64}. ${title}`, exact: true }).check();
-    };
     const groups = async () => (await snapshot()).books.sections[0].simultaneous_groups;
-    await page.locator('#open-book-picker').click();
-    await page.getByRole('radio', { name: '2. B', exact: true }).click();
-    await page.locator('#book-title').fill('Unsaved title');
-    await page.locator('#book-from').fill('3');
-    await page.locator('#book-to').fill('33');
-    const draft = async () => page.locator('#book-form input').evaluateAll((inputs) => inputs.map((input) => input.value));
-    const beforeDraft = await draft(), before = await snapshot(), beforeRaw = await raw();
-    await trigger.click();
-    await expect(dialog.getByRole('checkbox')).toHaveCount(6);
-    await expect(dialog.getByRole('checkbox', { name: '1. A', exact: true })).toBeChecked();
-    await expect(dialog.getByRole('checkbox', { name: '2. B', exact: true })).toBeChecked();
-    await expect(dialog.getByRole('checkbox', { name: '3. C', exact: true })).not.toBeChecked();
-    await choose(['B', 'C']);
-    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-    expect(await raw()).toBe(beforeRaw);
-    expect(await draft()).toEqual(beforeDraft);
-    await expect(trigger).toBeFocused();
-    await trigger.click();
-    await page.keyboard.press('Escape');
-    expect(await raw()).toBe(beforeRaw);
-    await expect(trigger).toBeFocused();
-    await trigger.click();
-    await choose(['B']);
-    await save();
-    await expect(page.locator('#book-group-status')).toContainText('at least two');
-    expect(await raw()).toBe(beforeRaw);
-    await choose(['A', 'C']);
-    await save();
-    await expect(page.locator('#book-group-status')).toContainText('consecutive');
-    expect(await raw()).toBe(beforeRaw);
-    expect(await draft()).toEqual(beforeDraft);
-    await choose(['B', 'C']);
-    await save();
-    await expect(dialog).not.toBeVisible();
-    expect(await groups()).toEqual([['e', 'f'], ['b', 'c']]);
+    const physical = await arrange(page, 'Physical books');
+    const link = (first, second) => physical.getByRole('button', { name: `Read ${first} and ${second} together`, exact: true });
+    for (const [first, second, linked] of [['A', 'B', true], ['B', 'C', false], ['C', 'D', true], ['D', 'E', false], ['E', 'F', true]]) {
+      await expect(link(first, second)).toHaveAttribute('aria-pressed', String(linked));
+    }
+    // An insert point inside a group would split it, so only group edges offer one.
+    await expect(physical.getByRole('button', { name: 'Insert before B', exact: true })).toHaveCount(0);
+    await expect(physical.getByRole('button', { name: 'Insert before C', exact: true })).toHaveCount(1);
+    const before = await snapshot();
+    await link('A', 'B').click();
+    await expect(link('A', 'B')).toHaveAttribute('aria-pressed', 'false');
+    await expect(link('A', 'B')).toBeFocused();
+    expect(await groups()).toEqual([['c', 'd'], ['e', 'f']]);
+    // Linking a book to a group joins that group.
+    await link('B', 'C').click();
+    await expect(link('B', 'C')).toHaveAttribute('aria-pressed', 'true');
+    expect((await groups()).map((group) => group.join())).toEqual(expect.arrayContaining(['b,c,d', 'e,f']));
+    // Unlinking inside a group splits it, dropping a lone book.
+    await link('C', 'D').click();
+    await expect(link('C', 'D')).toHaveAttribute('aria-pressed', 'false');
+    expect((await groups()).map((group) => group.join()).sort()).toEqual(['b,c', 'e,f']);
     const after = await snapshot();
     const withoutBaselines = (section) => section.books.map(({ baseline_schedule, ...book }) => book);
     expect(withoutBaselines(after.books.sections[0])).toEqual(withoutBaselines(before.books.sections[0]));
@@ -83,40 +63,31 @@ write_json_bundle(sys.argv[1], sections, date(2030,1,1), date(2030,3,31), 'Quart
     expect(after.books.sections.slice(1)).toEqual(before.books.sections.slice(1));
     expect(after.encoded['sessions.json']).toBe(before.encoded['sessions.json']);
     expect(after.encoded['plan.json']).toBe(before.encoded['plan.json']);
-    expect(await draft()).toEqual(beforeDraft);
-    await trigger.click();
-    await expect(dialog.getByRole('checkbox', { name: '1. A', exact: true })).not.toBeChecked();
-    await expect(dialog.getByRole('checkbox', { name: '2. B', exact: true })).toBeChecked();
-    await choose([]);
-    await save();
-    await expect(dialog).not.toBeVisible();
-    expect(await groups()).toEqual([['e', 'f']]);
-    await trigger.click();
-    await expect(dialog.locator('input:checked')).toHaveCount(0);
-    await choose(['D', 'E', 'F']);
-    await save();
-    await expect(dialog).not.toBeVisible();
-    expect(await groups()).toEqual([['d', 'e', 'f']]);
-    // A changed bundle must never apply an old selection to mutable indexes.
-    await trigger.click();
+    // A changed bundle must never apply a link offered for the old list.
     await page.evaluate(() => localStorage.setItem(bundleKey, localStorage.getItem(bundleKey) + ' '));
     const changedRaw = await raw();
-    await save();
-    await expect(page.locator('#book-group-status')).toContainText('plan changed');
+    await link('D', 'E').click();
+    await expect(page.getByTestId('editor-status')).toContainText('plan changed');
     expect(await raw()).toBe(changedRaw);
-    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-    await page.getByRole('button', { name: 'Cancel book edit' }).click();
-    await page.getByRole('combobox', { name: 'Format', exact: true }).click();
-    await page.getByRole('option', { name: 'Digital books', exact: true }).click();
-    await trigger.click();
-    await expect(dialog.getByRole('checkbox')).toHaveCount(2);
-    await expect(dialog.locator('input:checked')).toHaveCount(0);
-    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-    await page.locator('#open-book-picker').click();
-    await page.getByRole('radio', { name: '1. Digital A', exact: true }).click();
-    await trigger.click();
-    await expect(dialog.locator('input:checked')).toHaveCount(2);
-    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await page.evaluate(() => window.renderEditor());
+    const clear = physical.getByRole('button', { name: 'Clear groups', exact: true });
+    await clear.click();
+    await expect(page.getByTestId('editor-status')).toBeEmpty();
+    expect(await groups()).toEqual([]);
+    await expect(clear).toBeDisabled();
+    for (const [first, second] of [['A', 'B'], ['B', 'C'], ['E', 'F']]) await expect(link(first, second)).toHaveAttribute('aria-pressed', 'false');
+    await link('D', 'E').click();
+    await link('E', 'F').click();
+    await expect(link('E', 'F')).toHaveAttribute('aria-pressed', 'true');
+    expect(await groups()).toEqual([['d', 'e', 'f']]);
+    // Each format keeps its own groups.
+    const digital = await arrange(page, 'Digital books');
+    await expect(physical.getByRole('button', { name: 'Arrange Physical books', exact: true })).toBeVisible();
+    await expect(digital.getByRole('button', { name: 'Read Digital A and Digital B together', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await digital.getByRole('button', { name: 'Done arranging Digital books', exact: true }).click();
+    await expect(physical.locator('.books-node.multi .books-card .t')).toHaveText(['D', 'E', 'F']);
+    await expect(physical.locator('.books-node.multi .books-together')).toHaveText('Read together');
+    await expect(digital.locator('.books-node.multi .books-card .t')).toHaveText(['Digital A', 'Digital B']);
     const final = await snapshot();
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     const downloading = page.waitForEvent('download');

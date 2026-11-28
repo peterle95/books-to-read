@@ -1,0 +1,775 @@
+<!doctype html>
+<!-- Throwaway prototype. Question: how should the Books tab look so it doesn't need stacked buttons and long scrolling?
+     Three variants, switchable via ?variant=A|B|C, each shown in a phone and a desktop frame (?view=phone|desktop|both).
+     All data is in memory; reload resets it. Not wired to the real app. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Books tab prototype</title>
+<style>
+  :root{
+    --bg:#f1e4d4;--surface:#fff8f0;--soft:#f7ecdf;--line:#dcc3aa;--ink:#3a241a;--muted:#7a5d4c;
+    --accent:#b56b3c;--accent-d:#8a4a24;--green:#3d6b4f;--danger:#a3392a;--track:#ead6c2;
+    --page:#e4ded7;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--page);color:#222;font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  /* ---------- prototype chrome (not part of the design) ---------- */
+  .proto-top{display:flex;flex-wrap:wrap;gap:10px 20px;align-items:center;justify-content:space-between;padding:12px 16px;background:#1f1f1f;color:#eee}
+  .proto-top strong{font-size:15px}
+  .proto-top span{color:#aaa;margin-left:8px}
+  .viewtoggle{display:flex;gap:4px;background:#333;border-radius:999px;padding:3px}
+  .viewtoggle button{border:0;background:transparent;color:#ddd;border-radius:999px;padding:6px 14px;font:inherit;cursor:pointer}
+  .viewtoggle [aria-pressed=true]{background:#fff;color:#111}
+  .proto-desc{max-width:1100px;margin:14px auto 0;padding:0 16px;color:#333}
+  .proto-desc b{font-size:15px}
+  .proto-desc ul{margin:6px 0 0;padding-left:18px}
+  #stage{display:flex;flex-wrap:wrap;gap:24px;justify-content:center;align-items:flex-start;padding:18px 16px 110px}
+  .dwrap{display:flex;flex-direction:column;gap:6px;align-items:center}
+  .dlabel{font-size:12px;color:#555;letter-spacing:.04em;text-transform:uppercase}
+  .dbox{position:relative}
+  .device{position:absolute;top:0;left:0;transform-origin:top left;background:#151515;box-shadow:0 14px 40px #0003}
+  .device.phone{width:410px;height:860px;padding:10px;border-radius:40px}
+  .device.phone .app{border-radius:30px}
+  .device.desktop{width:1282px;height:842px;border-radius:12px;padding:0 1px 1px}
+  .device.desktop .browserbar{height:40px;display:flex;align-items:center;gap:7px;padding:0 14px}
+  .device.desktop .browserbar i{width:11px;height:11px;border-radius:50%;background:#555}
+  .device.desktop .browserbar span{margin-left:16px;flex:1;max-width:460px;background:#2c2c2c;color:#999;border-radius:7px;padding:4px 12px;font-size:12px}
+  .device.desktop .app{height:800px;border-radius:0 0 11px 11px}
+  .switcher{position:fixed;z-index:100;bottom:max(12px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:6px;padding:5px;background:#111;color:#fff;border-radius:999px;box-shadow:0 8px 24px #0005;max-width:calc(100% - 16px)}
+  .switcher button{border:0;border-radius:999px;background:#333;color:#fff;min-width:42px;height:38px;font:inherit;cursor:pointer;padding:0 12px}
+  .switcher button:hover{background:#4a4a4a}
+  .switcher output{min-width:13rem;text-align:center;font-size:13px}
+  #statepanel{position:fixed;z-index:99;right:12px;bottom:66px;width:min(420px,calc(100% - 24px));max-height:55vh;overflow:auto;margin:0;background:#111;color:#cfe;font:12px/1.5 ui-monospace,Consolas,monospace;padding:12px 14px;border-radius:12px;white-space:pre-wrap}
+
+  /* ---------- the app frame (shared chrome of the real app) ---------- */
+  .app{position:relative;width:100%;height:800px;background:var(--bg);color:var(--ink);overflow:hidden;display:flex;flex-direction:column;container:app/inline-size;font:15px/1.4 Roboto,system-ui,sans-serif}
+  .app *{-webkit-tap-highlight-color:transparent}
+  .app-header{display:flex;align-items:center;justify-content:space-between;padding:14px 18px 6px;flex:none}
+  .app-header h1{margin:0;font-size:22px}
+  .scroll{flex:1;overflow:auto;padding:4px 16px 100px;scrollbar-width:thin}
+  .tabbar{position:absolute;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(4,1fr);gap:8px;padding:8px 12px 12px;background:var(--bg);border-top:1px solid var(--line);z-index:5}
+  .tabbar span{display:grid;place-items:center;height:42px;border-radius:999px;border:1px solid var(--line);background:var(--surface);font-size:14px}
+  .tabbar span.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+  .app h2{margin:0;font-size:26px;letter-spacing:-.01em}
+  .app h3{margin:0;font-size:16px}
+  .app button{font:inherit;color:inherit;border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:8px 14px;min-height:40px;cursor:pointer}
+  .app button:hover{border-color:var(--accent)}
+  .app button.primary{background:var(--accent);border-color:var(--accent-d);color:#fff}
+  .app button.danger{color:var(--danger)}
+  .app button.ghost{background:transparent}
+  .app button.icon-btn{width:40px;padding:0;display:inline-grid;place-items:center;font-size:18px}
+  .app button.link{border:0;background:none;padding:0;min-height:0;color:var(--accent-d);text-decoration:underline;font-size:13px}
+  .app input,.app select{font:inherit;color:var(--ink);width:100%;min-height:42px;border:1px solid var(--line);background:var(--surface);border-radius:12px;padding:8px 12px}
+  .app input:focus,.app select:focus,.app button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+  .muted{color:var(--muted)}
+  .bar{display:block;height:5px;border-radius:9px;background:var(--track);overflow:hidden}
+  .bar i{display:block;height:100%;background:var(--green);border-radius:9px}
+  .seg{display:grid;grid-template-columns:repeat(3,1fr);gap:3px;padding:3px;background:var(--soft);border:1px solid var(--line);border-radius:999px}
+  .app .seg button{border:0;background:transparent;min-height:36px;padding:4px 6px}
+  .app .seg button[aria-pressed=true]{background:var(--ink);color:#fff}
+  .count{font-size:.8em;opacity:.7;margin-left:5px}
+  .gchip{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:#fff;background:var(--g);border-radius:999px;padding:2px 8px;white-space:nowrap}
+  .app .gchip button{border:0;background:none;color:#fff;min-height:0;padding:0 0 0 2px;font-size:13px}
+  .form{display:grid;gap:12px}
+  .pair{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .fld{display:grid;gap:4px;font-size:13px;color:var(--muted);align-content:start}
+  .fld small{font-size:12px}
+  .scrim{position:absolute;inset:0;background:#2a180f66;z-index:15}
+  .toast{position:absolute;left:50%;bottom:86px;transform:translateX(-50%);z-index:60;display:flex;align-items:center;gap:12px;background:var(--ink);color:#fff;border-radius:999px;padding:8px 16px;font-size:14px;white-space:nowrap;box-shadow:0 6px 18px #0003}
+  .app .toast button{border:0;background:none;color:#ffd2a8;min-height:0;padding:0;font-weight:600}
+  .actbar{position:absolute;left:12px;right:12px;bottom:76px;z-index:30;display:flex;align-items:center;gap:6px;flex-wrap:wrap;background:var(--ink);color:#fff;border-radius:22px;padding:8px 8px 8px 16px;box-shadow:0 8px 22px #0004}
+  .actbar .lbl{flex:1;min-width:6rem;font-size:14px}
+  .app .actbar button{background:#5a3f31;border-color:#5a3f31;color:#fff;min-height:36px;padding:6px 12px}
+  .app .actbar button.primary{background:var(--accent);border-color:var(--accent)}
+  .app .actbar button.danger{color:#ffb4a6}
+  .app .actbar button:disabled{opacity:.4;cursor:default}
+  @container app (min-width:760px){
+    .tabbar{left:50%;right:auto;width:460px;transform:translateX(-50%);bottom:14px;border:1px solid var(--line);border-radius:26px;padding:6px}
+    .scroll{padding:8px 32px 100px}
+    .toast{bottom:84px}
+    .actbar{left:50%;right:auto;transform:translateX(-50%);width:max-content;max-width:calc(100% - 64px);bottom:80px}
+  }
+
+  /* ---------- Variant A: list + edit sheet / side panel ---------- */
+  .va-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:4px 0 12px}
+  .va-head .right{display:flex;gap:8px;position:relative}
+  .va-add-desk{display:none}
+  .menu{position:absolute;right:0;top:46px;z-index:25;display:grid;min-width:250px;background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:6px;box-shadow:0 10px 26px #0002}
+  .app .menu button{border:0;border-radius:10px;text-align:left;background:transparent}
+  .app .menu button:hover{background:var(--soft)}
+  .va-today{margin:12px 0;border:1px solid var(--line);border-radius:16px;background:var(--soft)}
+  .app .va-today>button{width:100%;display:flex;justify-content:space-between;align-items:center;border:0;background:transparent;border-radius:16px;text-align:left;min-height:46px}
+  .va-today ul{list-style:none;margin:0;padding:0 14px 10px;display:grid;gap:6px}
+  .va-today li{display:flex;justify-content:space-between;gap:8px;font-size:14px}
+  .va-list{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+  .app .va-row{width:100%;display:grid;grid-template-columns:26px minmax(0,1fr) auto;gap:10px;align-items:center;text-align:left;border-radius:16px;padding:10px 12px;background:var(--surface)}
+  .app .va-row.sel{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+  .va-row.g{border-left:5px solid var(--g)}
+  .va-row .num{font-size:13px;color:var(--muted);text-align:center}
+  .va-row .ck{width:22px;height:22px;border-radius:6px;border:2px solid var(--line);display:grid;place-items:center;font-size:13px;color:#fff}
+  .va-row .ck.on{background:var(--accent);border-color:var(--accent)}
+  .va-row .body{display:grid;gap:4px;min-width:0}
+  .va-row .t{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .va-row .meta{font-size:12.5px;color:var(--muted)}
+  .va-row .chev{color:var(--muted);font-size:20px}
+  .va-together{font-size:11.5px;font-weight:600;color:var(--g);margin:6px 0 -2px 6px}
+  .va-done{margin-top:12px}
+  .va-done li{opacity:.65}
+  .va-panel{display:none}
+  .va-panel.open{display:flex;flex-direction:column;gap:12px;position:absolute;left:0;right:0;bottom:0;max-height:90%;overflow:auto;z-index:20;background:var(--surface);border-radius:24px 24px 0 0;padding:8px 16px 16px;box-shadow:0 -10px 30px #0003}
+  .va-panel .handle{width:40px;height:4px;border-radius:4px;background:var(--line);margin:2px auto 4px}
+  .va-panel .ph{display:flex;align-items:center;justify-content:space-between}
+  .va-panel .progress{display:grid;gap:5px;font-size:13px;color:var(--muted)}
+  .va-quiet{display:flex;gap:6px;flex-wrap:wrap}
+  .app .va-quiet button{min-height:36px;padding:5px 12px;font-size:14px}
+  .app .va-panel .primary{width:100%;min-height:46px}
+  .va-empty{display:grid;gap:12px;place-items:center;text-align:center;color:var(--muted);padding:40px 12px;margin:auto}
+  .va-gnote{font-size:13px;color:var(--muted);background:var(--soft);border-radius:12px;padding:8px 12px;margin:0}
+  .fab{position:absolute;right:16px;bottom:82px;z-index:10;box-shadow:0 8px 20px #8a4a2455;min-height:50px!important;padding:0 20px!important}
+  @container app (min-width:760px){
+    .va-main{margin-right:400px;max-width:760px}
+    .va-add-desk{display:inline-flex}
+    .fab{display:none}
+    .va-scrim{display:none}
+    .va-panel,.va-panel.open{display:flex;flex-direction:column;gap:12px;position:absolute;left:auto;top:58px;right:28px;bottom:84px;width:370px;max-height:none;overflow:auto;border:1px solid var(--line);border-radius:22px;padding:18px;box-shadow:none}
+    .va-panel .handle{display:none}
+  }
+
+  /* ---------- Variant B: editable table + selection bar ---------- */
+  .vb-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:4px 0 8px}
+  .vb-tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);margin-bottom:6px;overflow-x:auto}
+  .app .vb-tabs button{border:0;border-radius:0;background:transparent;border-bottom:3px solid transparent;padding:8px 12px;white-space:nowrap}
+  .app .vb-tabs button[aria-pressed=true]{border-bottom-color:var(--accent);font-weight:600}
+  .vb-todayline{font-size:13px;color:var(--muted);margin:6px 0 10px}
+  .vb-th{display:none}
+  .vb-row{display:grid;grid-template-columns:34px minmax(0,1fr);align-items:center;column-gap:6px;background:var(--surface);border:1px solid var(--line);border-radius:14px;margin-bottom:6px;padding:6px 8px 6px 6px}
+  .vb-row.g{border-left:5px solid var(--g)}
+  .vb-row.checked{background:#f6e3cf;border-color:var(--accent)}
+  .vb-cb{display:grid;place-items:center;height:40px}
+  .vb-cb input{width:20px!important;height:20px;min-height:0!important;accent-color:var(--accent)}
+  .vb-num{display:none}
+  .app .vb-sum{all:unset;display:grid;gap:3px;cursor:pointer;padding:4px 2px;min-width:0}
+  .vb-sum .t{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .vb-sum .m{font-size:12.5px;color:var(--muted);display:flex;gap:8px;flex-wrap:wrap}
+  .vb-sum .m b{color:var(--green);font-weight:600}
+  .vb-cells{display:none}
+  .vb-row.open .vb-cells{display:grid;grid-column:1/-1;grid-template-columns:1fr 1fr;gap:10px;padding:10px 4px 6px}
+  .vb-cell{display:grid;gap:3px;font-size:12.5px;color:var(--muted);min-width:0}
+  .vb-cell::before{content:attr(data-label)}
+  .vb-cell.title,.vb-cell.prog{grid-column:1/-1}
+  .vb-cell.today{display:none}
+  .app .datebtn{border-radius:12px;min-height:42px;text-align:left;font-size:14px}
+  .app .datebtn.auto{color:var(--muted);font-style:italic}
+  .vb-prog{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--muted)}
+  .vb-prog .bar{flex:1}
+  .vb-add{grid-template-columns:34px minmax(0,1fr) 80px auto;border-style:dashed;background:transparent}
+  .vb-add .plus{text-align:center;color:var(--muted);font-size:20px}
+  .vb-add .from{display:none}
+  .vb-done{margin-top:14px}
+  .vb-done .vb-row{opacity:.6}
+  @container app (min-width:760px){
+    .vb-wrap{max-width:1210px}
+    .vb-th,.vb-row{grid-template-columns:36px 30px minmax(180px,1fr) 78px 78px 150px 78px 110px 110px 104px}
+    .vb-th{display:grid;align-items:end;column-gap:6px;font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;padding:0 8px 6px 6px;border-bottom:1px solid var(--line)}
+    .vb-row{border-radius:0;border-width:0 0 1px;margin:0;background:transparent;padding:3px 8px 3px 6px}
+    .vb-row.g{border-left-width:4px}
+    .vb-row:hover{background:#fbf1e6}
+    .vb-num{display:block;font-size:13px;color:var(--muted)}
+    .vb-sum{display:none!important}
+    .vb-cells,.vb-row.open .vb-cells{display:contents}
+    .vb-cell::before{content:none}
+    .vb-cell.today{display:block;font-size:13px;color:var(--green);font-weight:600}
+    .vb-cell.title,.vb-cell.prog{grid-column:auto}
+    .vb-cells input{border-color:transparent;background:transparent;min-height:36px;padding:6px 8px;border-radius:9px}
+    .vb-cells input:hover{border-color:var(--line);background:var(--surface)}
+    .vb-cells input:focus{background:var(--surface)}
+    .vb-cells .vb-cell.title input{font-weight:600}
+    .app .datebtn{min-height:36px;border-color:transparent;background:transparent;padding:6px 8px;font-size:13.5px}
+    .vb-add{grid-template-columns:36px 30px minmax(180px,1fr) 78px 78px auto;border-style:none none dashed;padding-top:8px}
+    .vb-add .from{display:block}
+    .vb-add .plus{grid-column:1/3}
+  }
+
+  /* ---------- Variant C: today first + queue timeline ---------- */
+  .vc-today{background:var(--ink);color:#fff;border-radius:22px;padding:14px;margin:4px 0 16px}
+  .vc-today .hd{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px}
+  .vc-today h2{font-size:20px}
+  .vc-tiles{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none}
+  .app .vc-tile{flex:0 0 auto;width:154px;display:grid;grid-template-columns:auto 1fr;gap:4px 10px;align-items:center;text-align:left;background:#5a3f31;border-color:#6d4d3c;color:#fff;border-radius:16px;padding:10px 12px}
+  .vc-tile svg{grid-row:span 2}
+  .vc-tile b{font-size:18px;line-height:1}
+  .vc-tile .t{grid-column:1/-1;font-size:12.5px;opacity:.85;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .vc-tile small{font-size:11.5px;opacity:.75}
+  .vc-seg{margin-bottom:12px}
+  .vc-board{display:block}
+  .vc-lane{display:none}
+  .vc-lane.current{display:block}
+  .vc-lane header{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+  .vc-lane header h3{flex:1}
+  .app .vc-lane header button{min-height:34px;padding:4px 12px;font-size:13.5px}
+  .app .vc-lane header button[aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
+  .vc-tl{list-style:none;margin:0;padding:0;position:relative}
+  .vc-tl::before{content:"";position:absolute;left:55px;top:10px;bottom:10px;width:2px;background:var(--line)}
+  .vc-node{display:grid;grid-template-columns:44px 1fr;gap:20px;margin-bottom:10px;position:relative}
+  .vc-node::after{content:"";position:absolute;left:50px;top:16px;width:12px;height:12px;border-radius:50%;background:var(--bg);border:2px solid var(--line)}
+  .vc-node.now::after{background:var(--green);border-color:var(--green)}
+  .vc-when{font-size:12px;color:var(--muted);text-align:right;padding-top:12px;line-height:1.2}
+  .vc-node.now .vc-when{color:var(--green);font-weight:700}
+  .vc-cards{display:grid;gap:6px;min-width:0}
+  .vc-node.multi .vc-cards{grid-template-columns:1fr 1fr;border:2px solid var(--g);border-radius:18px;padding:22px 6px 6px;position:relative}
+  .vc-together{position:absolute;top:3px;left:12px;font-size:11px;font-weight:700;color:var(--g)}
+  .app .vc-card{display:grid;gap:5px;text-align:left;width:100%;min-width:0;border-radius:14px;padding:10px 12px;background:var(--surface)}
+  .vc-card .t{font-weight:600;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+  .vc-card small{font-size:12px;color:var(--muted)}
+  .vc-card .pin{color:var(--accent-d);font-weight:600}
+  .app .vc-add{width:calc(100% - 64px);margin-left:64px;border-style:dashed;background:transparent}
+  .vc-foot{margin:10px 0 0 64px}
+  .vc-arr{display:grid;grid-template-columns:1fr auto auto;gap:6px;align-items:center;background:var(--surface);border:1px solid var(--line);border-left:5px solid var(--g,var(--line));border-radius:14px;padding:6px 6px 6px 12px}
+  .vc-arr .t{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .vc-arr-list{list-style:none;margin:0;padding:0}
+  .vc-between{display:flex;justify-content:center;gap:6px;padding:4px 0}
+  .app .vc-between button{min-height:30px;padding:2px 10px;font-size:12.5px;background:transparent;border-style:dashed}
+  .app .vc-between button.on{background:var(--g);color:#fff;border-style:solid;border-color:var(--g)}
+  .vc-detail{position:absolute;inset:0;z-index:30;background:var(--bg);display:flex;flex-direction:column}
+  .vc-detail .dh{display:flex;align-items:center;gap:8px;padding:12px 12px 4px}
+  .vc-detail .dh .sp{flex:1}
+  .vc-detail .db{flex:1;overflow:auto;padding:4px 16px 16px;display:grid;gap:14px;align-content:start}
+  .vc-detail .big{font-size:24px;font-weight:700;margin:0}
+  .vc-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+  .vc-stats div{background:var(--surface);border-radius:14px;padding:8px 10px;font-size:12px;color:var(--muted)}
+  .vc-stats b{display:block;color:var(--ink);font-size:15px}
+  .vc-detail .df{display:flex;gap:8px;padding:12px 16px 16px;border-top:1px solid var(--line);background:var(--bg)}
+  .app .vc-detail .df button{flex:1;min-height:46px}
+  .vc-close-x{display:none!important}
+  .vc-dscrim{display:none}
+  @container app (min-width:760px){
+    .vc-seg{display:none}
+    .vc-board{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px;align-items:start}
+    .vc-lane{display:block;background:#f6eadc;border:1px solid var(--line);border-radius:22px;padding:14px}
+    .vc-today{display:flex;align-items:center;gap:20px}
+    .vc-today .hd{display:block;margin:0 0 0 6px;min-width:120px}
+    .app .vc-tile{width:200px}
+    .vc-dscrim{display:block}
+    .vc-detail{inset:auto;top:50%;left:50%;transform:translate(-50%,-50%);width:540px;max-height:86%;border-radius:24px;box-shadow:0 20px 50px #0004}
+    .vc-back{display:none!important}
+    .vc-close-x{display:inline-grid!important}
+  }
+</style>
+</head>
+<body>
+<header class="proto-top">
+  <div><strong>Books tab · prototype</strong><span>Throwaway. Data lives in memory. Reload resets it.</span></div>
+  <div class="viewtoggle" role="group" aria-label="Frames">
+    <button data-view="phone">Phone</button><button data-view="desktop">Desktop</button><button data-view="both">Both</button>
+  </div>
+</header>
+<div class="proto-desc" id="desc"></div>
+<div id="stage"></div>
+<pre id="statepanel" hidden></pre>
+<div class="switcher" role="group" aria-label="Prototype variant">
+  <button id="prev" aria-label="Previous variant">←</button>
+  <output id="vlabel"></output>
+  <button id="next" aria-label="Next variant">→</button>
+  <button id="statebtn" aria-pressed="false" title="Show the in-memory data">State</button>
+</div>
+
+<script>
+/* =================== data =================== */
+const TODAY = new Date('2026-11-28T00:00:00');
+const FORMATS = {
+  physical: { label: 'Physical books', short: 'Physical', audio: false, pace: 25 },
+  digital:  { label: 'Digital books',  short: 'Digital',  audio: false, pace: 30 },
+  audio:    { label: 'Audiobooks',     short: 'Audio',    audio: true,  pace: 3600 },
+};
+const GROUP_COLORS = { A: '#3d6b4f', B: '#6a4fa3', C: '#2d6c8c', D: '#a34f72', E: '#7a6a1f', F: '#4d6aa3' };
+let seq = 1;
+const mk = (title, from, to, cur = null, o = {}) => ({ id: 'b' + seq++, title, from, to, cur, start: '', due: '', done: false, group: null, ...o });
+let data = {
+  physical: [
+    mk('The Overstory', 1, 502, 318),
+    mk('Piranesi', 1, 272, null, { group: 'A' }),
+    mk('Braiding Sweetgrass', 1, 391, null, { group: 'A' }),
+    mk('The Dispossessed', 1, 387, null, { due: '2027-01-31' }),
+    mk('Middlemarch', 1, 880, null, { start: '2027-03-01' }),
+    mk('Klara and the Sun', 1, 303, 303, { done: true }),
+  ],
+  digital: [
+    mk('Thinking in Systems', 1, 240, 112),
+    mk('A Philosophy of Software Design', 1, 190),
+    mk('The Pragmatic Programmer', 1, 352),
+  ],
+  audio: [
+    mk('Project Hail Mary', 0, 58080, 31200),
+    mk('The Name of the Wind', 0, 98400),
+    mk('Educated', 0, 43800),
+  ],
+};
+let undoSnap = null;
+
+/* =================== helpers =================== */
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const iso = (d) => d.toISOString().slice(0, 10);
+const parseD = (s) => new Date(s + 'T00:00:00');
+const addDays = (d, n) => new Date(d.getTime() + n * 864e5);
+const diffDays = (a, b) => Math.round((a - b) / 864e5);
+const dateFmt = (d) => { if (typeof d === 'string') d = parseD(d); return `${d.getDate()} ${MON[d.getMonth()]}${d.getFullYear() !== 2026 ? ' ' + String(d.getFullYear()).slice(2) : ''}`; };
+const hm = (s) => `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}`;
+const posStr = (fmt, v) => (FORMATS[fmt].audio ? hm(v) : String(v));
+const parsePos = (fmt, s) => {
+  s = String(s ?? '').trim(); if (!s) return null;
+  if (FORMATS[fmt].audio) { const p = s.split(':').map(Number); if (p.some(isNaN)) return NaN; return (p[0] || 0) * 3600 + (p[1] || 0) * 60 + (p[2] || 0); }
+  return parseInt(s, 10);
+};
+const total = (fmt, b) => b.to - b.from + (FORMATS[fmt].audio ? 0 : 1);
+const readAmt = (fmt, b) => (b.cur == null ? 0 : b.cur - b.from + (FORMATS[fmt].audio ? 0 : 1));
+const remaining = (fmt, b) => Math.max(0, total(fmt, b) - readAmt(fmt, b));
+const pct = (fmt, b) => (b.done ? 100 : Math.round((100 * readAmt(fmt, b)) / Math.max(1, total(fmt, b))));
+const amount = (fmt, n, short) => {
+  if (FORMATS[fmt].audio) return n >= 3600 ? `${Math.floor(n / 3600)}h ${Math.round((n % 3600) / 60)}m` : `${Math.round(n / 60)} min`;
+  return short ? `${n} p` : `${n} pages`;
+};
+const posText = (fmt, b) => {
+  if (FORMATS[fmt].audio) return `${hm(b.cur ?? b.from)} / ${hm(b.to)}`;
+  return b.cur == null ? `${total(fmt, b)} pages` : `p. ${b.cur} / ${b.to}`;
+};
+const gc = (g) => (g ? GROUP_COLORS[g] || '#555' : 'transparent');
+const findBook = (id) => { for (const fmt in data) { const i = data[fmt].findIndex((b) => b.id === id); if (i >= 0) return { fmt, b: data[fmt][i], i }; } return null; };
+const blocksOf = (list) => { const out = []; for (const b of list) { const last = out[out.length - 1]; if (b.group && last && last[0].group === b.group) last.push(b); else out.push([b]); } return out; };
+const nextLetter = () => { const used = new Set(Object.values(data).flat().map((b) => b.group)); return Object.keys(GROUP_COLORS).find((l) => !used.has(l)) || 'F'; };
+const cleanup = (fmt) => { const c = {}; data[fmt].forEach((b) => b.group && (c[b.group] = (c[b.group] || 0) + 1)); data[fmt].forEach((b) => { if (b.group && c[b.group] < 2) b.group = null; }); };
+
+function schedule(fmt) {
+  const f = FORMATS[fmt], out = {}; let cursor = new Date(TODAY);
+  for (const blk of blocksOf(data[fmt].filter((b) => !b.done))) {
+    const over = blk.find((b) => b.start)?.start;
+    const start = over ? parseD(over) : cursor; let maxFin = start;
+    for (const b of blk) {
+      const rem = remaining(fmt, b);
+      const fin = b.due ? parseD(b.due) : addDays(start, Math.max(1, Math.ceil(rem / (f.pace / blk.length))) - 1);
+      const active = start <= TODAY;
+      const today = active ? Math.ceil(rem / Math.max(1, diffDays(fin, TODAY) + 1)) : 0;
+      out[b.id] = { start, fin, active, today };
+      if (fin > maxFin) maxFin = fin;
+    }
+    cursor = addDays(maxFin, 1);
+  }
+  return out;
+}
+const todayItems = () => Object.keys(FORMATS).flatMap((fmt) => { const s = schedule(fmt); return data[fmt].filter((b) => !b.done && s[b.id].today > 0).map((b) => ({ fmt, b, s: s[b.id] })); });
+
+/* =================== mutations =================== */
+function addBook(fmt, v, beforeId) {
+  const list = data[fmt];
+  const b = mk(v.title || `Book ${list.length + 1}`, v.from ?? (FORMATS[fmt].audio ? 0 : 1), v.to, null, { start: v.start || '', due: v.due || '' });
+  let idx = list.filter((x) => !x.done).length;
+  if (beforeId) { idx = list.findIndex((x) => x.id === beforeId); const g = list[idx]?.group; while (g && idx > 0 && list[idx - 1].group === g) idx--; }
+  list.splice(idx, 0, b); return b.id;
+}
+function updateBook(id, v) {
+  const { b } = findBook(id);
+  Object.assign(b, { title: v.title || b.title, from: v.from ?? b.from, to: v.to ?? b.to, start: v.start, due: v.due });
+  if (b.cur != null) b.cur = Math.min(Math.max(b.cur, b.from), b.to);
+}
+function moveBook(id, dir) {
+  const { fmt } = findBook(id); const blocks = blocksOf(data[fmt]);
+  const i = blocks.findIndex((bl) => bl.some((b) => b.id === id)), j = i + dir;
+  if (j < 0 || j >= blocks.length || blocks[j][0].done) return false;
+  [blocks[i], blocks[j]] = [blocks[j], blocks[i]]; data[fmt] = blocks.flat(); return true;
+}
+function completeBook(id) {
+  const { fmt, b } = findBook(id); b.done = !b.done;
+  data[fmt] = data[fmt].filter((x) => x !== b);
+  if (b.done) { b.cur = b.to; b.group = null; data[fmt].push(b); }
+  else { b.cur = null; data[fmt].splice(data[fmt].filter((x) => !x.done).length, 0, b); }
+  cleanup(fmt); return b.done;
+}
+function deleteBook(id) { const { fmt } = findBook(id); data[fmt] = data[fmt].filter((b) => b.id !== id); cleanup(fmt); }
+function groupBooks(ids) {
+  const { fmt } = findBook(ids[0]); const list = data[fmt]; const L = nextLetter();
+  const first = list.findIndex((b) => ids.includes(b.id));
+  const members = list.filter((b) => ids.includes(b.id)), rest = list.filter((b) => !ids.includes(b.id));
+  members.forEach((m) => (m.group = L));
+  data[fmt] = [...rest.slice(0, first), ...members, ...rest.slice(first)]; cleanup(fmt);
+}
+function ungroup(id) { const { fmt, b } = findBook(id); const g = b.group; b.group = null; const list = data[fmt].filter((x) => x !== b); const last = list.map((x) => x.group).lastIndexOf(g); list.splice(last + 1, 0, b); data[fmt] = list; cleanup(fmt); }
+function clearGroups(fmt) { data[fmt].forEach((b) => (b.group = null)); }
+function toggleLink(a, bId) {
+  const A = findBook(a), B = findBook(bId); const list = data[A.fmt];
+  if (A.b.group && A.b.group === B.b.group) {
+    const L = nextLetter(), g = A.b.group;
+    for (let i = B.i; i < list.length && list[i].group === g; i++) list[i].group = L;
+  } else {
+    const L = A.b.group || nextLetter(); A.b.group = L;
+    if (B.b.group) { const old = B.b.group; list.forEach((x) => x.group === old && (x.group = L)); } else B.b.group = L;
+  }
+  cleanup(A.fmt);
+}
+
+/* =================== shared form =================== */
+function fieldsHTML(fmt, b, s) {
+  const au = FORMATS[fmt].audio;
+  const dateHint = (k) => (b?.[k] ? `<button type="button" class="link" data-act="clear-date">Use automatic date</button>` : `<small>Automatic${s ? ' · ' + dateFmt(k === 'start' ? s.start : s.fin) : ''}</small>`);
+  return `<form class="form" data-form onsubmit="return false">
+    <label class="fld"><span>Title</span><input name="title" value="${esc(b?.title)}" placeholder="Book title" data-key="f-title"></label>
+    <div class="pair">
+      <label class="fld"><span>${au ? 'Start time' : 'Start page'}</span><input name="from" value="${b ? posStr(fmt, b.from) : au ? '0:00' : '1'}" inputmode="${au ? 'text' : 'numeric'}"></label>
+      <label class="fld"><span>${au ? 'End time' : 'End page'}</span><input name="to" value="${b ? posStr(fmt, b.to) : ''}" placeholder="${au ? 'h:mm' : 'e.g. 320'}" inputmode="${au ? 'text' : 'numeric'}"></label>
+    </div>
+    <div class="pair">
+      <label class="fld"><span>Start date</span><input type="date" name="start" value="${b?.start || ''}">${dateHint('start')}</label>
+      <label class="fld"><span>Deadline</span><input type="date" name="due" value="${b?.due || ''}">${dateHint('due')}</label>
+    </div>
+    __EXTRA__
+  </form>`;
+}
+function readForm(fr, form, fmt) {
+  const e = form.elements; const v = { title: e.title.value.trim(), from: parsePos(fmt, e.from.value), to: parsePos(fmt, e.to.value), start: e.start.value, due: e.due.value };
+  if (v.to == null || isNaN(v.to)) { toast(fr, FORMATS[fmt].audio ? 'Enter an end time (h:mm)' : 'Enter an end page'); return null; }
+  if (v.from == null || isNaN(v.from) || v.to <= v.from) { toast(fr, 'End must be after start'); return null; }
+  return v;
+}
+const segHTML = (ui) => `<div class="seg">${Object.entries(FORMATS).map(([k, f]) => `<button data-act="fmt" data-fmt="${k}" aria-pressed="${k === ui.fmt}">${f.short}<span class="count">${data[k].filter((b) => !b.done).length}</span></button>`).join('')}</div>`;
+
+/* =================== Variant A: list + sheet/panel =================== */
+function renderA(ui) {
+  const fmt = ui.fmt, f = FORMATS[fmt], sch = schedule(fmt);
+  const active = data[fmt].filter((b) => !b.done), done = data[fmt].filter((b) => b.done);
+  const items = todayItems();
+  const grouping = ui.mode === 'group';
+  const row = (b, i, prev) => {
+    const s = sch[b.id], g = b.group;
+    const label = !b.done && g && prev?.group !== g ? `<li class="va-together" style="--g:${gc(g)}">Read together</li>` : '';
+    const lead = grouping ? `<span class="ck ${ui.checked.has(b.id) ? 'on' : ''}">${ui.checked.has(b.id) ? '✓' : ''}</span>` : `<span class="num">${b.done ? '✓' : i + 1}</span>`;
+    const meta = b.done ? 'Finished' : `${posText(fmt, b)} · ${s.active ? 'due ' + dateFmt(s.fin) : 'starts ' + dateFmt(s.start)}${b.due || b.start ? ' 📌' : ''}`;
+    return `${label}<li><button class="va-row ${g ? 'g' : ''} ${ui.sel === b.id ? 'sel' : ''}" style="--g:${gc(g)}" data-act="${grouping ? 'toggle' : 'select'}" data-id="${b.id}">
+      ${lead}<span class="body"><span class="t">${esc(b.title)}</span><span class="meta">${meta}</span><span class="bar"><i style="width:${pct(fmt, b)}%"></i></span></span><span class="chev">${grouping ? '' : '›'}</span></button></li>`;
+  };
+  const main = `<div class="va-main">
+    <div class="va-head"><h2>Books</h2><div class="right">
+      <button class="primary va-add-desk" data-act="new">+ Add book</button>
+      <button class="icon-btn" data-act="menu" aria-label="More actions">⋯</button>
+      ${ui.menu ? `<div class="menu">
+        <button data-act="mode" data-mode="group">Choose books to read together…</button>
+        <button data-act="clear-groups">Clear all groups in ${f.short}</button>
+        <button data-act="show-done">${ui.showDone ? 'Hide' : 'Show'} finished books (${done.length})</button></div>` : ''}
+    </div></div>
+    ${segHTML(ui)}
+    <div class="va-today"><button data-act="today"><span><b>Today</b> <span class="muted">· ${items.length} books in progress</span></span><span>${ui.todayOpen ? '▴' : '▾'}</span></button>
+      ${ui.todayOpen ? `<ul>${items.map((it) => `<li><span>${esc(it.b.title)}</span><b>${amount(it.fmt, it.s.today)}</b></li>`).join('')}</ul>` : ''}</div>
+    <ol class="va-list">${active.map((b, i) => row(b, i, active[i - 1])).join('')}</ol>
+    ${ui.showDone && done.length ? `<ol class="va-list va-done">${done.map((b, i) => row(b, i)).join('')}</ol>` : ''}
+  </div>`;
+
+  const b = ui.sel && ui.sel !== 'new' ? findBook(ui.sel)?.b : null;
+  const isNew = ui.sel === 'new';
+  let panel;
+  if (!ui.sel) {
+    panel = `<div class="va-empty"><div style="font-size:34px">📚</div><div>Select a book to edit it,<br>or add a new one.</div><button class="primary" data-act="new">+ Add book</button></div>`;
+  } else {
+    const posSel = isNew ? `<label class="fld"><span>Position in queue</span><select name="before"><option value="">At the end</option>${active.map((x, i) => `<option value="${x.id}" ${ui.insertBefore === x.id ? 'selected' : ''}>Before ${i + 1}. ${esc(x.title)}</option>`).join('')}</select></label>` : '';
+    const mates = b?.group ? active.filter((x) => x.group === b.group && x !== b).map((x) => esc(x.title)).join(', ') : '';
+    panel = `<div class="handle"></div>
+      <div class="ph"><h3>${isNew ? 'New ' + f.short.toLowerCase() + ' book' : 'Edit book'}</h3><button class="icon-btn ghost" data-act="close" aria-label="Close">×</button></div>
+      ${b ? `<div class="progress"><span>${posText(fmt, b)} · ${pct(fmt, b)}%</span><span class="bar"><i style="width:${pct(fmt, b)}%"></i></span></div>` : ''}
+      ${fieldsHTML(fmt, b, b ? sch[b.id] : null).replace('__EXTRA__', posSel)}
+      ${mates ? `<p class="va-gnote">Read together with ${mates}. <button class="link" data-act="ungroup" data-id="${b.id}">Remove from group</button></p>` : ''}
+      ${b ? `<div class="va-quiet">
+        <button data-act="move" data-dir="-1" data-id="${b.id}" aria-label="Move up">↑ Up</button>
+        <button data-act="move" data-dir="1" data-id="${b.id}" aria-label="Move down">↓ Down</button>
+        <button data-act="complete" data-id="${b.id}">${b.done ? 'Reopen' : '✓ Finished'}</button>
+        <button class="danger" data-act="delete" data-id="${b.id}">Delete</button></div>` : ''}
+      <button class="primary" data-act="save">${isNew ? 'Add book' : 'Save changes'}</button>`;
+  }
+  const overlay = `
+    ${ui.sel ? '<div class="scrim va-scrim" data-act="close"></div>' : ''}
+    <aside class="va-panel ${ui.sel ? 'open' : ''}" data-scroll="panel">${panel}</aside>
+    ${!ui.sel && !grouping ? '<button class="primary fab" data-act="new">+ Add book</button>' : ''}
+    ${grouping ? `<div class="actbar"><span class="lbl">${ui.checked.size < 2 ? 'Pick 2+ books to read together' : ui.checked.size + ' books selected'}</span>
+      <button data-act="mode" data-mode="group">Cancel</button><button class="primary" data-act="group-apply" ${ui.checked.size < 2 ? 'disabled' : ''}>Read together</button></div>` : ''}`;
+  return { main, overlay };
+}
+
+/* =================== Variant B: editable table + selection bar =================== */
+function renderB(ui) {
+  const fmt = ui.fmt, f = FORMATS[fmt], au = f.audio, sch = schedule(fmt);
+  const active = data[fmt].filter((b) => !b.done), done = data[fmt].filter((b) => b.done);
+  const todaySum = active.reduce((n, b) => n + sch[b.id].today, 0);
+  const dateCell = (b, k, s) => {
+    const key = `${b.id}-${k}`;
+    if (ui.editDate === key) return `<input type="date" value="${b[k]}" data-change="cell" data-id="${b.id}" data-field="${k}" data-key="${key}">`;
+    const val = b[k] ? dateFmt(b[k]) + ' 📌' : s ? dateFmt(k === 'start' ? s.start : s.fin) : '—';
+    return `<button class="datebtn ${b[k] ? '' : 'auto'}" data-act="edit-date" data-key="${key}" title="${b[k] ? 'Fixed date. Click to change.' : 'Automatic. Click to fix a date.'}">${val}</button>`;
+  };
+  const row = (b, i) => {
+    const s = sch[b.id], ck = ui.checked.has(b.id);
+    return `<div class="vb-row ${b.group ? 'g' : ''} ${ck ? 'checked' : ''} ${ui.expanded === b.id ? 'open' : ''}" style="--g:${gc(b.group)}">
+      <label class="vb-cb"><input type="checkbox" ${ck ? 'checked' : ''} data-change="check" data-id="${b.id}" aria-label="Select ${esc(b.title)}"></label>
+      <span class="vb-num">${b.done ? '✓' : i + 1}</span>
+      <button class="vb-sum" data-act="expand" data-id="${b.id}">
+        <span class="t">${b.done ? '' : i + 1 + '. '}${esc(b.title)}</span>
+        <span class="m"><span>${posText(fmt, b)}</span>${s?.today ? `<b>Today ${amount(fmt, s.today, true)}</b>` : ''}${s ? `<span>→ ${dateFmt(s.fin)}</span>` : ''}${b.group ? `<span class="gchip">Together</span>` : ''}</span>
+        <span class="bar"><i style="width:${pct(fmt, b)}%"></i></span>
+      </button>
+      <div class="vb-cells">
+        <label class="vb-cell title" data-label="Title"><input value="${esc(b.title)}" data-change="cell" data-field="title" data-id="${b.id}" data-key="${b.id}-title"></label>
+        <label class="vb-cell" data-label="${au ? 'Start time' : 'Start page'}"><input value="${posStr(fmt, b.from)}" data-change="cell" data-field="from" data-id="${b.id}" data-key="${b.id}-from"></label>
+        <label class="vb-cell" data-label="${au ? 'End time' : 'End page'}"><input value="${posStr(fmt, b.to)}" data-change="cell" data-field="to" data-id="${b.id}" data-key="${b.id}-to"></label>
+        <div class="vb-cell prog" data-label="Progress"><div class="vb-prog"><span class="bar"><i style="width:${pct(fmt, b)}%"></i></span>${pct(fmt, b)}%</div></div>
+        <div class="vb-cell today" data-label="Today">${s?.today ? '+' + amount(fmt, s.today, true) : ''}</div>
+        <div class="vb-cell" data-label="Start date">${b.done ? '' : dateCell(b, 'start', s)}</div>
+        <div class="vb-cell" data-label="Deadline">${b.done ? '' : dateCell(b, 'due', s)}</div>
+        <div class="vb-cell" data-label="Group">${b.group ? `<span class="gchip" style="--g:${gc(b.group)}">Together ${b.group}<button data-act="ungroup" data-id="${b.id}" aria-label="Remove from group">×</button></span>` : ''}</div>
+      </div></div>`;
+  };
+  const main = `<div class="vb-wrap">
+    <div class="vb-head"><h2>Books</h2></div>
+    <div class="vb-tabs">${Object.entries(FORMATS).map(([k, x]) => `<button data-act="fmt" data-fmt="${k}" aria-pressed="${k === fmt}">${x.label}<span class="count">${data[k].filter((b) => !b.done).length}</span></button>`).join('')}</div>
+    <p class="vb-todayline">Today: <b>${amount(fmt, todaySum)}</b> across ${active.filter((b) => sch[b.id].today).length} book(s). Changes save as you type. Tick books to move, group, finish or delete them.</p>
+    <div class="vb-th"><span></span><span>#</span><span>Title</span><span>${au ? 'Start' : 'Start p.'}</span><span>${au ? 'End' : 'End p.'}</span><span>Progress</span><span>Today</span><span>Start date</span><span>Deadline</span><span>Group</span></div>
+    ${active.map(row).join('')}
+    <div class="vb-row vb-add">
+      <span class="plus">+</span>
+      <input class="t" placeholder="Add a book…" data-key="add-title" aria-label="New book title">
+      <input class="from" placeholder="${au ? '0:00' : '1'}" aria-label="Start" data-key="add-from">
+      <input class="to" placeholder="${au ? 'end h:mm' : 'end page'}" aria-label="End" data-key="add-to">
+      <button class="primary" data-act="add-row">Add</button>
+    </div>
+    ${done.length ? `<div class="vb-done"><button class="link" data-act="show-done">${ui.showDone ? 'Hide' : 'Show'} finished (${done.length})</button>${ui.showDone ? '<div style="margin-top:6px">' + done.map(row).join('') + '</div>' : ''}</div>` : ''}
+  </div>`;
+  const n = ui.checked.size, one = n === 1;
+  const sameGroup = n > 1 && new Set([...ui.checked].map((id) => findBook(id)?.b.group)).size === 1 && findBook([...ui.checked][0])?.b.group;
+  const overlay = n ? `<div class="actbar"><span class="lbl">${n} selected</span>
+      <button data-act="batch" data-op="up" ${one || sameGroup ? '' : 'disabled'} aria-label="Move up">↑</button>
+      <button data-act="batch" data-op="down" ${one || sameGroup ? '' : 'disabled'} aria-label="Move down">↓</button>
+      ${one ? '<button data-act="batch" data-op="insert">Insert above</button>' : `<button data-act="batch" data-op="group">Read together</button>`}
+      <button data-act="batch" data-op="complete">Finished</button>
+      <button class="danger" data-act="batch" data-op="delete">Delete</button>
+      <button data-act="clear-check" aria-label="Clear selection">×</button></div>` : '';
+  return { main, overlay };
+}
+
+/* =================== Variant C: today first + queue timeline =================== */
+function ring(p) {
+  const r = 15, c = 2 * Math.PI * r;
+  return `<svg width="38" height="38" viewBox="0 0 38 38" aria-hidden="true"><circle cx="19" cy="19" r="${r}" fill="none" stroke="#ffffff30" stroke-width="4"/><circle cx="19" cy="19" r="${r}" fill="none" stroke="#9fd3b0" stroke-width="4" stroke-linecap="round" stroke-dasharray="${(c * p) / 100} ${c}" transform="rotate(-90 19 19)"/></svg>`;
+}
+function renderC(ui) {
+  const items = todayItems();
+  const lane = (k) => {
+    const f = FORMATS[k], sch = schedule(k), active = data[k].filter((b) => !b.done), done = data[k].filter((b) => b.done);
+    const arranging = ui.mode === 'arrange:' + k;
+    const card = (b) => { const s = sch[b.id]; return `<button class="vc-card" data-act="select" data-id="${b.id}">
+      <span class="t">${esc(b.title)}</span><span class="bar"><i style="width:${pct(k, b)}%"></i></span>
+      <small>${posText(k, b)} · ${b.due ? '<span class="pin">due ' + dateFmt(b.due) + '</span>' : 'ends ' + dateFmt(s.fin)}</small></button>`; };
+    let body;
+    if (arranging) {
+      body = `<ol class="vc-arr-list">${active.map((b, i) => { const nx = active[i + 1], linked = nx && b.group && b.group === nx.group;
+        return `${i === 0 ? `<li class="vc-between"><button data-act="new" data-fmt="${k}" data-before="${b.id}">+ Insert here</button></li>` : ''}
+          <li class="vc-arr" style="--g:${gc(b.group)}"><span class="t">${esc(b.title)}</span>
+            <button class="icon-btn" data-act="move" data-dir="-1" data-id="${b.id}" aria-label="Move up">↑</button>
+            <button class="icon-btn" data-act="move" data-dir="1" data-id="${b.id}" aria-label="Move down">↓</button></li>
+          ${nx ? `<li class="vc-between" style="--g:${gc(b.group)}"><button data-act="new" data-fmt="${k}" data-before="${nx.id}">+ Insert</button>
+            <button class="${linked ? 'on' : ''}" data-act="link" data-a="${b.id}" data-b="${nx.id}">${linked ? '⛓ Read together' : '⛓ Read together?'}</button></li>` : ''}`; }).join('')}</ol>`;
+    } else {
+      body = `<ol class="vc-tl">${blocksOf(active).map((blk) => { const s = sch[blk[0].id];
+        return `<li class="vc-node ${s.active ? 'now' : ''} ${blk.length > 1 ? 'multi' : ''}" style="--g:${gc(blk[0].group)}">
+          <div class="vc-when">${s.active ? 'Now' : dateFmt(s.start)}</div>
+          <div class="vc-cards">${blk.length > 1 ? '<span class="vc-together">Read together</span>' : ''}${blk.map(card).join('')}</div></li>`; }).join('')}</ol>
+        <button class="vc-add" data-act="new" data-fmt="${k}">+ Add book</button>`;
+    }
+    return `<section class="vc-lane ${k === ui.fmt ? 'current' : ''}">
+      <header><h3>${f.label}</h3><button data-act="mode" data-mode="arrange:${k}" data-fmt="${k}" aria-pressed="${arranging}">${arranging ? 'Done' : 'Arrange'}</button></header>
+      ${body}
+      ${done.length && !arranging ? `<div class="vc-foot"><button class="link" data-act="show-done">${ui.showDone ? 'Hide' : ''} ${done.length} finished</button>
+        ${ui.showDone ? done.map((b) => `<div class="muted" style="font-size:13px;margin-top:4px">✓ ${esc(b.title)} <button class="link" data-act="complete" data-id="${b.id}">reopen</button></div>`).join('') : ''}</div>` : ''}
+    </section>`;
+  };
+  const main = `
+    <section class="vc-today"><div class="hd"><h2>Today</h2><span style="opacity:.75;font-size:13px">${dateFmt(TODAY)} · ${items.length} books</span></div>
+      <div class="vc-tiles">${items.map((it) => `<button class="vc-tile" data-act="select" data-id="${it.b.id}">${ring(pct(it.fmt, it.b))}<b>${amount(it.fmt, it.s.today, true)}</b><small>${FORMATS[it.fmt].short}</small><span class="t">${esc(it.b.title)}</span></button>`).join('')}</div></section>
+    <div class="vc-seg">${segHTML(ui)}</div>
+    <div class="vc-board">${Object.keys(FORMATS).map(lane).join('')}</div>`;
+
+  let overlay = '';
+  if (ui.sel) {
+    const isNew = ui.sel === 'new', fmt = ui.fmt, f = FORMATS[fmt];
+    const b = isNew ? null : findBook(ui.sel).b, s = b && !b.done ? schedule(fmt)[b.id] : null;
+    const beforeTitle = isNew && ui.insertBefore ? findBook(ui.insertBefore)?.b.title : null;
+    overlay = `<div class="scrim vc-dscrim" data-act="close"></div>
+      <section class="vc-detail" role="dialog" aria-label="Book details">
+        <div class="dh"><button class="ghost vc-back" data-act="close">‹ Books</button><span class="sp"></span>
+          <span class="muted" style="font-size:13px">${f.label}</span><button class="icon-btn ghost vc-close-x" data-act="close" aria-label="Close">×</button></div>
+        <div class="db" data-scroll="detail">
+          <p class="big">${isNew ? 'New book' : esc(b.title)}</p>
+          ${isNew ? `<p class="muted" style="margin:0">${beforeTitle ? 'Will be inserted before <b>' + esc(beforeTitle) + '</b>.' : 'Will be added at the end of the queue.'}</p>` : `
+          <div class="vc-stats"><div><b>${pct(fmt, b)}%</b>${posText(fmt, b)}</div><div><b>${s?.today ? amount(fmt, s.today, true) : '—'}</b>today</div><div><b>${s ? dateFmt(s.fin) : 'Done'}</b>${b.due ? 'deadline' : 'planned finish'}</div></div>`}
+          ${fieldsHTML(fmt, b, s).replace('__EXTRA__', '')}
+          ${b ? `<div><button class="link danger" data-act="delete" data-id="${b.id}">Delete this book</button></div>` : ''}
+        </div>
+        <div class="df">${b ? `<button data-act="complete" data-id="${b.id}">${b.done ? 'Reopen' : '✓ Mark finished'}</button>` : '<button data-act="close">Cancel</button>'}<button class="primary" data-act="save">${isNew ? 'Add book' : 'Save'}</button></div>
+      </section>`;
+  }
+  return { main, overlay };
+}
+
+/* =================== prototype switcher & frames =================== */
+const VARIANTS = {
+  A: { name: 'List + edit sheet', render: renderA,
+    desc: 'One compact list per format. Tap a book: phone opens a bottom sheet, desktop shows a fixed side panel. Nothing is visible until you need it.',
+    bullets: ['"Choose book to edit" disappears: the list <i>is</i> the picker.', 'Insert Before becomes a "Position in queue" field when adding.', 'Move / Finished / Delete sit in one quiet row inside the sheet; Save is the only big button.', 'Groups and finished books move to the ⋯ menu.'] },
+  B: { name: 'Editable table', render: renderB,
+    desc: 'A spreadsheet-like table. Every value is edited in place and saves on change, so there is no form, no Replace and no Cancel.',
+    bullets: ['Phone: tap a row to expand its fields inline. Desktop: one dense row per book.', 'Tick rows to get one floating action bar: move, insert above, read together, finished, delete.', 'Dates show the automatic value in grey; click to pin an override (📌).', "Today's reading becomes a column instead of a separate section."] },
+  C: { name: 'Today + queue timeline', render: renderC,
+    desc: "Today's targets come first. Each format's queue is a timeline (desktop shows all three side by side). Tap a book to open its own page.",
+    bullets: ['Grouped books share one timeline node ("Read together").', '"Arrange" shows ↑↓, insert points and ⛓ links between neighbours, so the group dialog and Move buttons go away.', 'Book page: progress stats, fields, then Mark finished + Save. Delete is a text link.'] },
+};
+const KEYS = Object.keys(VARIANTS);
+const params = new URLSearchParams(location.search);
+let variant = KEYS.includes(params.get('variant')) ? params.get('variant') : 'A';
+let view = ['phone', 'desktop', 'both'].includes(params.get('view')) ? params.get('view') : (innerWidth < 900 ? 'phone' : 'both');
+let frames = [];
+const newUI = () => ({ fmt: 'physical', sel: null, insertBefore: null, mode: null, checked: new Set(), menu: false, showDone: false, todayOpen: false, expanded: null, editDate: null, toast: null, focusKey: null });
+
+function toast(fr, msg, undo) {
+  fr.ui.toast = { msg, undo }; clearTimeout(fr.tt);
+  fr.tt = setTimeout(() => { fr.ui.toast = null; renderFrame(fr); }, undo ? 4000 : 1800);
+}
+
+function renderFrame(fr) {
+  const ui = fr.ui;
+  if (ui.sel && ui.sel !== 'new' && !findBook(ui.sel)) ui.sel = null;
+  ui.checked.forEach((id) => { if (!findBook(id)) ui.checked.delete(id); });
+  const scrolls = {}; fr.el.querySelectorAll('[data-scroll]').forEach((n) => (scrolls[n.dataset.scroll] = n.scrollTop));
+  const act = document.activeElement; const focusKey = ui.focusKey || (fr.el.contains(act) && act.dataset.key);
+  const caret = !ui.focusKey && act?.selectionStart != null ? act.selectionStart : null;
+  const { main, overlay } = VARIANTS[variant].render(ui, fr.kind);
+  fr.el.innerHTML = `
+    <header class="app-header"><h1>Reading Plan</h1><button class="icon-btn" aria-label="Settings" tabindex="-1">⚙</button></header>
+    <div class="scroll" data-scroll="main">${main}</div>
+    <nav class="tabbar"><span>Session</span><span>Plan</span><span class="on">Books</span><span>Charts</span></nav>
+    ${overlay}
+    ${ui.toast ? `<div class="toast">${esc(ui.toast.msg)}${ui.toast.undo ? '<button data-act="undo">Undo</button>' : ''}</div>` : ''}`;
+  fr.el.querySelectorAll('[data-scroll]').forEach((n) => scrolls[n.dataset.scroll] && (n.scrollTop = scrolls[n.dataset.scroll]));
+  if (focusKey) { const n = fr.el.querySelector(`[data-key="${focusKey}"]`); if (n) { n.focus({ preventScroll: !ui.focusKey }); if (ui.focusKey && n.select) n.select(); else if (caret != null) try { n.setSelectionRange(caret, caret); } catch {} } }
+  ui.focusKey = null;
+}
+function render() { frames.forEach(renderFrame); dumpState(); }
+
+function onAct(fr, a, t) {
+  const ui = fr.ui, id = t.dataset.id;
+  switch (a) {
+    case 'fmt': Object.assign(ui, { fmt: t.dataset.fmt, sel: null, mode: null, menu: false, expanded: null }); ui.checked.clear(); break;
+    case 'select': ui.sel = id; ui.fmt = findBook(id).fmt; ui.menu = false; ui.insertBefore = null; break;
+    case 'toggle': ui.checked.has(id) ? ui.checked.delete(id) : ui.checked.add(id); break;
+    case 'new': ui.sel = 'new'; ui.fmt = t.dataset.fmt || ui.fmt; ui.insertBefore = t.dataset.before || null; ui.menu = false; ui.mode = null; ui.focusKey = 'f-title'; break;
+    case 'close': ui.sel = null; ui.menu = false; break;
+    case 'save': {
+      const form = fr.el.querySelector('[data-form]'); const v = readForm(fr, form, ui.fmt); if (!v) break;
+      if (ui.sel === 'new') {
+        const nid = addBook(ui.fmt, v, form.elements.before ? form.elements.before.value || null : ui.insertBefore);
+        ui.sel = variant === 'A' && fr.kind === 'desktop' ? nid : null; toast(fr, 'Book added');
+      } else { updateBook(ui.sel, v); toast(fr, 'Saved'); if (fr.kind === 'phone' || variant === 'C') ui.sel = null; }
+      break; }
+    case 'move': if (!moveBook(id, +t.dataset.dir)) toast(fr, +t.dataset.dir < 0 ? 'Already first' : 'Already last'); else toast(fr, +t.dataset.dir < 0 ? 'Moved up' : 'Moved down'); break;
+    case 'complete': { const d = completeBook(id); if (ui.sel === id && (variant === 'C' || fr.kind === 'phone')) ui.sel = null; toast(fr, d ? 'Marked finished' : 'Back in the queue'); break; }
+    case 'delete': undoSnap = structuredClone(data); deleteBook(id); toast(fr, 'Book deleted', true); break;
+    case 'undo': if (undoSnap) { data = undoSnap; undoSnap = null; } ui.toast = null; break;
+    case 'ungroup': ungroup(id); toast(fr, 'Removed from group'); break;
+    case 'menu': ui.menu = !ui.menu; break;
+    case 'mode': ui.mode = ui.mode === t.dataset.mode ? null : t.dataset.mode; ui.checked.clear(); ui.menu = false; ui.sel = null; if (t.dataset.fmt) ui.fmt = t.dataset.fmt; break;
+    case 'group-apply': groupBooks([...ui.checked]); ui.mode = null; ui.checked.clear(); toast(fr, 'Grouped: read together'); break;
+    case 'clear-groups': clearGroups(ui.fmt); ui.menu = false; toast(fr, 'Groups cleared'); break;
+    case 'show-done': ui.showDone = !ui.showDone; ui.menu = false; break;
+    case 'today': ui.todayOpen = !ui.todayOpen; break;
+    case 'expand': ui.expanded = ui.expanded === id ? null : id; break;
+    case 'edit-date': ui.editDate = t.dataset.key; ui.focusKey = t.dataset.key; break;
+    case 'clear-date': { const fld = t.closest('.fld'); fld.querySelector('input').value = ''; t.replaceWith(Object.assign(document.createElement('small'), { textContent: 'Automatic (after save)' })); return; }
+    case 'clear-check': ui.checked.clear(); break;
+    case 'link': toggleLink(t.dataset.a, t.dataset.b); break;
+    case 'add-row': {
+      const row = t.closest('.vb-add'); const title = row.querySelector('.t').value.trim();
+      const from = parsePos(ui.fmt, row.querySelector('.from').value) ?? (FORMATS[ui.fmt].audio ? 0 : 1), to = parsePos(ui.fmt, row.querySelector('.to').value);
+      if (!title) { toast(fr, 'Type a title first'); ui.focusKey = 'add-title'; break; }
+      if (!to || isNaN(to) || to <= from) { toast(fr, FORMATS[ui.fmt].audio ? 'Enter an end time (h:mm)' : 'Enter an end page'); ui.focusKey = 'add-to'; break; }
+      addBook(ui.fmt, { title, from, to }); toast(fr, 'Book added'); ui.focusKey = 'add-title'; break; }
+    case 'batch': {
+      const ids = [...ui.checked], op = t.dataset.op;
+      if (op === 'up' || op === 'down') moveBook(ids[0], op === 'up' ? -1 : 1);
+      if (op === 'insert') { const nid = addBook(ui.fmt, { title: 'New book', from: FORMATS[ui.fmt].audio ? 0 : 1, to: FORMATS[ui.fmt].audio ? 36000 : 300 }, ids[0]); ui.checked.clear(); ui.expanded = nid; ui.focusKey = nid + '-title'; toast(fr, 'Inserted. Name it'); }
+      if (op === 'group') { groupBooks(ids); ui.checked.clear(); toast(fr, 'Grouped: read together'); }
+      if (op === 'complete') { ids.forEach(completeBook); ui.checked.clear(); toast(fr, 'Marked finished'); }
+      if (op === 'delete') { undoSnap = structuredClone(data); ids.forEach(deleteBook); ui.checked.clear(); toast(fr, `${ids.length} deleted`, true); }
+      break; }
+  }
+  render();
+}
+function onChange(fr, c, t) {
+  const ui = fr.ui;
+  if (c === 'check') { t.checked ? ui.checked.add(t.dataset.id) : ui.checked.delete(t.dataset.id); render(); return; }
+  if (c === 'cell') {
+    const { fmt, b } = findBook(t.dataset.id), field = t.dataset.field; let v = t.value;
+    if (field === 'from' || field === 'to') {
+      v = parsePos(fmt, v); const from = field === 'from' ? v : b.from, to = field === 'to' ? v : b.to;
+      if (v == null || isNaN(v) || to <= from) { toast(fr, 'End must be after start'); setTimeout(render); return; }
+    }
+    if (field === 'title' && !v.trim()) { setTimeout(render); return; }
+    b[field] = v; if (field === 'start' || field === 'due') ui.editDate = null;
+    toast(fr, 'Saved'); setTimeout(render); // defer so focus has moved to the next field first
+  }
+}
+
+function dumpState() {
+  const panel = document.getElementById('statepanel'); if (panel.hidden) return;
+  panel.textContent = Object.entries(data).map(([k, list]) => `${FORMATS[k].label}\n` + list.map((b, i) =>
+    `  ${b.done ? '✓' : i + 1 + '.'} ${b.title}  [${posStr(k, b.from)}–${posStr(k, b.to)}${b.cur != null ? ', at ' + posStr(k, b.cur) : ''}]${b.group ? '  group ' + b.group : ''}${b.start ? '  start=' + b.start : ''}${b.due ? '  due=' + b.due : ''}`).join('\n')).join('\n\n')
+    + `\n\nUI (per frame)\n` + frames.map((f) => `  ${f.kind}: fmt=${f.ui.fmt} sel=${f.ui.sel} mode=${f.ui.mode} checked=[${[...f.ui.checked]}]`).join('\n');
+}
+
+function buildStage() {
+  const stage = document.getElementById('stage'); stage.innerHTML = ''; frames = [];
+  const kinds = view === 'both' ? ['phone', 'desktop'] : [view];
+  for (const kind of kinds) {
+    const wrap = document.createElement('div'); wrap.className = 'dwrap';
+    wrap.innerHTML = `<div class="dlabel">${kind === 'phone' ? 'Phone · 390 px' : 'Desktop · 1280 px'}</div><div class="dbox"><div class="device ${kind}">${kind === 'desktop' ? '<div class="browserbar"><i></i><i></i><i></i><span>reading-plan / books</span></div>' : ''}<div class="app"></div></div></div>`;
+    stage.append(wrap);
+    const fr = { kind, el: wrap.querySelector('.app'), ui: newUI(), box: wrap.querySelector('.dbox'), dev: wrap.querySelector('.device') };
+    fr.el.addEventListener('click', (e) => { const t = e.target.closest('[data-act]'); if (t && fr.el.contains(t) && !t.disabled) { e.preventDefault(); onAct(fr, t.dataset.act, t); } });
+    fr.el.addEventListener('change', (e) => { const t = e.target.closest('[data-change]'); if (t) onChange(fr, t.dataset.change, t); });
+    fr.el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('.vb-add input')) onAct(fr, 'add-row', e.target); if (e.key === 'Escape' && fr.ui.sel) onAct(fr, 'close', e.target); });
+    frames.push(fr);
+  }
+  fit(); render();
+}
+function fit() {
+  const avail = document.getElementById('stage').clientWidth - 32;
+  const nat = frames.map((f) => [f.dev.offsetWidth, f.dev.offsetHeight]);
+  const totalW = nat.reduce((n, [w]) => n + w, 0) + 24 * (nat.length - 1);
+  const s = Math.min(1, avail / totalW);
+  frames.forEach((f, i) => { f.dev.style.transform = `scale(${s})`; f.box.style.width = nat[i][0] * s + 'px'; f.box.style.height = nat[i][1] * s + 'px'; });
+}
+function setURL() { const p = new URLSearchParams(location.search); p.set('variant', variant); p.set('view', view); history.replaceState(null, '', '?' + p); }
+function syncChrome() {
+  const v = VARIANTS[variant];
+  document.getElementById('vlabel').textContent = `${variant} · ${v.name}  (${KEYS.indexOf(variant) + 1}/${KEYS.length})`;
+  document.getElementById('desc').innerHTML = `<b>${variant}. ${v.name}</b>: ${v.desc}<ul>${v.bullets.map((x) => `<li>${x}</li>`).join('')}</ul>`;
+  document.querySelectorAll('[data-view]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.view === view));
+  setURL();
+}
+function go(d) { variant = KEYS[(KEYS.indexOf(variant) + d + KEYS.length) % KEYS.length]; frames.forEach((f) => (f.ui = newUI())); syncChrome(); render(); }
+document.getElementById('prev').onclick = () => go(-1);
+document.getElementById('next').onclick = () => go(1);
+document.getElementById('statebtn').onclick = (e) => { const p = document.getElementById('statepanel'); p.hidden = !p.hidden; e.currentTarget.setAttribute('aria-pressed', !p.hidden); dumpState(); };
+document.querySelectorAll('[data-view]').forEach((b) => (b.onclick = () => { view = b.dataset.view; syncChrome(); buildStage(); }));
+addEventListener('keydown', (e) => {
+  if (e.target.closest('input,textarea,select,[contenteditable]')) return;
+  if (e.key === 'ArrowLeft') go(-1); if (e.key === 'ArrowRight') go(1);
+});
+addEventListener('resize', fit);
+syncChrome(); buildStage();
+</script>
+</body>
+</html>

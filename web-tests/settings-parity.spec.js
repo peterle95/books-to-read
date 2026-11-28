@@ -1,4 +1,5 @@
 const { test, expect } = require('@playwright/test');
+const { addBook } = require('./books-helper');
 const { confirmBundleImport } = require('./bundle-helper');
 const { createHash } = require('node:crypto');
 const fs = require('node:fs');
@@ -92,12 +93,7 @@ test('imported summary options survive book edits and manual ZIP round-trip with
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await importFiles(page, fixture());
     await page.getByRole('button', { name: 'Books', exact: true }).click();
-    await page.locator('#book-title').fill('Preserve options');
-    await page.locator('#book-from').fill('1');
-    await page.locator('#book-to').fill('20');
-    await page.getByRole('button', { name: 'Add', exact: true }).click();
-    await expect(page.getByTestId('editor-status')).toBeEmpty();
-    await page.waitForFunction(() => typeof bundleWritePending === 'undefined' || !bundleWritePending);
+    await addBook(page, 'Physical books', { title: 'Preserve options', from: '1', to: '20' });
     expect(await page.evaluate(() => readBundleFiles().plan.stats_options)).toEqual(options);
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     const download = page.waitForEvent('download');

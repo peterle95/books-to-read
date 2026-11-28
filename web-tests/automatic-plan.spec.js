@@ -1,4 +1,5 @@
 const { test, expect } = require('@playwright/test');
+const { addBook } = require('./books-helper');
 
 test('new plan books are scheduled on save and replacement stays atomic', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-11-25T12:00:00'));
@@ -36,12 +37,7 @@ test('new plan books are scheduled on save and replacement stays atomic', async 
   await page.getByRole('button', { name: 'Reading schedule', exact: true }).click();
   await expect(page.locator('#plan-schedule input, #plan-schedule button')).toHaveCount(0);
   await main.getByRole('button', { name: 'Books' }).click();
-  const books = page.locator('#book-form');
-  await books.getByLabel('Title', { exact: true }).fill('New paper');
-  await books.getByLabel('End page', { exact: true }).fill('120');
-  await books.getByRole('button', { name: 'Add', exact: true }).click();
-  await expect(page.getByTestId('editor-status')).toBeEmpty();
-  await page.waitForFunction(() => typeof bundleWritePending === 'undefined' || !bundleWritePending);
+  await addBook(page, 'Physical books', { title: 'New paper', to: '120' });
   const updated = await bundle();
   expect(updated.books.sections[0].books).toHaveLength(2);
   expect(updated.books.sections[0].books[0].baseline_schedule.deadline).not.toBe('2026-12-31');

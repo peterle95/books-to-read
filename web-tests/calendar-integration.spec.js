@@ -1,5 +1,6 @@
 const { test, expect } = require('@playwright/test');
 const { createHash } = require('node:crypto');
+const { openBook, settle, detail } = require('./books-helper');
 
 const calendar = (page) => page.getByRole('dialog', { name: 'Choose date', exact: true });
 const rawBundle = (page) => page.evaluate(() => localStorage.getItem('reading-plan-bundle-v1'));
@@ -56,9 +57,9 @@ async function chooseDate(page, input, iso, commit = true) {
 
 async function selectFirst(page) {
   await tab(page, 'Books');
-  await tab(page, 'Choose book to edit');
-  await page.getByRole('radio', { name: '1. First', exact: true }).click();
+  await openBook(page, 'First');
 }
+const saveBook = (page) => page.locator('#save-book').click();
 
 test('four ISO fields remain editable; only rest and override fields attach readonly calendars', async ({ page }) => {
   await load(page);
@@ -103,7 +104,7 @@ test('four ISO fields remain editable; only rest and override fields attach read
   await expect(page.locator('input[aria-controls="reading-calendar"]')).toHaveCount(4);
 });
 
-test('Books OK only changes draft/events; Cancel, Set and Clear retain unrelated drafts and records', async ({ page }) => {
+test('Books calendar OK and automatic date only change the draft; Save writes dates with unrelated drafts intact', async ({ page }) => {
   await load(page);
   await selectFirst(page);
   await page.locator('#book-title').fill('Unsaved title');
@@ -120,25 +121,32 @@ test('Books OK only changes draft/events; Cancel, Set and Clear retain unrelated
   await chooseDate(page, input, '2030-12-10');
   await expect(input).toHaveValue('2030-12-10');
   expect(await page.evaluate(() => dateEvents)).toEqual(['input', 'change']);
+  await page.locator('#clear-book-deadline').click();
+  await expect(input).toHaveValue('');
+  await expect(page.locator('#book-title')).toHaveValue('Unsaved title');
+  await expect(page.locator('#book-to')).toHaveValue('999');
   expect(await rawBundle(page)).toBe(raw);
-  await page.locator('#set-book-deadline').click();
-  await expect(page.getByTestId('editor-status')).toBeEmpty();
-  await page.waitForFunction(() => typeof bundleWritePending === 'undefined' || !bundleWritePending);
+  // Restore the page fields so only the date reaches storage.
+  await page.locator('#book-title').fill('First');
+  await page.locator('#book-to').fill('100');
+  await chooseDate(page, input, '2030-12-10');
+  expect(await rawBundle(page)).toBe(raw);
+  await saveBook(page);
+  await expect(detail(page)).toBeHidden();
+  await settle(page);
   const saved = await snapshot(page);
   expect(saved.books.sections[0].books[0].deadline_override).toBe('2030-12-10');
+  expect(saved.books.sections[0].books[0].title).toBe('First');
   expect(saved.books.sections[0].books[1]).toEqual(before.books.sections[0].books[1]);
   expect(saved.sessions).toEqual(before.sessions);
   expect(saved.plan).toEqual(before.plan);
-  await expect(page.locator('#book-title')).toHaveValue('Unsaved title');
-  await expect(page.locator('#book-to')).toHaveValue('999');
-  await page.locator('#clear-book-deadline').click();
-  await expect(page.getByTestId('editor-status')).toBeEmpty();
-  await page.waitForFunction(() => typeof bundleWritePending === 'undefined' || !bundleWritePending);
-  await expect(input).toHaveValue('');
-  const cleared = await rawBundle(page);
-  await page.locator('#set-book-deadline').click();
-  await expect(page.getByTestId('editor-status')).toContainText('real date');
-  expect(await rawBundle(page)).toBe(cleared);
+  await selectFirst(page);
+  const savedRaw = await rawBundle(page);
+  await input.evaluate((field) => { field.value = '2030-02-30'; });
+  await saveBook(page);
+  await expect(page.locator('#book-detail-status')).toContainText('real date');
+  await expect(detail(page)).toBeVisible();
+  expect(await rawBundle(page)).toBe(savedRaw);
 });
 
 test('rest ranges reject absent, invalid and reversed drafts; calendar OK never saves before Add', async ({ page }) => {
@@ -177,32 +185,31 @@ test('rest ranges reject absent, invalid and reversed drafts; calendar OK never 
   expect((await snapshot(page)).plan.rest_days).toEqual([{ start_date: '2030-03-12', end_date: '2030-03-13' }]);
 });
 
-test('Books override calendars reopen saved values and require explicit Set', async ({ page }) => {
+test('Books override calendars reopen saved values and apply only on Save', async ({ page }) => {
   await load(page);
   await tab(page, 'Books');
-  await tab(page, 'Choose book to edit');
-  await page.getByRole('radio', { name: '2. Second', exact: true }).click();
-  const input = page.getByLabel('Start date override', { exact: true });
-  const status = page.getByTestId('editor-status');
+  await openBook(page, 'Second');
+  const input = page.locator('#book-start-override');
   const raw = await rawBundle(page);
-  await tab(page, 'Set start date');
-  await expect(status).toContainText('real date');
-  expect(await rawBundle(page)).toBe(raw);
   await chooseDate(page, input, '2030-02-12');
   expect(await rawBundle(page)).toBe(raw);
-  await tab(page, 'Set start date');
-  await expect(status).toBeEmpty();
-  await page.waitForFunction(() => typeof bundleWritePending === 'undefined' || !bundleWritePending);
+  await saveBook(page);
+  await expect(detail(page)).toBeHidden();
+  await settle(page);
+  await openBook(page, 'Second');
   await expect(input).toHaveValue('2030-02-12');
   await input.click();
   await expect(page.locator('#reading-calendar-month')).toHaveText('February 2030');
   await page.keyboard.press('Escape');
-  const deadline = page.getByLabel('Deadline override', { exact: true });
+  await expect(calendar(page)).not.toBeVisible();
+  const deadline = page.locator('#book-deadline-override');
   await chooseDate(page, deadline, '2030-10-20');
-  await tab(page, 'Set deadline');
-  await expect(status).toBeEmpty();
-  await page.waitForFunction(() => typeof bundleWritePending === 'undefined' || !bundleWritePending);
+  await saveBook(page);
+  await expect(detail(page)).toBeHidden();
+  await settle(page);
+  await openBook(page, 'Second');
   await expect(deadline).toHaveValue('2030-10-20');
+  expect((await snapshot(page)).books.sections[0].books[1]).toMatchObject({ start_date_override: '2030-02-12', deadline_override: '2030-10-20' });
 });
 
 test('editable ISO fields and readonly overrides validate real and required dates before saves', async ({ page }) => {
@@ -219,14 +226,19 @@ test('editable ISO fields and readonly overrides validate real and required date
   }
   await tab(page, 'Cancel');
   await selectFirst(page);
-  for (const kind of ['start', 'deadline']) {
-    for (const value of ['', '2030-02-30', '0000-02-29']) {
-      await page.locator(`#book-${kind}-override`).evaluate((field, next) => { field.value = next; }, value);
-      await page.locator(`#set-book-${kind}`).click();
-      await expect(page.getByTestId('editor-status')).toContainText('real date');
+  // A blank override means automatic, so only impossible dates are rejected.
+  for (const [kind, saved] of [['start', '2030-03-11'], ['deadline', '2030-11-05']]) {
+    const field = page.locator(`#book-${kind}-override`);
+    for (const value of ['2030-02-30', '0000-02-29']) {
+      await field.evaluate((input, next) => { input.value = next; }, value);
+      await saveBook(page);
+      await expect(page.locator('#book-detail-status')).toContainText('real date');
       expect(await rawBundle(page)).toBe(raw);
     }
+    await field.evaluate((input, next) => { input.value = next; }, saved);
   }
+  await page.keyboard.press('Escape');
+  await expect(detail(page)).toBeHidden();
   await tab(page, 'Session');
   await page.locator('#session-all').click();
   await page.locator('#session-position').fill('10');

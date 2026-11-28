@@ -1,5 +1,6 @@
 const { test, expect } = require('@playwright/test');
 const { createHash } = require('node:crypto');
+const { arrange } = require('./books-helper');
 
 async function populate(page, withBaselines = false) {
   await page.clock.setFixedTime(new Date('2026-11-06T12:00:00Z'));
@@ -47,7 +48,7 @@ const tab = async (page, name) => {
   await page.evaluate(() => window.scrollTo(0, 0));
 };
 
-test('360x732 chart controls, group rows and Metrics table viewport retain native geometry', async ({ page }, testInfo) => {
+test('360x732 chart controls, arrange rows and Metrics table viewport retain native geometry', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 360, height: 732 });
   await populate(page, true);
   const original = await page.evaluate(() => localStorage.getItem(bundleKey));
@@ -91,21 +92,25 @@ test('360x732 chart controls, group rows and Metrics table viewport retain nativ
   await page.screenshot({ path: testInfo.outputPath('metrics-inner-viewport.png') });
   await page.locator('#metrics-close').click();
   await tab(page, 'Books');
-  await page.locator('#select-book-group').click();
-  const dialog = page.locator('#book-group-dialog');
-  expect((await dialog.boundingBox()).width).toBe(310);
-  const rows = dialog.locator('#book-group-choices label');
-  const first = await rows.nth(0).boundingBox(), second = await rows.nth(1).boundingBox();
-  expect(first.height).toBe(48);
-  expect(second.y).toBe(first.y + first.height);
-  const checkbox = await rows.first().getByRole('checkbox').boundingBox();
-  expect(checkbox.width).toBe(18);
-  expect(checkbox.x).toBe(52);
-  await expect(rows.first().getByRole('checkbox')).toHaveCSS('border-width', '2px');
-  expect((await dialog.locator('.dialog-actions').boundingBox()).height).toBe(62);
-  await expect(page.locator('#book-group-status')).toBeHidden();
-  await page.screenshot({ path: testInfo.outputPath('group-picker-geometry.png') });
-  await page.locator('#cancel-book-group').click();
+  const physical = await arrange(page, 'Physical books');
+  const rows = await physical.locator('.books-arrange > li').evaluateAll((items) => items.map((item) => {
+    const box = item.getBoundingClientRect();
+    return { kind: item.className, x: box.x, y: box.y, width: box.width, height: box.height };
+  }));
+  expect(rows.map((row) => row.kind)).toEqual(['books-between', 'books-arrange-row', 'books-between', 'books-arrange-row', 'books-between']);
+  for (const row of rows) expect([row.x, row.width]).toEqual([31, 298]);
+  for (let index = 1; index < rows.length; index += 1) expect(rows[index].y).toBeGreaterThanOrEqual(rows[index - 1].y + rows[index - 1].height);
+  expect(rows.filter((row) => row.kind === 'books-arrange-row').map((row) => row.height)).toEqual([54, 54]);
+  // Move controls keep a 44px touch target; the link between grouped books shows as pressed.
+  for (const name of ['Move Synthetic paper - history and projection down', 'Move Synthetic simultaneous partner up']) {
+    const move = await physical.getByRole('button', { name, exact: true }).boundingBox();
+    expect([move.width, move.height]).toEqual([44, 44]);
+  }
+  await expect(physical.getByRole('button', { name: 'Read Synthetic paper - history and projection and Synthetic simultaneous partner together', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(physical.getByRole('button', { name: 'Clear groups', exact: true })).toBeEnabled();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+  await page.screenshot({ path: testInfo.outputPath('arrange-geometry.png') });
+  await physical.getByRole('button', { name: 'Done arranging Physical books', exact: true }).click();
   expect(await page.evaluate(() => localStorage.getItem(bundleKey))).toBe(original);
 });
 
@@ -125,15 +130,26 @@ test('populated 360x732 first fold preserves native page gutters and useful land
   expect(books.width).toBe(328);
   await expect(page.locator('#screen-books > section')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await expect(page.locator('#editor-status')).toBeHidden();
-  expect((await page.locator('#books-heading').boundingBox()).y).toBeLessThan(110);
+  expect((await page.locator('#books-today-heading').boundingBox()).y).toBeLessThan(110);
+  // The first fold shows today's tiles, the format switch and the first lane cards above the tab bar.
+  const nav = await page.getByRole('navigation').boundingBox();
+  await expect(page.locator('#books-today-tiles .books-tile')).toHaveCount(4);
+  await expect(page.getByRole('button', { name: 'Show Physical books', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  const cards = page.locator('.books-lane[data-format="Physical books"] .books-card');
+  await expect(cards).toHaveCount(2);
+  const lastCard = await cards.last().boundingBox();
+  expect(lastCard.y + lastCard.height).toBeLessThan(nav.y);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+  await page.screenshot({ path: testInfo.outputPath('populated-books-360x732.png') });
+  await cards.first().click();
   await expect(page.getByLabel('Start page', { exact: true })).toHaveCSS('height', '50px');
   // ReadingPlanUi.editText has no hint, so empty override fields stay blank.
   expect(await page.locator('#book-start-override').getAttribute('placeholder')).toBeNull();
   await expect(page.locator('label[for="book-title"]')).toHaveCSS('font-weight', '400');
-  const nav = await page.getByRole('navigation').boundingBox();
   const deadline = await page.locator('label[for="book-deadline-override"]').boundingBox();
-  expect(deadline.y + deadline.height).toBeLessThan(nav.y);
-  await page.screenshot({ path: testInfo.outputPath('populated-books-360x732.png') });
+  expect(deadline.y + deadline.height).toBeLessThan(732);
+  await page.getByRole('button', { name: '‹ Books', exact: true }).click();
+  await expect(page.locator('#book-detail')).toBeHidden();
 
   await tab(page, 'Plan');
   const quarter = await page.locator('#quarter-shortcut').boundingBox();
@@ -178,22 +194,21 @@ test('populated 360x732 first fold preserves native page gutters and useful land
   expect(await page.evaluate(() => localStorage.getItem(bundleKey))).toBe(original);
 });
 
-test('populated chooser, group and history use native alert actions without losing accessible controls', async ({ page }) => {
+test('populated book detail, group and history use native actions without losing accessible controls', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 732 });
   await populate(page);
   const original = await page.evaluate(() => localStorage.getItem(bundleKey));
   await tab(page, 'Books');
-  await page.getByRole('button', { name: 'Choose book to edit', exact: true }).click();
-  const chooser = page.getByRole('dialog', { name: 'Choose a book to edit', exact: true });
-  await expect(chooser).toHaveCSS('background-color', 'rgb(255, 255, 255)');
-  await expect(chooser.getByRole('heading')).toHaveCSS('font-weight', '400');
-  await chooser.getByRole('radio', { name: '1. Synthetic paper - history and projection', exact: true }).click();
-  await expect(chooser).not.toBeVisible();
-  await page.getByRole('button', { name: 'Select simultaneous books', exact: true }).click();
-  const group = page.getByRole('dialog', { name: 'Select books to read simultaneously', exact: true });
-  await expect(group.getByRole('checkbox', { name: '1. Synthetic paper - history and projection', exact: true })).toBeChecked();
-  await expect(group.getByRole('button')).toHaveText(['Cancel', 'Apply']);
-  await group.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.locator('.books-card[data-book-id="paper-0"]').click();
+  const bookDetail = page.getByRole('dialog', { name: 'Synthetic paper - history and projection', exact: true });
+  await expect(bookDetail).toHaveCSS('background-color', 'rgb(255, 248, 240)');
+  // Phones show the detail as a full sheet with a back link instead of Cancel.
+  expect(await bookDetail.boundingBox()).toEqual({ x: 0, y: 0, width: 360, height: 732 });
+  await expect(bookDetail.locator('.book-detail-foot button:visible')).toHaveText(['✓ Mark finished', 'Save']);
+  await expect(bookDetail.getByRole('button', { name: 'Delete this book', exact: true })).toBeVisible();
+  await bookDetail.getByRole('button', { name: '‹ Books', exact: true }).click();
+  await expect(bookDetail).not.toBeVisible();
+  await expect(page.locator('.books-lane[data-format="Physical books"] .books-node.multi .books-card')).toHaveCount(2);
   await tab(page, 'Session');
   await expect(page.locator('#session-books button').first()).toHaveCSS('font-weight', '400');
   const bookButtons = page.locator('#session-books button');
@@ -282,16 +297,19 @@ test('360x732 populated sheets preserve native hierarchy, density and pinned chr
   await deletion.getByRole('button', { name: 'Cancel', exact: true }).click();
   await sheet.getByRole('button', { name: 'Close', exact: true }).click();
   await tab(page, 'Books');
-  await page.locator('#open-book-picker').click();
-  const chooser = page.locator('#book-picker-dialog');
-  const cancel = await chooser.getByRole('button', { name: 'Cancel', exact: true }).boundingBox();
-  const chooserBox = await chooser.boundingBox();
-  expect(cancel.x).toBeGreaterThan(chooserBox.x + chooserBox.width / 2);
-  await page.screenshot({ path: testInfo.outputPath('chooser-actions.png') });
+  await page.locator('.books-card[data-book-id="paper-1"]').click();
+  const bookDetail = page.locator('#book-detail');
+  const save = await bookDetail.getByRole('button', { name: 'Save', exact: true }).boundingBox();
+  const detailBox = await bookDetail.boundingBox();
+  expect(save.x).toBeGreaterThan(detailBox.x + detailBox.width / 2);
+  await page.screenshot({ path: testInfo.outputPath('detail-actions.png') });
   await page.keyboard.press('Escape');
-  await page.locator('#today-reading').scrollIntoViewIfNeeded();
+  await expect(bookDetail).toBeHidden();
+  await page.locator('.books-lane[data-format="Physical books"]').scrollIntoViewIfNeeded();
   expect((await page.locator('.app-header').boundingBox()).y).toBe(0);
-  await expect(page.locator('#today-reading table').first()).toHaveCSS('white-space', 'nowrap');
+  // Today's tiles scroll sideways inside their strip instead of widening the page.
+  await expect(page.locator('#books-today-tiles')).toHaveCSS('overflow-x', 'auto');
+  await expect(page.locator('#books-today-tiles')).toHaveCSS('flex-wrap', 'nowrap');
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
   await page.screenshot({ path: testInfo.outputPath('books-pinned-header.png') });
   expect(await page.evaluate(() => localStorage.getItem(bundleKey))).toBe(original);

@@ -1,4 +1,5 @@
 const { test, expect } = require('@playwright/test');
+const { arrange, openBook, settle } = require('./books-helper');
 const { chooseDate } = require('./calendar-helper');
 const { createHash } = require('node:crypto');
 const fs = require('node:fs');
@@ -365,8 +366,7 @@ write_json_bundle(sys.argv[1], [
     const row = (title) => page.locator('#schedule-rows tr').filter({ has: page.getByRole('cell', { name: title, exact: true }) });
     const selectFirst = async () => {
       await page.getByRole('button', { name: 'Books', exact: true }).click();
-      await page.getByRole('button', { name: 'Choose book to edit' }).click();
-      await page.getByRole('radio', { name: '1. First', exact: true }).click();
+      await openBook(page, 'First');
     };
     const showSchedule = async () => {
       await page.getByRole('button', { name: 'Plan', exact: true }).click();
@@ -383,19 +383,13 @@ write_json_bundle(sys.argv[1], [
     await page.getByRole('button', { name: 'Reading schedule', exact: true }).click();
     await expect(row('First').locator('td').nth(3)).toHaveText('2030-01-26');
 
-    // Only adjacent books can share one shared schedule.
+    // Only neighbours can be linked, so a shared schedule is always consecutive.
     await page.getByRole('button', { name: 'Books', exact: true }).click();
-    await page.getByRole('button', { name: 'Select simultaneous books', exact: true }).click();
-    await page.getByRole('checkbox', { name: 'First' }).check();
-    await page.getByRole('checkbox', { name: 'Third' }).check();
-    await page.locator('#book-group-dialog').getByRole('button', { name: 'Apply', exact: true }).click();
-    await expect(page.locator('#book-group-status')).toHaveText('Books read together must be consecutive in the section.');
-    await expect(page.getByLabel('Simultaneous groups').locator('li')).toHaveCount(0);
-
-    await page.getByRole('checkbox', { name: 'Third' }).uncheck();
-    await page.getByRole('checkbox', { name: 'Second' }).check();
-    await page.locator('#book-group-dialog').getByRole('button', { name: 'Apply', exact: true }).click();
-    await expect(page.locator('#book-group-dialog')).not.toBeVisible();
+    const physical = await arrange(page, 'Physical books');
+    await expect(physical.getByRole('button', { name: /^Read First and Third together$/ })).toHaveCount(0);
+    await physical.getByRole('button', { name: 'Read First and Second together', exact: true }).click();
+    await expect(physical.getByRole('button', { name: 'Read First and Second together', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await settle(page);
     await page.getByRole('button', { name: 'Plan', exact: true }).click();
     await page.getByRole('button', { name: 'Reading schedule', exact: true }).click();
     await expect(page.getByLabel('Simultaneous groups').locator('li')).toHaveText('Physical books: First, Second');
@@ -411,15 +405,17 @@ write_json_bundle(sys.argv[1], [
     // A deadline override gives one book an independent schedule.
     await selectFirst();
     const deadline = page.getByLabel('Deadline override', { exact: true });
-    const setDeadline = page.getByRole('button', { name: 'Set deadline', exact: true });
-    const status = page.getByTestId('editor-status');
+    // Dates apply on Save; a rejected date keeps the detail open with its reason.
+    const save = page.locator('#save-book');
+    const status = page.locator('#book-detail-status');
     await chooseDate(page, deadline, '2030-04-05');
-    await setDeadline.click();
+    await save.click();
     await expect(status).toHaveText('A deadline override cannot be after the plan finish date.');
+    await expect(page.locator('#book-detail')).toBeVisible();
     await chooseDate(page, deadline, '2030-02-14');
-    await setDeadline.click();
-    await expect(status).toBeEmpty();
-    await page.waitForFunction(() => typeof bundleWritePending === 'undefined' || !bundleWritePending);
+    await save.click();
+    await expect(page.locator('#book-detail')).toBeHidden();
+    await settle(page);
     await showSchedule();
     await expect(row('First').locator('td').nth(3)).toHaveText('2030-02-14');
     await expect(row('First').locator('td').nth(4)).toHaveText('0.44');
@@ -434,10 +430,14 @@ write_json_bundle(sys.argv[1], [
     // Clearing returns the book to the remaining group and leaves the rest alone.
     await selectFirst();
     await expect(deadline).toHaveValue('2030-02-14');
-    await page.getByRole('button', { name: 'Clear deadline', exact: true }).click();
-    await expect(status).toBeEmpty();
-    await page.waitForFunction(() => typeof bundleWritePending === 'undefined' || !bundleWritePending);
+    await page.locator('#clear-book-deadline').click();
     await expect(deadline).toHaveValue('');
+    await save.click();
+    await expect(page.locator('#book-detail')).toBeHidden();
+    await settle(page);
+    await openBook(page, 'First');
+    await expect(deadline).toHaveValue('');
+    await page.keyboard.press('Escape');
     await showSchedule();
     await expect(row('First').locator('td').nth(3)).toHaveText('2030-03-06');
     await expect(row('Second').locator('td').nth(3)).toHaveText('2030-03-06');
