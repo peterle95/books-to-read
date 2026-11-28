@@ -4,6 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { confirmBundleImport } = require('./bundle-helper');
+const { openBook, saveDetail } = require('./books-helper');
 
 for (const audio of [false, true]) {
   for (const change of [
@@ -46,10 +47,7 @@ write_json_bundle(sys.argv[1], sections, today, today + timedelta(days=10), 'Qua
         const label = audio ? 'Audiobooks' : 'Physical books';
         const index = audio ? 2 : 0;
         await page.getByRole('button', { name: 'Books', exact: true }).click();
-        await page.getByRole('combobox', { name: 'Format', exact: true }).click();
-        await page.getByRole('option', { name: label, exact: true }).click();
-        await page.locator('#open-book-picker').click();
-        await page.getByRole('dialog', { name: 'Choose a book to edit' }).getByRole('radio', { name: `1. ${label}`, exact: true }).click();
+        await openBook(page, label);
         await page.locator('#book-title').fill(change.blank ? '   ' : 'Replacement');
         await page.locator('#book-from').fill(change.blank ? '   ' : audio ? `0:00:${change.from}` : String(change.from));
         await page.locator('#book-to').fill(change.blank ? '   ' : audio ? `0:00:${change.to}` : String(change.to));
@@ -57,9 +55,7 @@ write_json_bundle(sys.argv[1], sections, today, today + timedelta(days=10), 'Qua
         const dialogs = [];
         const dismissDialog = async (dialog) => { dialogs.push(dialog.message()); await dialog.dismiss(); };
         page.on('dialog', dismissDialog);
-        await page.getByRole('button', { name: 'Replace Selected', exact: true }).click();
-        await expect(page.getByTestId('editor-status')).toBeEmpty();
-        await page.waitForFunction(() => typeof bundleWritePending === 'undefined' || !bundleWritePending);
+        await saveDetail(page);
         page.off('dialog', dismissDialog);
         expect(dialogs).toEqual([]);
         const after = await snapshot();

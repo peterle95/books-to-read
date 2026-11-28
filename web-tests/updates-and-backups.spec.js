@@ -1,4 +1,5 @@
 const { test, expect } = require('@playwright/test');
+const { startAdding, detail } = require('./books-helper');
 const { createHash } = require('node:crypto');
 
 const bundleFiles = () => {
@@ -32,6 +33,7 @@ test('an update is offered without interrupting the reader and saved data surviv
   await page.waitForFunction(() => !!navigator.serviceWorker.controller);
   await importBundle(page);
   await page.getByRole('button', { name: 'Books', exact: true }).click();
+  await startAdding(page, 'Physical books');
   await page.locator('#book-title').fill('Unfinished book edit');
   await expect(page.getByTestId('update-notice')).toBeHidden();
   await page.evaluate(() => { window.__noAutomaticReload = true; });
@@ -44,8 +46,10 @@ test('an update is offered without interrupting the reader and saved data surviv
   await expect(page.getByTestId('update-notice')).toContainText(/new version/i);
   // The reader is not interrupted: the page did not reload and the unfinished book edit is untouched.
   expect(await page.evaluate(() => window.__noAutomaticReload)).toBe(true);
-  await page.getByRole('button', { name: 'Books', exact: true }).click();
+  await expect(detail(page)).toBeVisible();
   await expect(page.locator('#book-title')).toHaveValue('Unfinished book edit');
+  // The open book sheet is modal; the reader closes it before choosing to reload.
+  await page.locator('#cancel-book').click();
   await page.getByRole('button', { name: 'Reload to update' }).click();
   await page.waitForFunction(() => !window.__noAutomaticReload);
   await expect(page.getByTestId('update-notice')).toBeHidden();

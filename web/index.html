@@ -70,42 +70,53 @@
       </form>
     </dialog>
     <div id="screen-books" class="screen" aria-label="Books" hidden>
-    <section aria-labelledby="books-heading">
-      <h2 id="books-heading">Books</h2>
-      <form id="book-form" hidden>
-        <label for="book-format">Format</label>
-        <select id="book-format" hidden aria-hidden="true" tabindex="-1"><option>Physical books</option><option>Digital books</option><option>Audiobooks</option></select>
-        <button id="open-book-picker" type="button" aria-haspopup="dialog" aria-controls="book-picker-dialog">Choose book to edit</button>
-        <label for="book-title">Title</label><input id="book-title">
-        <label for="book-from" id="book-from-label">Start page</label><input id="book-from" value="1" inputmode="numeric">
-        <label for="book-to" id="book-to-label">End page</label><input id="book-to" inputmode="numeric">
-        <label for="book-start-override">Start date override</label><input id="book-start-override" type="text" readonly>
-        <div class="book-actions book-override-actions"><button id="set-book-start" type="button">Set start date</button><button id="clear-book-start" type="button" hidden>Clear start date</button></div>
-        <label for="book-deadline-override">Deadline override</label><input id="book-deadline-override" type="text" readonly>
-        <div class="book-actions book-override-actions"><button id="set-book-deadline" type="button">Set deadline</button><button id="clear-book-deadline" type="button" hidden>Clear deadline</button></div>
-        <div class="book-actions"><button id="add-book" type="button">Add</button><button id="insert-book" type="button">Insert Before</button></div>
-        <div class="book-actions"><button id="replace-book" type="submit">Replace Selected</button><button id="delete-book" type="button">Delete Selected</button></div>
-        <button id="complete-book" type="button">Complete Selected</button>
-        <div class="book-actions"><button id="move-book-up" type="button">Move Up</button><button id="move-book-down" type="button">Move Down</button></div>
-        <button id="cancel-book" type="button">Cancel book edit</button>
-        <h3>Simultaneous groups</h3>
-        <div class="book-actions"><button id="select-book-group" type="button" aria-haspopup="dialog" aria-controls="book-group-dialog">Select simultaneous books</button><button id="clear-book-groups" type="button">Clear groups</button></div>
-      </form>
-      <section aria-labelledby="today-reading-heading"><h3 id="today-reading-heading">Today's reading</h3><div id="today-reading"></div></section>
+    <section id="books" aria-labelledby="books-heading">
+      <h2 id="books-heading" class="visually-hidden">Books</h2>
+      <p id="books-empty" class="note">Import a bundle in Settings to manage its books.</p>
+      <div id="books-content" hidden>
+        <section id="books-today" aria-labelledby="books-today-heading">
+          <div class="books-today-head"><h3 id="books-today-heading">Today</h3><span id="books-today-summary"></span></div>
+          <div id="books-today-tiles"></div>
+        </section>
+        <div id="books-formats" class="books-formats" role="group" aria-label="Book format"></div>
+        <div id="books-board"></div>
+      </div>
     </section>
     </div>
-    <dialog id="book-picker-dialog" aria-labelledby="book-picker-heading">
-      <h2 id="book-picker-heading">Choose a book to edit</h2>
-      <p id="book-picker-format" class="visually-hidden"></p>
-      <div id="book-picker-choices"></div>
-      <div class="dialog-actions"><button id="cancel-book-picker" type="button">Cancel</button></div>
-    </dialog>
-    <dialog id="book-group-dialog" aria-labelledby="book-group-heading">
-      <h2 id="book-group-heading">Select books to read simultaneously</h2>
-      <form id="book-group-form">
-        <div id="book-group-format" class="visually-hidden"></div><div id="book-group-choices"></div>
-        <p id="book-group-status" role="status" aria-live="polite"></p>
-        <div class="dialog-actions"><button id="cancel-book-group" type="button">Cancel</button><button type="submit">Apply</button></div>
+    <dialog id="book-detail" aria-labelledby="book-detail-title">
+      <form id="book-form">
+        <div class="book-detail-head">
+          <button id="book-detail-back" type="button">‹ Books</button>
+          <span id="book-detail-format"></span>
+          <button id="book-detail-close" type="button" aria-label="Close">×</button>
+        </div>
+        <div class="book-detail-body">
+          <h2 id="book-detail-title">Book</h2>
+          <p id="book-detail-note" hidden></p>
+          <dl id="book-detail-stats"></dl>
+          <label for="book-title">Title</label><input id="book-title" placeholder="Book title">
+          <div class="book-field-pair">
+            <div><label for="book-from" id="book-from-label">Start page</label><input id="book-from" value="1" inputmode="numeric"></div>
+            <div><label for="book-to" id="book-to-label">End page</label><input id="book-to" inputmode="numeric"></div>
+          </div>
+          <div class="book-field-pair">
+            <div><label for="book-start-override">Start date</label><input id="book-start-override" type="text" readonly aria-label="Start date override">
+              <small id="book-start-hint" class="book-date-hint"></small><button id="clear-book-start" class="book-link" type="button" hidden>Use automatic date</button></div>
+            <div><label for="book-deadline-override">Deadline</label><input id="book-deadline-override" type="text" readonly aria-label="Deadline override">
+              <small id="book-deadline-hint" class="book-date-hint"></small><button id="clear-book-deadline" class="book-link" type="button" hidden>Use automatic date</button></div>
+          </div>
+          <p id="book-detail-status" role="status" aria-live="polite"></p>
+          <div id="book-delete-area">
+            <button id="delete-book" class="book-link book-danger" type="button">Delete this book</button>
+            <div id="book-delete-confirm" hidden><p id="book-delete-question"></p>
+              <button id="confirm-delete-book" type="button">Delete</button><button id="keep-book" type="button">Keep</button></div>
+          </div>
+        </div>
+        <div class="book-detail-foot">
+          <button id="complete-book" type="button">✓ Mark finished</button>
+          <button id="cancel-book" type="button">Cancel</button>
+          <button id="save-book" type="submit">Save</button>
+        </div>
       </form>
     </dialog>
     <div id="screen-plan" class="screen" aria-label="Plan" hidden>

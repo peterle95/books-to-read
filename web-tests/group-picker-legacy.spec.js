@@ -4,6 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
+const { arrange } = require('./books-helper');
 
 let directory;
 test.beforeAll(() => {
@@ -36,26 +37,20 @@ test.beforeEach(async ({ page }) => {
     state.baselines.a = { startDate: '2030-01-01', deadline: '2030-03-31', dailyTarget: 2 };
     localStorage.setItem(scheduleKey, JSON.stringify(state));
     scheduleState = null;
+    // Legacy settings predate the page load, so the lists must reflect them.
+    window.renderEditor();
   });
 });
 
 const raw = (page) => page.evaluate(() => ({ bundle: localStorage.getItem(bundleKey), legacy: localStorage.getItem(scheduleKey) }));
-const open = (page) => page.getByRole('button', { name: 'Select simultaneous books', exact: true }).click();
-const save = (page) => page.locator('#book-group-dialog').getByRole('button', { name: 'Apply', exact: true }).click();
-const choose = async (page, titles) => {
-  const dialog = page.locator('#book-group-dialog');
-  for (const checkbox of await dialog.getByRole('checkbox').all()) await checkbox.uncheck();
-  for (const title of titles) await dialog.getByRole('checkbox', { name: `${title.charCodeAt(0) - 64}. ${title}`, exact: true }).check();
-};
-
+const link = (page, first, second) => page.locator('.books-lane[data-format="Physical books"]').getByRole('button', { name: `Read ${first} and ${second} together`, exact: true });
 test('unchanged legacy token allows a pair and migrates all settings in one revision', async ({ page }) => {
   const before = await page.evaluate(() => readBundleFiles());
   const beforeRaw = await raw(page);
-  await open(page);
+  await arrange(page, 'Physical books');
   expect(await raw(page)).toEqual(beforeRaw);
-  await choose(page, ['A', 'B']);
-  await save(page);
-  await expect(page.locator('#book-group-dialog')).not.toBeVisible();
+  await link(page, 'A', 'B').click();
+  await expect(link(page, 'A', 'B')).toHaveAttribute('aria-pressed', 'true');
   const after = await page.evaluate(() => readBundleFiles());
   expect((await raw(page)).legacy).toBeNull();
   expect(after.manifest.revision).toBe(before.manifest.revision + 1);
@@ -71,14 +66,12 @@ test('unchanged legacy token allows a pair and migrates all settings in one revi
   }
 });
 
-test('legacy group is preselected and may be saved without changing selection', async ({ page }) => {
-  await page.locator('#open-book-picker').click();
-  await page.getByRole('radio', { name: '3. C', exact: true }).click();
-  await open(page);
-  await expect(page.locator('#book-group-dialog input:checked')).toHaveCount(2);
-  await expect(page.locator('#book-group-dialog').getByRole('checkbox', { name: '3. C', exact: true })).toBeChecked();
-  await save(page);
-  await expect(page.locator('#book-group-dialog')).not.toBeVisible();
+test('legacy group shows as linked and survives an unrelated move', async ({ page }) => {
+  const physical = await arrange(page, 'Physical books');
+  await expect(link(page, 'C', 'D')).toHaveAttribute('aria-pressed', 'true');
+  await expect(link(page, 'A', 'B')).toHaveAttribute('aria-pressed', 'false');
+  await physical.getByRole('button', { name: 'Move A down', exact: true }).click();
+  await expect(physical.locator('.books-arrange-row .t')).toHaveText(['B', 'A', 'C', 'D']);
   expect(await page.evaluate(() => readBundleFiles().books.sections[0].simultaneous_groups)).toEqual([['c', 'd']]);
   expect((await raw(page)).legacy).toBeNull();
 });
@@ -97,27 +90,14 @@ test('history changes still rewrite sessions and checksums while migrating legac
 
 for (const store of ['legacy', 'bundle']) {
   test(`changed ${store} token rejects without modifying either raw store`, async ({ page }) => {
-    await open(page);
-    await choose(page, ['A', 'B']);
+    await arrange(page, 'Physical books');
     await page.evaluate((store) => {
       const key = store === 'legacy' ? scheduleKey : bundleKey;
       localStorage.setItem(key, localStorage.getItem(key) + ' ');
     }, store);
     const before = await raw(page);
-    await save(page);
-    await expect(page.locator('#book-group-status')).toContainText('plan changed');
-    await expect(page.locator('#book-group-dialog')).toBeVisible();
+    await link(page, 'A', 'B').click();
+    await expect(page.getByTestId('editor-status')).toContainText('plan changed');
     expect(await raw(page)).toEqual(before);
   });
 }
-
-test('invalid groups never write or migrate legacy storage', async ({ page }) => {
-  await open(page);
-  const before = await raw(page);
-  for (const [titles, error] of [[['A'], 'at least two'], [['A', 'C'], 'consecutive']]) {
-    await choose(page, titles);
-    await save(page);
-    await expect(page.locator('#book-group-status')).toContainText(error);
-    expect(await raw(page)).toEqual(before);
-  }
-});

@@ -3,12 +3,9 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const chooseBook = async (page, id) => {
-  await page.locator('#open-book-picker').click();
-  await page.locator(`#book-picker-choices input[data-book-id="${id}"]`).click();
-};
+const { arrange, openBook, fillBook, saveDetail, settle, detail } = require('./books-helper');
 
-test('Books moves groups as blocks, rejects split insertions, completes audio and round-trips', async ({ page }) => {
+test('Books Arrange moves groups as blocks, never splits them, completes audio and round-trips', async ({ page }) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'books-parity-'));
   try {
     execFileSync('python', ['-c', `
@@ -28,43 +25,45 @@ write_json_bundle(sys.argv[1], sections, today, today + timedelta(days=3), 'Quar
     await page.getByRole('button', { name: 'Import bundle' }).click();
     await expect(page.locator('#source-status')).toHaveText('JSON loaded in this browser. Transfers are manual.');
     await page.getByRole('button', { name: 'Books', exact: true }).click();
-    await expect(page.locator('#today-reading section')).toHaveCount(3);
-    await expect(page.locator('#today-reading')).toContainText('Audiobooks');
+    await expect(page.locator('.books-tile .t')).toHaveText(['A', 'B', 'Digital', 'Audio']);
     const snapshot = () => page.evaluate(() => readBundleFiles());
-    await chooseBook(page, 'b');
-    await page.getByRole('button', { name: 'Insert Before' }).click();
-    await expect(page.getByTestId('editor-status')).toContainText('simultaneous group');
-    expect((await snapshot()).books.sections[0].books.map((book) => book.id)).toEqual(['a', 'b', 'c']);
-    await page.getByRole('button', { name: 'Move Down' }).click();
-    await expect(page.getByTestId('editor-status')).toBeEmpty();
-    await page.waitForFunction(() => typeof bundleWritePending === 'undefined' || !bundleWritePending);
+    const order = async () => (await snapshot()).books.sections[0].books.map((book) => book.id);
+    const physical = await arrange(page, 'Physical books');
+    // A group is never split: no insert point between A and B.
+    await expect(physical.getByRole('button', { name: 'Insert before B', exact: true })).toHaveCount(0);
+    await expect(physical.getByRole('button', { name: 'Move A up', exact: true })).toBeDisabled();
+    await physical.getByRole('button', { name: 'Move B down', exact: true }).click();
+    await expect(physical.locator('.books-arrange-row .t')).toHaveText(['C', 'A', 'B']);
+    await settle(page);
     expect((await snapshot()).books.sections[0]).toMatchObject({ simultaneous_groups: [['a', 'b']] });
-    expect((await snapshot()).books.sections[0].books.map((book) => book.id)).toEqual(['c', 'a', 'b']);
-    await chooseBook(page, 'a');
-    await page.getByRole('button', { name: 'Move Up' }).click();
-    expect((await snapshot()).books.sections[0].books.map((book) => book.id)).toEqual(['a', 'b', 'c']);
-    await page.getByRole('button', { name: 'Cancel book edit' }).click();
-    await page.getByRole('combobox', { name: 'Format', exact: true }).click();
-    await page.getByRole('option', { name: 'Audiobooks', exact: true }).click();
-    await chooseBook(page, 'audio');
-    await page.getByRole('button', { name: 'Complete Selected' }).click();
-    await expect(page.getByTestId('editor-status')).toBeEmpty();
-    await page.waitForFunction(() => typeof bundleWritePending === 'undefined' || !bundleWritePending);
+    expect(await order()).toEqual(['c', 'a', 'b']);
+    await expect(physical.getByRole('button', { name: 'Move B down', exact: true })).toBeDisabled();
+    await physical.getByRole('button', { name: 'Move A up', exact: true }).click();
+    await expect(physical.locator('.books-arrange-row .t')).toHaveText(['A', 'B', 'C']);
+    await settle(page);
+    expect(await order()).toEqual(['a', 'b', 'c']);
+    await openBook(page, 'Audio');
+    await page.locator('#complete-book').click();
+    await expect(page.locator('#book-detail-status')).toBeEmpty();
+    await expect(page.locator('#complete-book')).toBeHidden();
+    await settle(page);
     const data = await snapshot();
     expect(data.books.sections[2].books[0].remaining_time_seconds).toBe(0);
     expect(data.sessions.sessions.audio.at(-1)).toMatchObject({ remaining_time_seconds: 0, date: await page.evaluate(() => ReadingSchedule.today()) });
-    await page.getByRole('button', { name: 'Clear groups' }).click();
+    await page.keyboard.press('Escape');
+    await expect(detail(page)).toBeHidden();
+    // Clearing Audiobooks groups leaves the Physical group alone.
+    const audiobooks = await arrange(page, 'Audiobooks');
+    await expect(audiobooks.getByRole('button', { name: 'Clear groups', exact: true })).toBeDisabled();
     expect((await snapshot()).books.sections[0].simultaneous_groups).toEqual([['a', 'b']]);
-    await page.getByRole('button', { name: 'Cancel book edit' }).click();
-    await page.getByRole('combobox', { name: 'Format', exact: true }).click();
-    await page.getByRole('option', { name: 'Physical books', exact: true }).click();
-    await chooseBook(page, 'a');
-    await page.getByRole('button', { name: 'Clear groups' }).click();
+    await arrange(page, 'Physical books');
+    await physical.getByRole('button', { name: 'Clear groups', exact: true }).click();
+    await settle(page);
     expect((await snapshot()).books.sections[0].simultaneous_groups).toEqual([]);
-    await page.getByRole('button', { name: 'Insert Before' }).click();
-    await expect(page.getByTestId('editor-status')).toBeEmpty();
-    await page.waitForFunction(() => typeof bundleWritePending === 'undefined' || !bundleWritePending);
-    expect((await snapshot()).books.sections[0].books.map((book) => book.id).slice(1)).toEqual(['a', 'b', 'c']);
+    await physical.getByRole('button', { name: 'Insert before A', exact: true }).click();
+    await fillBook(page, { title: 'First', from: '1', to: '5' });
+    await saveDetail(page);
+    expect((await order()).slice(1)).toEqual(['a', 'b', 'c']);
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     const downloadPromise = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Export bundle ZIP' }).click();

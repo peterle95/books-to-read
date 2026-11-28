@@ -1,6 +1,7 @@
 const { test, expect } = require('@playwright/test');
 const { chooseDate } = require('./calendar-helper');
 const { confirmBundleImport } = require('./bundle-helper');
+const { addBook, arrange, openBook, saveDetail } = require('./books-helper');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -8,13 +9,7 @@ const { execFileSync } = require('node:child_process');
 
 const names = ['plan.json', 'books.json', 'sessions.json', 'manifest.json'];
 const tab = (page, name) => page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name, exact: true }).click();
-async function editBook(page, title) {
-  const format = await page.evaluate((title) => readBundleFiles().books.sections.find((section) => section.books.some((book) => book.title === title)).label.trim(), title);
-  await page.getByRole('combobox', { name: 'Format', exact: true }).click();
-  await page.getByRole('option', { name: format, exact: true }).click();
-  await page.locator('#open-book-picker').click();
-  await page.locator('#book-picker-choices').getByRole('radio', { name: new RegExp(title) }).click();
-}
+const editBook = openBook;
 async function withPlan(page, run) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'reading-release-'));
   try {
@@ -88,22 +83,16 @@ test('books in all formats can be created and edited offline, then opened on des
     for (const [format, title, from, to] of [
       ['Physical books', 'Paper', '1', '100'], ['Digital books', 'Digital', '10', '60'], ['Audiobooks', 'Audio', '0:00', '1:00'],
     ]) {
-      await page.getByRole('combobox', { name: 'Format', exact: true }).click();
-      await page.getByRole('option', { name: format, exact: true }).click();
-      await page.locator('#book-title').fill(title);
-      await page.locator('#book-from').fill(from);
-      await page.locator('#book-to').fill(to);
-      await page.locator('#add-book').click();
-      await expect(page.getByTestId('editor-status')).toBeEmpty();
-      await page.waitForFunction(() => typeof bundleWritePending === 'undefined' || !bundleWritePending);
+      await addBook(page, format, { title, from, to });
     }
     await editBook(page, 'Paper');
     await page.locator('#book-title').fill('Paper revised');
-    await page.locator('#replace-book').click();
+    await saveDetail(page);
     await page.reload();
     await tab(page, 'Books');
     await editBook(page, 'Paper revised');
     await expect(page.locator('#book-title')).toHaveValue('Paper revised');
+    await page.keyboard.press('Escape');
     await tab(page, 'Session');
     await page.getByRole('button', { name: 'Choose Audiobooks' }).click();
     await page.locator('#session-date').fill('2026-11-01');
@@ -198,9 +187,7 @@ b=json.loads((p/'books.json').read_text()); del b['sections'][0]['books'][0]['cu
     for (const title of ['Implicit paper', 'Implicit audio']) {
       await editBook(page, title);
       await page.locator('#book-title').fill(`${title} revised`);
-      await page.locator('#replace-book').click();
-      await expect(page.getByTestId('editor-status')).toBeEmpty();
-      await page.waitForFunction(() => typeof bundleWritePending === 'undefined' || !bundleWritePending);
+      await saveDetail(page);
     }
     await page.reload();
     await checkExport(page, directory, `assert sections[0].books[0].current_page == 40
@@ -211,12 +198,7 @@ assert sections[2].books[0].current_page == 600`);
 test('backdated history can be recorded, corrected and deleted without changing the baseline', async ({ page, context }) => {
   await withPlan(page, async (directory) => {
     await tab(page, 'Books');
-    await page.locator('#book-title').fill('History');
-    await page.locator('#book-from').fill('1');
-    await page.locator('#book-to').fill('100');
-    await page.locator('#add-book').click();
-    await expect(page.getByTestId('editor-status')).toBeEmpty();
-    await page.waitForFunction(() => typeof bundleWritePending === 'undefined' || !bundleWritePending);
+    await addBook(page, 'Physical books', { title: 'History', from: '1', to: '100' });
     await page.evaluate(() => navigator.serviceWorker.ready);
     await context.setOffline(true);
     await tab(page, 'Session');
@@ -288,9 +270,7 @@ write_json_bundle(sys.argv[1], sections, date(2026, 10, 1), date(2026, 12, 31), 
     await tab(page, 'Books');
     await editBook(page, first.title);
     await page.locator('#book-title').fill(`${first.title} — web transfer check`);
-    await page.locator('#replace-book').click();
-    await expect(page.getByTestId('editor-status')).toBeEmpty();
-    await page.waitForFunction(() => typeof bundleWritePending === 'undefined' || !bundleWritePending);
+    await saveDetail(page);
     await checkExport(page, directory, `from shutil import copy2
 from reading_plan import write_json_bundle, read_json_bundle_metadata
 source = Path(sys.argv[1]) / 'source'
@@ -317,19 +297,10 @@ write_json_bundle(destination, sections, start, end, label, options, rest, plann
 test('clock input, start-date overrides, preserved summary settings and planned-book edits transfer', async ({ page }) => {
   await withPlan(page, async (directory) => {
     await tab(page, 'Books');
-    await page.getByRole('combobox', { name: 'Format', exact: true }).click();
-    await page.getByRole('option', { name: 'Audiobooks', exact: true }).click();
-    await page.locator('#book-title').fill('Clock audio');
-    await page.locator('#book-from').fill('0:00');
-    await page.locator('#book-to').fill('2:00:30');
-    await page.locator('#add-book').click();
-    await expect(page.getByTestId('editor-status')).toBeEmpty();
-    await page.waitForFunction(() => typeof bundleWritePending === 'undefined' || !bundleWritePending);
+    await addBook(page, 'Audiobooks', { title: 'Clock audio', from: '0:00', to: '2:00:30' });
     await editBook(page, 'Clock audio');
     await chooseDate(page, page.getByLabel('Start date override', { exact: true }), '2026-11-10');
-    await page.getByRole('button', { name: 'Set start date', exact: true }).click();
-    await expect(page.getByTestId('editor-status')).toBeEmpty();
-    await page.waitForFunction(() => typeof bundleWritePending === 'undefined' || !bundleWritePending);
+    await saveDetail(page);
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Save summary settings' })).toHaveCount(0);
     await tab(page, 'Plan');
@@ -399,14 +370,7 @@ for a, e in zip(actual[0], expected[0]):
 test('charts default to unfinished reading, All includes finished books, and metrics have focused views', async ({ page }) => {
   await withPlan(page, async () => {
     await tab(page, 'Books');
-    for (const title of ['Finished', 'Ongoing']) {
-      await page.locator('#book-title').fill(title);
-      await page.locator('#book-from').fill('1');
-      await page.locator('#book-to').fill('100');
-      await page.locator('#add-book').click();
-      await expect(page.getByTestId('editor-status')).toBeEmpty();
-      await page.waitForFunction(() => typeof bundleWritePending === 'undefined' || !bundleWritePending);
-    }
+    for (const title of ['Finished', 'Ongoing']) await addBook(page, 'Physical books', { title, from: '1', to: '100' });
     await tab(page, 'Session');
     for (const [title, position] of [['Finished', '100'], ['Ongoing', '30']]) {
       await page.getByRole('button', { name: `Choose book ${title}`, exact: true }).click();
@@ -446,28 +410,24 @@ test('charts default to unfinished reading, All includes finished books, and met
 test('book positions and deletion persist, while invalid range edits leave the saved book intact', async ({ page }) => {
   await withPlan(page, async (directory) => {
     await tab(page, 'Books');
-    for (const title of ['First', 'Second']) {
-      await page.locator('#book-title').fill(title);
-      await page.locator('#book-from').fill('1');
-      await page.locator('#book-to').fill('50');
-      await page.locator('#add-book').click();
-      await expect(page.getByTestId('editor-status')).toBeEmpty();
-      await page.waitForFunction(() => typeof bundleWritePending === 'undefined' || !bundleWritePending);
-    }
-    await editBook(page, 'Second');
-    await page.getByRole('button', { name: 'Move Up', exact: true }).click();
+    for (const title of ['First', 'Second']) await addBook(page, 'Physical books', { title, from: '1', to: '50' });
+    const physical = await arrange(page, 'Physical books');
+    await physical.getByRole('button', { name: 'Move Second up', exact: true }).click();
     await expect(page.getByTestId('editor-status')).toBeEmpty();
     await page.waitForFunction(() => typeof bundleWritePending === 'undefined' || !bundleWritePending);
     await checkExport(page, directory, `assert [b.title for b in sections[0].books] == ['Second', 'First']`);
     await tab(page, 'Books');
     await editBook(page, 'Second');
     await page.locator('#book-to').fill('0');
-    await page.locator('#replace-book').click();
-    await expect(page.getByTestId('editor-status')).toContainText('valid whole-number range');
+    await page.locator('#save-book').click();
+    await expect(page.locator('#book-detail-status')).toContainText('valid whole-number range');
+    await expect(page.locator('#book-detail')).toBeVisible();
     await page.reload();
     await tab(page, 'Books');
     await editBook(page, 'First');
-    await page.getByRole('button', { name: 'Delete Selected', exact: true }).click();
+    await page.getByRole('button', { name: 'Delete this book', exact: true }).click();
+    await page.locator('#confirm-delete-book').click();
+    await expect(page.locator('#book-detail')).toBeHidden();
     await expect(page.getByTestId('editor-status')).toBeEmpty();
     await page.waitForFunction(() => typeof bundleWritePending === 'undefined' || !bundleWritePending);
     await checkExport(page, directory, `assert len(sections[0].books) == 1

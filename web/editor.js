@@ -1,40 +1,56 @@
 // Structured edits always commit a validated bundle, never a second copy of its progress.
+const BOOK_FORMATS = ['Physical books', 'Digital books', 'Audiobooks'];
+const BOOK_FORMAT_NAMES = { 'Physical books': 'Physical', 'Digital books': 'Digital', Audiobooks: 'Audio' };
+const GROUP_COLORS = ['#3d6b4f', '#b56b3c', '#6a5a9c', '#2f6f86', '#9c4f6a'];
+const bookDetail = document.querySelector('#book-detail');
 const bookForm = document.querySelector('#book-form');
-const bookFormat = document.querySelector('#book-format');
-window.AndroidControls.select(bookFormat);
 const bookTitle = document.querySelector('#book-title');
 const bookFrom = document.querySelector('#book-from');
 const bookTo = document.querySelector('#book-to');
-window.ReadingCalendar.attach(document.querySelector('#book-start-override'));
-window.ReadingCalendar.attach(document.querySelector('#book-deadline-override'));
+const bookDates = {
+  start: { input: document.querySelector('#book-start-override'), calendar: {}, field: 'start_date_override', auto: 'startDate' },
+  deadline: { input: document.querySelector('#book-deadline-override'), calendar: {}, field: 'deadline_override', auto: 'deadline' },
+};
+// The calendar keeps a reference to these options, so an empty field opens on the automatic date.
+for (const date of Object.values(bookDates)) window.ReadingCalendar.attach(date.input, date.calendar);
 const editorStatus = document.querySelector('#editor-status');
-let editingBook = null;
+const detailStatus = document.querySelector('#book-detail-status');
+const booksBoard = document.querySelector('#books-board');
+let booksFormat = BOOK_FORMATS[0];
+let arranging = null;
+const openFinished = new Set();
+let detail = null;
+let renderTokens = {};
 
-const updateBookOverrideActions = () => {
-  const book = readBundleFiles()?.books.sections.flatMap((section) => section.books).find((book) => book.id === editingBook);
-  for (const kind of ['start', 'deadline']) {
-    const saved = book?.[kind === 'start' ? 'start_date_override' : 'deadline_override'];
-    document.querySelector(`#clear-book-${kind}`).hidden = !book || !(saved || document.querySelector(`#book-${kind}-override`).value);
+const isAudioFormat = (label) => String(label).trim() === 'Audiobooks';
+const findSection = (current, label) => current?.books.sections.find((item) => item.label.trim() === String(label).trim());
+const shortDate = (iso) => {
+  if (!iso) return '';
+  // parseDate returns a UTC day number.
+  try { return new Date(window.ReadingSchedule.parseDate(iso) * 86400000).toLocaleDateString('en', { month: 'short', day: 'numeric', timeZone: 'UTC' }); }
+  catch { return iso; }
+};
+const element = (tag, props = {}, ...children) => {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (value == null || value === false) continue;
+    if (key === 'class') node.className = value;
+    else if (key === 'style') node.setAttribute('style', value);
+    else if (key.startsWith('data-') || key.startsWith('aria-') || key === 'role') node.setAttribute(key, value);
+    else node[key] = value;
   }
+  node.append(...children);
+  return node;
 };
-const updateBookLabels = () => {
-  const audio = bookFormat.value === 'Audiobooks';
-  document.querySelector('#book-from-label').textContent = audio ? 'Start time' : 'Start page';
-  document.querySelector('#book-to-label').textContent = audio ? 'End time' : 'End page';
-  bookFrom.inputMode = bookTo.inputMode = audio ? 'text' : 'numeric';
+const bookTargets = (current, label) => {
+  try { return { targets: window.ReadingSchedule.todayReading(current.plan, current.books, label) }; }
+  catch (error) { return { targets: {}, error: error.message }; }
 };
-const resetBook = () => {
-  const format = bookFormat.value;
-  editingBook = null;
-  bookForm.reset();
-  bookFormat.value = format;
-  bookFormat.disabled = false;
-  window.AndroidControls.syncSelect(bookFormat);
-  bookFrom.value = format === 'Audiobooks' ? '0:00' : '1';
-  updateBookLabels();
-  updateBookOverrideActions();
+const bookProgress = (book, label) => {
+  const audio = isAudioFormat(label);
+  const units = window.ReadingSchedule.units(book, audio);
+  return { audio, units, percent: Math.floor(units.completed * 100 / Math.max(1, units.total)) };
 };
-document.querySelector('#cancel-book').addEventListener('click', resetBook);
 
 // Progress and title-only edits do not change what was originally scheduled.
 const scheduleInputs = (section) => JSON.stringify([
@@ -105,6 +121,18 @@ const groupIds = (section) => {
   section.simultaneous_groups = (section.simultaneous_groups || []).map((group) => group.map((item) =>
     section.books.some((book) => book.id === item) ? item : section.books[Number(item) - 1]?.id));
 };
+// Unmigrated local schedule settings still decide which books are read together.
+const displayGroups = (section) => {
+  if (localStorage.getItem(scheduleKey)) {
+    try {
+      const bundle = readBundleData();
+      const saved = sectionsForState(bundle, loadSchedule(bundle)).find((item) => item.label === section.label);
+      if (saved) return saved.groups.map((group) => group.map((number) => section.books[number - 1]?.id));
+    } catch { /* Fall back to the bundle's groups. */ }
+  }
+  groupIds(section);
+  return section.simultaneous_groups;
+};
 
 // Books uses Android's field syntax, not the session editor's seconds shorthand.
 const parseBookField = (raw, audio) => {
@@ -118,65 +146,62 @@ const parseBookField = (raw, audio) => {
 };
 // The planned-quarter editor reads the same fields, so it shares this parser.
 window.parseBookField = parseBookField;
-const saveBook = async (mode) => {
-  const saved = await editorAction((current) => {
-    const section = current.books.sections.find((item) => item.label.trim() === bookFormat.value);
-    const selection = mode === 'add' ? null : selectedBook(current);
-    if (mode === 'insert' && section.simultaneous_groups.some((group) => group.includes(selection.book.id) && group[0] !== selection.book.id)) throw new Error('Insert before or after the simultaneous group instead.');
-    const audio = bookFormat.value === 'Audiobooks';
-    const existing = mode === 'replace' ? selection.book : null;
-    const title = bookTitle.value.trim() || (existing ? existing.title : `Book ${mode === 'insert' ? selection.index + 1 : section.books.length + 1}`);
-    const from = bookFrom.value.trim() ? parseBookField(bookFrom.value, audio) : existing ? Number(audio ? existing.start_time_seconds : existing.start_page) : audio ? 0 : 1;
-    const to = !bookTo.value.trim() && existing ? Number(audio ? existing.end_time_seconds : existing.end_page) : parseBookField(bookTo.value, audio);
-    if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 0 || to < from) throw new Error('Set a valid whole-number range.');
-    groupIds(section);
-    const book = existing || window.ReadingQuarter.newBook(section.label, title, from, to);
-    const originalFrom = Number(audio ? book.start_time_seconds ?? 0 : book.start_page ?? 1);
-    const originalTo = Number(audio ? book.end_time_seconds : book.end_page);
-    const rangeChanged = existing && (from !== originalFrom || to !== originalTo);
-    const completed = window.ReadingSchedule.units(book, audio).completed;
-    let currentPosition = completed > 0 ? originalFrom + completed - (audio ? 0 : 1)
-      : (audio ? book.current_time_seconds : book.current_page) ?? null;
-    const position = mode === 'insert' ? selection.index + 1 : mode === 'add' ? section.books.length + 1 : selection.index + 1;
-    if (!Number.isSafeInteger(position) || position < 1 || position > section.books.length + (existing ? 0 : 1)) throw new Error('Choose a position within this format.');
-    if (existing && position !== section.books.indexOf(existing) + 1 && section.simultaneous_groups.some((group) => group.includes(existing.id))) throw new Error('Move simultaneous books together with Move Up or Move Down.');
-    if ((!existing || position !== section.books.indexOf(existing) + 1) && section.simultaneous_groups.some((group) => {
-      const positions = group.map((id) => section.books.findIndex((item) => item.id === id) + 1);
-      return position > Math.min(...positions) && position <= Math.max(...positions);
-    })) throw new Error('Insert before or after the simultaneous group instead.');
-    Object.assign(book, { title }, audio
-      ? { start_time_seconds: from, end_time_seconds: to, duration_seconds: to - from }
-      : { start_page: from, end_page: to, pages: to - from + 1 });
-    if (currentPosition != null && (currentPosition < from || currentPosition > to)) currentPosition = null;
-    if (audio) {
-      book.current_time_seconds = currentPosition;
-      book.time_listened_seconds = currentPosition == null ? 0 : currentPosition - from;
-      book.remaining_time_seconds = currentPosition == null ? null : to - currentPosition;
-    } else {
-      book.current_page = currentPosition;
-      book.pages_read = currentPosition == null ? 0 : currentPosition - from + 1;
+
+// Adds (at the end or before another book) or replaces one book; returns its ID.
+const saveBook = (current, { label, bookId, beforeId, title: rawTitle, from: rawFrom, to: rawTo }) => {
+  const section = findSection(current, label);
+  if (!section) throw new Error('Import a bundle first.');
+  groupIds(section);
+  const indexOf = (id) => section.books.findIndex((item) => item.id === id);
+  const existing = bookId ? section.books[indexOf(bookId)] : null;
+  if (bookId && !existing) throw new Error('This book changed. Close it and choose it again.');
+  const insertAt = !existing && beforeId ? indexOf(beforeId) : null;
+  if (insertAt != null && insertAt < 0) throw new Error('This book changed. Close it and choose it again.');
+  if (insertAt != null && section.simultaneous_groups.some((group) => group.includes(beforeId) && group[0] !== beforeId)) throw new Error('Insert before or after the simultaneous group instead.');
+  const audio = isAudioFormat(section.label);
+  const title = rawTitle.trim() || (existing ? existing.title : `Book ${insertAt != null ? insertAt + 1 : section.books.length + 1}`);
+  const from = rawFrom.trim() ? parseBookField(rawFrom, audio) : existing ? Number(audio ? existing.start_time_seconds : existing.start_page) : audio ? 0 : 1;
+  const to = !rawTo.trim() && existing ? Number(audio ? existing.end_time_seconds : existing.end_page) : parseBookField(rawTo, audio);
+  if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 0 || to < from) throw new Error('Set a valid whole-number range.');
+  const book = existing || window.ReadingQuarter.newBook(section.label, title, from, to);
+  const originalFrom = Number(audio ? book.start_time_seconds ?? 0 : book.start_page ?? 1);
+  const originalTo = Number(audio ? book.end_time_seconds : book.end_page);
+  const rangeChanged = existing && (from !== originalFrom || to !== originalTo);
+  const completed = window.ReadingSchedule.units(book, audio).completed;
+  let currentPosition = completed > 0 ? originalFrom + completed - (audio ? 0 : 1)
+    : (audio ? book.current_time_seconds : book.current_page) ?? null;
+  const position = existing ? indexOf(existing.id) + 1 : insertAt != null ? insertAt + 1 : section.books.length + 1;
+  if (!existing && section.simultaneous_groups.some((group) => {
+    const positions = group.map((id) => indexOf(id) + 1);
+    return position > Math.min(...positions) && position <= Math.max(...positions);
+  })) throw new Error('Insert before or after the simultaneous group instead.');
+  Object.assign(book, { title }, audio
+    ? { start_time_seconds: from, end_time_seconds: to, duration_seconds: to - from }
+    : { start_page: from, end_page: to, pages: to - from + 1 });
+  if (currentPosition != null && (currentPosition < from || currentPosition > to)) currentPosition = null;
+  if (audio) {
+    book.current_time_seconds = currentPosition;
+    book.time_listened_seconds = currentPosition == null ? 0 : currentPosition - from;
+    book.remaining_time_seconds = currentPosition == null ? null : to - currentPosition;
+  } else {
+    book.current_page = currentPosition;
+    book.pages_read = currentPosition == null ? 0 : currentPosition - from + 1;
+  }
+  section.books = section.books.filter((item) => item.id !== book.id);
+  section.books.splice(position - 1, 0, book);
+  // Android replacement drops history on either endpoint change, but keeps
+  // an in-range position and target_completed_date independently of history.
+  if (rangeChanged) current.sessions.sessions[book.id] = [];
+  current.sessions.sessions[book.id] ||= [];
+  if (audio) {
+    for (const session of current.sessions.sessions[book.id]) {
+      if (session.current_time_seconds != null) session.remaining_time_seconds = to - session.current_time_seconds;
     }
-    section.books = section.books.filter((item) => item.id !== book.id);
-    section.books.splice(position - 1, 0, book);
-    // Android replacement drops history on either endpoint change, but keeps
-    // an in-range position and target_completed_date independently of history.
-    if (rangeChanged) current.sessions.sessions[book.id] = [];
-    current.sessions.sessions[book.id] ||= [];
-    if (audio) {
-      for (const session of current.sessions.sessions[book.id]) {
-        if (session.current_time_seconds != null) session.remaining_time_seconds = to - session.current_time_seconds;
-      }
-    }
-    window.recalculateReadingHistory(book, current.sessions.sessions[book.id], section.label);
-    if (!existing || rangeChanged) normalizeBookOrder(section);
-  });
-  if (saved) resetBook();
+  }
+  window.recalculateReadingHistory(book, current.sessions.sessions[book.id], section.label);
+  if (!existing || rangeChanged) normalizeBookOrder(section);
+  return book.id;
 };
-bookForm.addEventListener('submit', async (event) => {
-  event.preventDefault();
-  await saveBook('replace');
-});
-document.querySelector('#add-book').addEventListener('click', () => saveBook('add'));
 
 const editorButton = (text, label, action) => {
   const button = document.createElement('button');
@@ -187,86 +212,430 @@ const editorButton = (text, label, action) => {
   return button;
 };
 
-const selectBookForEdit = (id) => {
-  const current = readBundleFiles();
-  const section = current?.books.sections.find((item) => item.label.trim() === bookFormat.value);
-  const index = section?.books.findIndex((book) => book.id === id) ?? -1;
-  if (index < 0) { editorStatus.textContent = 'This book changed. Choose it again.'; return false; }
-  const book = section.books[index], audio = section.label.trim() === 'Audiobooks';
-  editingBook = book.id;
-  bookTitle.value = book.title;
-  const from = Number(audio ? book.start_time_seconds ?? 0 : book.start_page ?? 1);
-  const to = from + window.ReadingSchedule.units(book, audio).total - (audio ? 0 : 1);
-  bookFrom.value = audio ? window.formatReadingTime(from) : from;
-  bookTo.value = audio ? window.formatReadingTime(to) : to;
-  window.AndroidControls.sync(document.querySelector('#book-start-override'), book.start_date_override || '');
-  window.AndroidControls.sync(document.querySelector('#book-deadline-override'), book.deadline_override || '');
-  updateBookLabels();
-  updateBookOverrideActions();
-  return true;
+// Lane actions were offered for the books on screen; refuse them if storage moved on.
+const laneAction = async (label, change, focusKey) => {
+  const saved = await editorAction((current) => {
+    if (localStorage.getItem(bundleKey) !== renderTokens.bundle || localStorage.getItem(scheduleKey) !== renderTokens.legacy) {
+      throw new Error('The plan changed. Check the list and try again.');
+    }
+    const section = findSection(current, label);
+    if (!section) throw new Error('Import a bundle first.');
+    groupIds(section);
+    change(section, current);
+  });
+  if (!saved) window.renderEditor();
+  if (focusKey) booksBoard.querySelector(`[data-focus-key="${CSS.escape(focusKey)}"]:not(:disabled)`)?.focus();
+  return saved;
 };
-const bookPicker = document.querySelector('#book-picker-dialog');
-const bookPickerTrigger = document.querySelector('#open-book-picker');
-bookPickerTrigger.addEventListener('click', () => {
-  const section = readBundleFiles()?.books.sections.find((item) => item.label.trim() === bookFormat.value);
-  document.querySelector('#book-picker-format').textContent = bookFormat.value;
-  const choices = document.querySelector('#book-picker-choices');
-  choices.replaceChildren(...(section?.books || []).map((book, index) => {
-    const label = document.createElement('label');
-    const input = document.createElement('input');
-    input.type = 'radio';
-    input.name = 'book-picker-choice';
-    input.checked = editingBook === book.id;
-    input.dataset.bookId = book.id;
-    input.addEventListener('click', () => {
-       if (selectBookForEdit(book.id)) {
-         bookPicker.close('selected');
-         bookTitle.focus();
-       }
-    });
-    label.append(input, `${index + 1}. ${book.title}`);
-    return label;
+const moveBook = (label, bookId, offset) => laneAction(label, (section) => {
+  const index = section.books.findIndex((book) => book.id === bookId);
+  if (index < 0) throw new Error('This book changed. Check the list and try again.');
+  const block = (at) => {
+    const group = section.simultaneous_groups.find((ids) => ids.includes(section.books[at].id));
+    return group ? [section.books.findIndex((book) => book.id === group[0]), section.books.findIndex((book) => book.id === group.at(-1))] : [at, at];
+  };
+  const [start, end] = block(index);
+  if (offset < 0 && start === 0 || offset > 0 && end === section.books.length - 1) return;
+  const [otherStart, otherEnd] = block(offset < 0 ? start - 1 : end + 1);
+  const from = Math.min(start, otherStart), to = Math.max(end, otherEnd);
+  const moving = section.books.slice(start, end + 1), adjacent = section.books.slice(otherStart, otherEnd + 1);
+  section.books.splice(from, to - from + 1, ...(offset < 0 ? [...moving, ...adjacent] : [...adjacent, ...moving]));
+  normalizeBookOrder(section);
+}, `move:${bookId}:${offset}`);
+// Linking joins two neighbours (and their groups); unlinking splits the group between them.
+const linkBooks = (label, firstId, secondId, linked) => laneAction(label, (section) => {
+  const indexOf = (id) => section.books.findIndex((book) => book.id === id);
+  if (indexOf(firstId) < 0 || indexOf(secondId) !== indexOf(firstId) + 1) throw new Error('These books changed. Check the list and try again.');
+  const groups = section.simultaneous_groups.map((group) => [...group]);
+  const first = groups.find((group) => group.includes(firstId)), second = groups.find((group) => group.includes(secondId));
+  let next;
+  if (linked) {
+    if (!first || first !== second) throw new Error('These books changed. Check the list and try again.');
+    const at = first.indexOf(secondId);
+    next = groups.flatMap((group) => group === first ? [group.slice(0, at), group.slice(at)] : [group]).filter((group) => group.length > 1);
+  } else if (first && second) next = groups.filter((group) => group !== second).map((group) => group === first ? [...first, ...second] : group);
+  else if (first) next = groups.map((group) => group === first ? [...group, secondId] : group);
+  else if (second) next = groups.map((group) => group === second ? [firstId, ...group] : group);
+  else next = [...groups, [firstId, secondId]];
+  const validated = window.ReadingSchedule.validateGroups(section.books, next.map((group) => group.map((id) => indexOf(id) + 1)));
+  section.simultaneous_groups = validated.map((group) => group.map((number) => section.books[number - 1].id));
+  section.baseline_needs_recalculation = true;
+}, `link:${firstId}`);
+const clearGroups = (label) => laneAction(label, (section) => {
+  section.simultaneous_groups = [];
+  section.baseline_needs_recalculation = true;
+}, `arrange:${label}`);
+
+const progressRing = (percent) => {
+  const radius = 15, length = 2 * Math.PI * radius, ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 38 38');
+  svg.setAttribute('aria-hidden', 'true');
+  for (const [stroke, dash] of [['#ffffff30', null], ['#9fd3b0', `${length * percent / 100} ${length}`]]) {
+    const circle = document.createElementNS(ns, 'circle');
+    for (const [key, value] of Object.entries({ cx: 19, cy: 19, r: radius, fill: 'none', stroke, 'stroke-width': 4 })) circle.setAttribute(key, value);
+    if (dash) {
+      circle.setAttribute('stroke-dasharray', dash);
+      circle.setAttribute('stroke-linecap', 'round');
+      circle.setAttribute('transform', 'rotate(-90 19 19)');
+    }
+    svg.append(circle);
+  }
+  return svg;
+};
+const todayAmount = (value, audio) => audio ? value : `${value} ${value === '1' ? 'page' : 'pages'}`;
+
+const renderToday = (current) => {
+  const today = window.ReadingSchedule.today();
+  const tiles = [];
+  for (const label of BOOK_FORMATS) {
+    const section = findSection(current, label);
+    if (!section) continue;
+    const { targets } = bookTargets(current, label);
+    for (const book of section.books) {
+      const target = targets[book.id], progress = bookProgress(book, label);
+      if (!target || !/[1-9]/.test(target.value) || !progress.units.remaining) continue;
+      const tile = element('button', { type: 'button', class: 'books-tile', 'data-book-id': book.id,
+        'aria-label': `${book.title}: ${todayAmount(target.value, progress.audio)} today, ${BOOK_FORMAT_NAMES[label]}` },
+      progressRing(progress.percent), element('b', {}, todayAmount(target.value, progress.audio)),
+      element('small', {}, BOOK_FORMAT_NAMES[label]), element('span', { class: 't' }, book.title));
+      tile.addEventListener('click', () => openBookDetail({ label, bookId: book.id }, tile));
+      tiles.push(tile);
+    }
+  }
+  document.querySelector('#books-today-summary').textContent = `${shortDate(today)} · ${tiles.length} ${tiles.length === 1 ? 'book' : 'books'}`;
+  const container = document.querySelector('#books-today-tiles');
+  if (tiles.length) container.replaceChildren(...tiles);
+  else container.replaceChildren(element('p', { class: 'books-today-empty' }, 'Nothing to read today.'));
+};
+
+const bookCard = (book, label, target) => {
+  const { audio, units, percent } = bookProgress(book, label);
+  const amount = audio ? `${window.formatReadingTime(units.remaining)} left`
+    : units.completed > 0 ? `p. ${book.current_page} / ${book.end_page}` : `${units.total} ${units.total === 1 ? 'page' : 'pages'}`;
+  const date = book.deadline_override
+    ? element('span', { class: 'books-due' }, `due ${shortDate(book.deadline_override)}`)
+    : target ? `ends ${shortDate(target.deadline)}` : '';
+  const card = element('button', { type: 'button', class: 'books-card', 'data-book-id': book.id },
+    element('span', { class: 't' }, book.title),
+    element('span', { class: 'books-bar', 'aria-hidden': 'true' }, element('i', { style: `width:${percent}%` })),
+    element('small', {}, amount, date ? ' · ' : '', date));
+  card.addEventListener('click', () => openBookDetail({ label, bookId: book.id }, card));
+  return card;
+};
+
+const renderTimeline = (section, label, groups, targets) => {
+  const today = window.ReadingSchedule.today();
+  const groupOf = (id) => groups.find((group) => group.includes(id));
+  const active = section.books.filter((book) => bookProgress(book, label).units.remaining > 0);
+  const blocks = [];
+  for (const book of active) {
+    const last = blocks.at(-1), group = groupOf(book.id);
+    if (last && group && last.group === group) last.books.push(book);
+    else blocks.push({ group, books: [book] });
+  }
+  const list = element('ol', { class: 'books-timeline' }, ...blocks.map(({ group, books }) => {
+    const start = targets[books[0].id]?.startDate;
+    const now = !!start && start <= today;
+    const multi = books.length > 1;
+    return element('li', { class: `books-node${now ? ' now' : ''}${multi ? ' multi' : ''}`,
+      style: group ? `--g:${GROUP_COLORS[groups.indexOf(group) % GROUP_COLORS.length]}` : null },
+    element('div', { class: 'books-when' }, now ? 'Now' : shortDate(start)),
+    element('div', { class: 'books-cards' }, ...(multi ? [element('span', { class: 'books-together' }, 'Read together')] : []),
+      ...books.map((book) => bookCard(book, label, targets[book.id]))));
   }));
-  if (!section?.books.length) choices.textContent = 'Add a book first.';
-  bookPicker.returnValue = '';
-  bookPicker.showModal();
+  const add = element('button', { type: 'button', class: 'books-add', 'aria-label': `Add book to ${label}` }, '+ Add book');
+  add.addEventListener('click', () => openBookDetail({ label }, add));
+  const parts = [active.length ? list : element('p', { class: 'books-lane-empty' }, section.books.length ? 'Every book is finished.' : 'No books in this format yet.'), add];
+  const finished = section.books.filter((book) => !bookProgress(book, label).units.remaining);
+  if (finished.length) {
+    const open = openFinished.has(label);
+    const toggle = element('button', { type: 'button', class: 'book-link', 'aria-expanded': String(open) }, `${finished.length} finished`);
+    toggle.addEventListener('click', () => {
+      if (open) openFinished.delete(label); else openFinished.add(label);
+      renderBooks(readBundleFiles());
+      booksBoard.querySelector(`.books-lane[data-format="${label}"] .books-finished > button`)?.focus();
+    });
+    const items = open ? [element('ul', {}, ...finished.map((book) => {
+      const button = element('button', { type: 'button', class: 'book-link', 'data-book-id': book.id }, `✓ ${book.title}`);
+      button.addEventListener('click', () => openBookDetail({ label, bookId: book.id }, button));
+      return element('li', {}, button);
+    }))] : [];
+    parts.push(element('div', { class: 'books-finished' }, toggle, ...items));
+  }
+  return parts;
+};
+
+const renderArrange = (section, label, groups) => {
+  const groupOf = (id) => groups.find((group) => group.includes(id));
+  const color = (id) => groupOf(id) ? `--g:${GROUP_COLORS[groups.indexOf(groupOf(id)) % GROUP_COLORS.length]}` : null;
+  const insert = (text, before) => {
+    const button = element('button', { type: 'button', 'aria-label': before ? `Insert before ${before.title}` : `Add book to ${label}` }, text);
+    button.addEventListener('click', () => openBookDetail({ label, beforeId: before?.id ?? null }, button));
+    return button;
+  };
+  const clear = element('button', { type: 'button', disabled: !groups.length, 'data-focus-key': `arrange:${label}` }, 'Clear groups');
+  clear.addEventListener('click', () => clearGroups(label));
+  const rows = [];
+  section.books.forEach((book, index) => {
+    const next = section.books[index + 1];
+    const group = groupOf(book.id);
+    const blockStart = group ? section.books.findIndex((item) => item.id === group[0]) : index;
+    const blockEnd = group ? section.books.findIndex((item) => item.id === group.at(-1)) : index;
+    if (!index) rows.push(element('li', { class: 'books-between' }, insert('+ Insert here', book)));
+    const done = !bookProgress(book, label).units.remaining;
+    const moves = [['↑', 'up', -1, blockStart === 0], ['↓', 'down', 1, blockEnd === section.books.length - 1]].map(([text, word, offset, edge]) => {
+      const button = element('button', { type: 'button', class: 'books-move', disabled: edge,
+        'aria-label': `Move ${book.title} ${word}`, 'data-focus-key': `move:${book.id}:${offset}` }, text);
+      button.addEventListener('click', () => moveBook(label, book.id, offset));
+      return button;
+    });
+    rows.push(element('li', { class: `books-arrange-row${done ? ' done' : ''}`, style: color(book.id) },
+      element('span', { class: 't' }, done ? `✓ ${book.title}` : book.title), ...moves));
+    if (next) {
+      const linked = !!group && group.includes(next.id);
+      const link = element('button', { type: 'button', class: 'books-link', 'aria-pressed': String(linked),
+        'aria-label': `Read ${book.title} and ${next.title} together`, 'data-focus-key': `link:${book.id}` }, linked ? '⛓ Read together' : '⛓ Read together?');
+      link.addEventListener('click', () => linkBooks(label, book.id, next.id, linked));
+      rows.push(element('li', { class: 'books-between', style: linked ? color(book.id) : null }, ...(linked ? [] : [insert('+ Insert', next)]), link));
+    }
+  });
+  rows.push(element('li', { class: 'books-between' }, insert('+ Add at the end', null)));
+  return [element('div', { class: 'books-arrange-tools' }, clear), element('ol', { class: 'books-arrange' }, ...rows)];
+};
+
+const renderBooks = (current) => {
+  const formats = document.querySelector('#books-formats');
+  const lanes = [], buttons = [];
+  for (const label of BOOK_FORMATS) {
+    const section = findSection(current, label);
+    if (!section) continue;
+    const active = section.books.filter((book) => bookProgress(book, label).units.remaining > 0).length;
+    const choose = element('button', { type: 'button', 'aria-pressed': String(booksFormat === label), 'aria-label': `Show ${label}` },
+      BOOK_FORMAT_NAMES[label], element('span', { class: 'books-count' }, String(active)));
+    choose.addEventListener('click', () => {
+      booksFormat = label;
+      renderBooks(readBundleFiles());
+      formats.querySelector('[aria-pressed="true"]')?.focus();
+    });
+    buttons.push(choose);
+    const groups = displayGroups(section);
+    const { targets, error } = bookTargets(current, label);
+    const arrangingLane = arranging === label;
+    const toggle = element('button', { type: 'button', class: 'books-arrange-toggle', 'aria-pressed': String(arrangingLane),
+      'aria-label': arrangingLane ? `Done arranging ${label}` : `Arrange ${label}`, 'data-focus-key': `toggle:${label}` }, arrangingLane ? 'Done' : 'Arrange');
+    toggle.addEventListener('click', () => {
+      arranging = arrangingLane ? null : label;
+      renderBooks(readBundleFiles());
+      booksBoard.querySelector(`[data-focus-key="toggle:${label}"]`)?.focus();
+    });
+    lanes.push(element('section', { class: `books-lane${booksFormat === label ? ' current' : ''}`, 'data-format': label, 'aria-label': label },
+      element('header', {}, element('h3', {}, label), toggle),
+      ...(error ? [element('p', { class: 'books-lane-error' }, error)] : []),
+      ...(arrangingLane ? renderArrange(section, label, groups) : renderTimeline(section, label, groups, targets))));
+  }
+  formats.replaceChildren(...buttons);
+  booksBoard.replaceChildren(...lanes);
+  renderToday(current);
+};
+
+// Book detail: every field, including the dates, applies only on Save.
+const detailBook = (current) => {
+  const section = findSection(current, detail.label);
+  return { section, book: detail.bookId ? section?.books.find((item) => item.id === detail.bookId) : null };
+};
+const updateDateHints = () => {
+  for (const date of Object.values(bookDates)) {
+    const hint = date.input.parentElement.querySelector('.book-date-hint');
+    const clear = date.input.parentElement.querySelector('.book-link');
+    const filled = !!date.input.value.trim();
+    hint.hidden = filled;
+    clear.hidden = !filled;
+    hint.textContent = date.calendar.initialDate ? `Automatic · ${shortDate(date.calendar.initialDate)}` : 'Automatic';
+  }
+};
+const updateBookDetail = (current) => {
+  if (!detail) return;
+  const { section, book } = detailBook(current);
+  const audio = isAudioFormat(detail.label);
+  document.querySelector('#book-detail-format').textContent = detail.label;
+  document.querySelector('#book-detail-title').textContent = book ? book.title : 'New book';
+  document.querySelector('#book-from-label').textContent = audio ? 'Start time' : 'Start page';
+  document.querySelector('#book-to-label').textContent = audio ? 'End time' : 'End page';
+  bookFrom.inputMode = bookTo.inputMode = audio ? 'text' : 'numeric';
+  const note = document.querySelector('#book-detail-note');
+  const before = detail.beforeId && section?.books.find((item) => item.id === detail.beforeId);
+  note.hidden = !!detail.bookId;
+  note.textContent = before ? `Will be inserted before “${before.title}”.` : `Will be added at the end of ${detail.label}.`;
+  const stats = document.querySelector('#book-detail-stats');
+  const target = book && bookTargets(current, detail.label).targets[book.id];
+  for (const date of Object.values(bookDates)) date.calendar.initialDate = target?.[date.auto] || undefined;
+  updateDateHints();
+  if (detail.bookId && !book) detailStatus.textContent = 'This book changed. Close it and choose it again.';
+  if (book) {
+    const progress = bookProgress(book, detail.label);
+    const finished = !progress.units.remaining;
+    const stat = (name, value) => element('div', {}, element('dt', {}, name), element('dd', {}, value));
+    stats.replaceChildren(stat('Progress', `${progress.percent}%`),
+      stat('Today', target && /[1-9]/.test(target.value) ? todayAmount(target.value, audio) : '—'),
+      finished ? stat('Status', 'Finished') : stat(book.deadline_override ? 'Deadline' : 'Planned finish', shortDate(book.deadline_override || target?.deadline) || '—'));
+  } else stats.replaceChildren();
+  stats.hidden = !book;
+  document.querySelector('#complete-book').hidden = !book || !bookProgress(book, detail.label).units.remaining;
+  document.querySelector('#cancel-book').hidden = !!detail.bookId;
+  document.querySelector('#save-book').textContent = detail.bookId ? 'Save' : 'Add book';
+  document.querySelector('#book-delete-area').hidden = !book;
+};
+const showDeleteConfirm = (show) => {
+  document.querySelector('#delete-book').hidden = show;
+  document.querySelector('#book-delete-confirm').hidden = !show;
+};
+const openBookDetail = ({ label, bookId = null, beforeId = null }, trigger) => {
+  const current = readBundleFiles();
+  const section = findSection(current, label);
+  const book = bookId ? section?.books.find((item) => item.id === bookId) : null;
+  if (!section || bookId && !book) { editorStatus.textContent = 'This book changed. Choose it again.'; return; }
+  detail = { label: section.label.trim(), bookId, beforeId, trigger, region: trigger?.closest('#books-today-tiles') ? '#books-today-tiles' : '#books-board' };
+  detailStatus.textContent = '';
+  showDeleteConfirm(false);
+  const audio = isAudioFormat(label);
+  if (book) {
+    const from = Number(audio ? book.start_time_seconds ?? 0 : book.start_page ?? 1);
+    const to = from + window.ReadingSchedule.units(book, audio).total - (audio ? 0 : 1);
+    bookTitle.value = book.title;
+    bookFrom.value = audio ? window.formatReadingTime(from) : from;
+    bookTo.value = audio ? window.formatReadingTime(to) : to;
+  } else {
+    bookTitle.value = '';
+    bookFrom.value = audio ? '0:00' : '1';
+    bookTo.value = '';
+  }
+  for (const date of Object.values(bookDates)) window.AndroidControls.sync(date.input, book?.[date.field] || '');
+  detail.initial = { title: bookTitle.value, from: String(bookFrom.value), to: String(bookTo.value) };
+  updateBookDetail(current);
+  bookDetail.showModal();
+  if (!book) bookTitle.focus();
+};
+for (const id of ['#book-detail-back', '#book-detail-close', '#cancel-book']) {
+  document.querySelector(id).addEventListener('click', () => bookDetail.close());
+}
+bookDetail.addEventListener('close', () => {
+  const closed = detail;
+  detail = null;
+  if (!closed) return;
+  // Detail errors were mirrored to the page status; they belong to the closed dialog.
+  editorStatus.textContent = '';
+  const replacement = closed.bookId && document.querySelector(`${closed.region} [data-book-id="${CSS.escape(closed.bookId)}"]`);
+  const visible = (node) => node?.isConnected && node.getClientRects().length;
+  (visible(closed.trigger) ? closed.trigger : visible(replacement) ? replacement
+    : booksBoard.querySelector('.books-lane.current .books-add') || document.querySelector('#books-today-heading'))?.focus?.();
 });
-document.querySelector('#cancel-book-picker').addEventListener('click', () => bookPicker.close());
+// Plan replacements (CSV import, new plan) discard any open book detail and arrange mode.
+const resetBook = () => {
+  arranging = null;
+  if (bookDetail.open) bookDetail.close();
+  detailStatus.textContent = '';
+};
+for (const date of Object.values(bookDates)) {
+  date.input.addEventListener('input', updateDateHints);
+  date.input.addEventListener('change', updateDateHints);
+  date.input.parentElement.querySelector('.book-link').addEventListener('click', () => {
+    window.AndroidControls.sync(date.input, '');
+    updateDateHints();
+    date.input.focus();
+  });
+}
+bookForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (!detail) return;
+  detailStatus.textContent = '';
+  const values = Object.fromEntries(Object.entries(bookDates).map(([kind, date]) => [kind, date.input.value.trim()]));
+  try {
+    for (const value of Object.values(values)) if (value) window.AndroidControls.parseDate(value);
+  } catch (error) { detailStatus.textContent = error.message; return; }
+  let savedId = detail.bookId;
+  const fields = { label: detail.label, bookId: detail.bookId, beforeId: detail.beforeId, title: bookTitle.value, from: bookFrom.value, to: bookTo.value };
+  // Only the dates changed: leave books.json alone so a rejected date writes nothing.
+  const bookChanged = !detail.bookId || ['title', 'from', 'to'].some((key) => fields[key] !== detail.initial[key]);
+  if (bookChanged) {
+    if (!await editorAction((current) => { savedId = saveBook(current, fields); }, detailStatus)) return;
+    // A new book now exists; a second Save after a date error must not add it again.
+    Object.assign(detail, { bookId: savedId, beforeId: null, initial: { title: fields.title, from: fields.from, to: fields.to } });
+  } else if (!detailBook(readBundleFiles()).book) { detailStatus.textContent = 'This book changed. Close it and choose it again.'; return; }
+  const saved = () => readBundleFiles()?.books.sections.flatMap((section) => section.books).find((book) => book.id === savedId);
+  let pending = Object.keys(bookDates).filter((kind) => (saved()?.[bookDates[kind].field] || '') !== values[kind]);
+  // One date can depend on the other, so a failed date gets a second try after the rest.
+  for (let attempt = 0; attempt < 2 && pending.length; attempt++) {
+    const failed = [];
+    for (const kind of pending) {
+      if (!await (kind === 'start' ? setStartOverride : setOverride)(savedId, values[kind], detailStatus)) failed.push(kind);
+    }
+    if (failed.length) {
+      const message = detailStatus.textContent;
+      pending = failed;
+      if (attempt) detailStatus.textContent = message;
+    } else pending = [];
+  }
+  if (pending.length) {
+    const message = detailStatus.textContent;
+    updateBookDetail(readBundleFiles());
+    detailStatus.textContent = bookChanged ? `Title and pages saved. ${message}` : message;
+    return;
+  }
+  bookDetail.close();
+});
+document.querySelector('#complete-book').addEventListener('click', async () => {
+  const { label, bookId } = detail;
+  if (await editorAction((current) => {
+    const section = findSection(current, label);
+    const book = section?.books.find((item) => item.id === bookId);
+    if (!book) throw new Error('This book changed. Close it and choose it again.');
+    const audio = isAudioFormat(section.label);
+    if (!window.ReadingSchedule.units(book, audio).remaining) throw new Error('Book is already complete.');
+    const end = Number(audio ? book.end_time_seconds : book.end_page);
+    current.sessions.sessions[book.id] ||= [];
+    current.sessions.sessions[book.id].push({ id: crypto.randomUUID(), date: window.ReadingSchedule.today(), ...(audio
+      ? { current_time_seconds: end, remaining_time_seconds: 0 } : { current_page: end }) });
+    window.recalculateReadingHistory(book, current.sessions.sessions[book.id], section.label);
+  }, detailStatus)) document.querySelector('#save-book').focus();
+});
+document.querySelector('#delete-book').addEventListener('click', () => {
+  document.querySelector('#book-delete-question').textContent = `Delete “${bookTitle.defaultValue || detailBook(readBundleFiles()).book?.title}” and its reading history?`;
+  showDeleteConfirm(true);
+  document.querySelector('#keep-book').focus();
+});
+document.querySelector('#keep-book').addEventListener('click', () => {
+  showDeleteConfirm(false);
+  document.querySelector('#delete-book').focus();
+});
+document.querySelector('#confirm-delete-book').addEventListener('click', async () => {
+  const { label, bookId } = detail;
+  if (await editorAction((current) => {
+    const section = findSection(current, label);
+    const book = section?.books.find((item) => item.id === bookId);
+    if (!book) throw new Error('This book changed. Close it and choose it again.');
+    groupIds(section);
+    section.books = section.books.filter((entry) => entry.id !== book.id);
+    section.simultaneous_groups = section.simultaneous_groups.map((group) => group.filter((id) => id !== book.id));
+    delete current.sessions.sessions[book.id];
+    normalizeBookOrder(section);
+  }, detailStatus)) {
+    detail.bookId = null;
+    bookDetail.close();
+  }
+});
 
 window.renderEditor = () => {
   const current = readBundleFiles();
-  bookForm.hidden = !current;
-  updateBookLabels();
-  updateBookOverrideActions();
-  const today = document.querySelector('#today-reading');
-  window.AndroidControls.syncSelect(bookFormat);
-  today.replaceChildren(...(current?.books.sections || []).map((section) => {
-    const container = document.createElement('section');
-    const heading = document.createElement('h4');
-    heading.textContent = section.label;
-    container.append(heading);
-    if (!section.books.length) container.append('No books in this format.');
-    else {
-      const table = document.createElement('table');
-      const header = document.createElement('tr');
-      for (const name of ['Name', 'Pages/time today', 'Start', 'Deadline']) {
-        const cell = document.createElement('th'); cell.textContent = name; header.append(cell);
-      }
-      table.append(header);
-      try {
-        const targets = window.ReadingSchedule.todayReading(current.plan, current.books, section.label);
-        for (const book of section.books) {
-          const row = document.createElement('tr');
-          for (const value of [book.title, targets[book.id].value, targets[book.id].startDate, targets[book.id].deadline]) {
-            const cell = document.createElement('td'); cell.textContent = value; row.append(cell);
-          }
-          table.append(row);
-        }
-      } catch (error) { container.append(error.message); }
-      container.append(table);
-    }
-    return container;
-  }));
+  renderTokens = { bundle: localStorage.getItem(bundleKey), legacy: localStorage.getItem(scheduleKey) };
+  document.querySelector('#books-empty').hidden = !!current;
+  document.querySelector('#books-content').hidden = !current;
+  if (current) renderBooks(current);
+  else booksBoard.replaceChildren();
+  if (detail && bookDetail.open) {
+    if (current) updateBookDetail(current);
+    else bookDetail.close();
+  }
   renderHistory(current);
 };
 
@@ -546,132 +915,5 @@ sessionAll.addEventListener('click', () => {
   sessionAll.setAttribute('aria-pressed', String(sessionAll.getAttribute('aria-pressed') !== 'true'));
   renderHistory(readBundleFiles());
 });
-bookFormat.addEventListener('change', () => { const format = bookFormat.value; resetBook(); bookFormat.value = format; window.renderEditor(); });
 
-const selectedBook = (current) => {
-  const section = current?.books.sections.find((item) => item.label.trim() === bookFormat.value);
-  const index = section?.books.findIndex((book) => book.id === editingBook) ?? -1;
-  if (index < 0) throw new Error('Choose a book to edit first.');
-  groupIds(section);
-  return { section, index, book: section.books[index] };
-};
-document.querySelector('#insert-book').addEventListener('click', () => saveBook('insert'));
-document.querySelector('#delete-book').addEventListener('click', async () => {
-  const saved = await editorAction((current) => {
-    const { section, book } = selectedBook(current);
-    section.books = section.books.filter((entry) => entry.id !== book.id);
-    section.simultaneous_groups = section.simultaneous_groups.map((group) => group.filter((id) => id !== book.id));
-    delete current.sessions.sessions[book.id];
-    normalizeBookOrder(section);
-  });
-  if (saved) resetBook();
-});
-for (const [kind, start] of [['start', true], ['deadline', false]]) {
-  document.querySelector(`#book-${kind}-override`).addEventListener('input', updateBookOverrideActions);
-  for (const clear of [false, true]) {
-    document.querySelector(`#${clear ? 'clear' : 'set'}-book-${kind}`).addEventListener('click', async () => {
-      try {
-        const { book } = selectedBook(readBundleFiles());
-        const input = document.querySelector(`#book-${kind}-override`);
-        if (!clear) window.AndroidControls.parseDate(input.value);
-        const saved = await (start ? setStartOverride : setOverride)(book.id, clear ? '' : input.value, editorStatus);
-        if (saved && clear) window.AndroidControls.sync(input, '');
-        updateBookOverrideActions();
-      } catch (error) { editorStatus.textContent = error.message; }
-    });
-  }
-}
-document.querySelector('#complete-book').addEventListener('click', async () => {
-  await editorAction((current) => {
-    const { section, book } = selectedBook(current);
-    const audio = section.label.trim() === 'Audiobooks';
-    if (!window.ReadingSchedule.units(book, audio).remaining) throw new Error('Book is already complete.');
-    const end = Number(audio ? book.end_time_seconds : book.end_page);
-    current.sessions.sessions[book.id] ||= [];
-    current.sessions.sessions[book.id].push({ id: crypto.randomUUID(), date: window.ReadingSchedule.today(), ...(audio
-      ? { current_time_seconds: end, remaining_time_seconds: 0 } : { current_page: end }) });
-    window.recalculateReadingHistory(book, current.sessions.sessions[book.id], section.label);
-  });
-});
-for (const [id, offset] of [['#move-book-up', -1], ['#move-book-down', 1]]) {
-  document.querySelector(id).addEventListener('click', async () => editorAction((current) => {
-    const { section, index } = selectedBook(current);
-    const block = (at) => {
-      const group = section.simultaneous_groups.find((ids) => ids.includes(section.books[at].id));
-      return group ? [section.books.findIndex((book) => book.id === group[0]), section.books.findIndex((book) => book.id === group.at(-1))] : [at, at];
-    };
-    const [start, end] = block(index);
-    if (offset < 0 && start === 0 || offset > 0 && end === section.books.length - 1) return;
-    const [otherStart, otherEnd] = block(offset < 0 ? start - 1 : end + 1);
-    const from = Math.min(start, otherStart), to = Math.max(end, otherEnd);
-    const moving = section.books.slice(start, end + 1), adjacent = section.books.slice(otherStart, otherEnd + 1);
-    section.books.splice(from, to - from + 1, ...(offset < 0 ? [...moving, ...adjacent] : [...adjacent, ...moving]));
-    normalizeBookOrder(section);
-  }));
-}
-const bookGroupDialog = document.querySelector('#book-group-dialog');
-const bookGroupTrigger = document.querySelector('#select-book-group');
-const bookGroupChoices = document.querySelector('#book-group-choices');
-const bookGroupStatus = document.querySelector('#book-group-status');
-let bookGroupTarget = null;
-bookGroupTrigger.addEventListener('click', () => {
-  try {
-    const current = readBundleFiles();
-    const section = current?.books.sections.find((item) => item.label.trim() === bookFormat.value);
-    if (!section) throw new Error('Import a bundle first.');
-    groupIds(section);
-    const legacyToken = localStorage.getItem(scheduleKey);
-    if (legacyToken) {
-      const bundle = readBundleData();
-      const saved = sectionsForState(bundle, loadSchedule(bundle)).find((item) => item.label === section.label);
-      section.simultaneous_groups = saved.groups.map((group) => group.map((number) => section.books[number - 1].id));
-    }
-    const original = section.simultaneous_groups.find((group) => group.includes(editingBook)) || [];
-    bookGroupTarget = { format: section.label, bookId: editingBook, original: [...original], token: localStorage.getItem(bundleKey), legacyToken };
-    document.querySelector('#book-group-format').textContent = section.label;
-    bookGroupChoices.replaceChildren(...section.books.map((book, index) => {
-      const label = document.createElement('label');
-      const input = document.createElement('input');
-      input.type = 'checkbox';
-      input.value = book.id;
-      input.checked = original.includes(book.id);
-      label.append(input, ` ${index + 1}. ${book.title}`);
-      return label;
-    }));
-    bookGroupStatus.textContent = '';
-    bookGroupDialog.showModal();
-  } catch (error) { editorStatus.textContent = error.message; }
-});
-document.querySelector('#cancel-book-group').addEventListener('click', () => bookGroupDialog.close());
-bookGroupDialog.addEventListener('close', () => {
-  bookGroupTarget = null;
-  bookGroupTrigger.focus();
-});
-document.querySelector('#book-group-form').addEventListener('submit', async (event) => {
-  event.preventDefault();
-  try {
-    const { format, bookId, original, token, legacyToken } = bookGroupTarget;
-    const saved = await editorAction((current) => {
-      if (localStorage.getItem(bundleKey) !== token || localStorage.getItem(scheduleKey) !== legacyToken) throw new Error('The plan changed. Reopen the picker before saving.');
-      const section = current?.books.sections.find((item) => item.label === format);
-      if (!section || bookId && !section.books.some((book) => book.id === bookId)) throw new Error('This book changed. Reopen the picker before saving.');
-      groupIds(section);
-      const chosen = [...bookGroupChoices.querySelectorAll('input:checked')].map((input) => input.value);
-      if (chosen.some((id) => !section.books.some((book) => book.id === id))) throw new Error('These books changed. Reopen the picker before saving.');
-      if (chosen.length === 1) throw new Error('Choose at least two books to read together.');
-      const groups = section.simultaneous_groups.filter((group) =>
-        !group.some((id) => original.includes(id) || chosen.includes(id)));
-      if (chosen.length) groups.push(chosen);
-      const validated = window.ReadingSchedule.validateGroups(section.books, groups.map((group) => group.map((id) => section.books.findIndex((book) => book.id === id) + 1)));
-      section.simultaneous_groups = validated.map((group) => group.map((number) => section.books[number - 1].id));
-      section.baseline_needs_recalculation = true;
-    }, bookGroupStatus);
-    if (saved) bookGroupDialog.close();
-  } catch (error) { bookGroupStatus.textContent = error.message; }
-});
-document.querySelector('#clear-book-groups').addEventListener('click', async () => editorAction((current) => {
-  const section = current.books.sections.find((item) => item.label.trim() === bookFormat.value);
-  section.simultaneous_groups = [];
-  section.baseline_needs_recalculation = true;
-}));
 window.renderEditor();
