@@ -308,7 +308,7 @@ const renderToday = (current) => {
     const { targets } = bookTargets(current, label);
     for (const book of section.books) {
       const target = targets[book.id], progress = bookProgress(book, label);
-      if (!target || !/[1-9]/.test(target.value) || !progress.units.remaining) continue;
+      if (!target?.dueToday || !progress.units.remaining) continue;
       const physical = BOOK_FORMAT_NAMES[label] === 'Physical';
       const format = physical ? 'physical' : progress.audio ? 'audio' : 'digital';
       const tile = element('button', { type: 'button', class: `books-tile today-${format}`, 'data-book-id': book.id,
