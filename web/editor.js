@@ -267,23 +267,37 @@ const clearGroups = (label) => laneAction(label, (section) => {
 }, `arrange:${label}`);
 
 const progressRing = (percent) => {
-  const radius = 15, length = 2 * Math.PI * radius, ns = 'http://www.w3.org/2000/svg';
+  const ns = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('viewBox', '0 0 38 38');
+  svg.setAttribute('viewBox', '0 0 80 80');
+  svg.setAttribute('class', 'today-ring');
   svg.setAttribute('aria-hidden', 'true');
-  for (const [stroke, dash] of [['#ffffff30', null], ['#9fd3b0', `${length * percent / 100} ${length}`]]) {
+  for (const arc of [false, true]) {
+    if (arc && !percent) continue;
     const circle = document.createElementNS(ns, 'circle');
-    for (const [key, value] of Object.entries({ cx: 19, cy: 19, r: radius, fill: 'none', stroke, 'stroke-width': 4 })) circle.setAttribute(key, value);
-    if (dash) {
-      circle.setAttribute('stroke-dasharray', dash);
+    for (const [key, value] of Object.entries({ cx: 40, cy: 40, r: 36, fill: 'none', stroke: arc ? 'currentColor' : '#a8917f88', 'stroke-width': 5.6 })) circle.setAttribute(key, value);
+    if (arc) {
+      circle.setAttribute('pathLength', '100');
+      circle.setAttribute('stroke-dasharray', `${percent} 100`);
       circle.setAttribute('stroke-linecap', 'round');
-      circle.setAttribute('transform', 'rotate(-90 19 19)');
+      circle.setAttribute('transform', 'rotate(-90 40 40)');
     }
     svg.append(circle);
   }
   return svg;
 };
 const todayAmount = (value, audio) => audio ? value : `${value} ${value === '1' ? 'page' : 'pages'}`;
+const todayGraphic = (id, className, viewBox) => {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('class', className);
+  svg.setAttribute('viewBox', viewBox);
+  svg.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS(ns, 'use');
+  use.setAttribute('href', `#today-${id}`);
+  svg.append(use);
+  return svg;
+};
 
 const renderToday = (current) => {
   const today = window.ReadingSchedule.today();
@@ -295,10 +309,16 @@ const renderToday = (current) => {
     for (const book of section.books) {
       const target = targets[book.id], progress = bookProgress(book, label);
       if (!target || !/[1-9]/.test(target.value) || !progress.units.remaining) continue;
-      const tile = element('button', { type: 'button', class: 'books-tile', 'data-book-id': book.id,
+      const physical = BOOK_FORMAT_NAMES[label] === 'Physical';
+      const format = physical ? 'physical' : progress.audio ? 'audio' : 'digital';
+      const tile = element('button', { type: 'button', class: `books-tile today-${format}`, 'data-book-id': book.id,
         'aria-label': `${book.title}: ${todayAmount(target.value, progress.audio)} today, ${BOOK_FORMAT_NAMES[label]}` },
-      progressRing(progress.percent), element('b', {}, todayAmount(target.value, progress.audio)),
-      element('small', {}, BOOK_FORMAT_NAMES[label]), element('span', { class: 't' }, book.title));
+      progressRing(progress.percent),
+      element('span', { class: 'today-pages' }, element('strong', {}, target.value),
+        ...(progress.audio ? [] : [element('span', {}, target.value === '1' ? 'page' : 'pages')])),
+      element('span', { class: 'today-format' }, todayGraphic(physical ? 'book' : progress.audio ? 'headphones' : 'tablet', 'today-icon', '0 0 24 24'), BOOK_FORMAT_NAMES[label]),
+      element('span', { class: 't' }, book.title),
+      todayGraphic(physical ? 'copper' : 'teal', 'today-art today-ribbon', '0 0 280 122'));
       tile.addEventListener('click', () => openBookDetail({ label, bookId: book.id }, tile));
       tiles.push(tile);
     }

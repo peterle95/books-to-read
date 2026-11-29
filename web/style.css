@@ -183,16 +183,85 @@ dialog:not(#entries-dialog):not(#metrics-dialog) h2 { font-size: 1.25rem; font-w
 #screen-books > section { background: transparent; border: 0; box-shadow: none; padding: 0; overflow: visible; }
 #screen-books button { margin: 0; }
 #books-empty { margin: 0; }
-#books-today { color: #fff8f0; background: #3a241a; border-radius: .875rem; padding: .75rem .875rem .875rem; margin-bottom: .75rem; }
-.books-today-head { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; margin-bottom: .5rem; }
-.books-today-head h3 { margin: 0; font-size: 1.125rem; }
-#books-today-summary { font-size: .8125rem; opacity: .8; }
-#books-today-tiles { display: flex; gap: .5rem; overflow-x: auto; padding-bottom: .125rem; scrollbar-width: thin; }
-.books-tile { display: grid; grid-template-columns: 2.375rem 1fr; grid-template-rows: auto auto auto; column-gap: .5rem; align-items: center; flex: 0 0 auto; width: 11.5rem; min-height: 0; padding: .5rem .625rem; text-align: left; color: inherit; background: #ffffff14; border: 1px solid #ffffff26; border-radius: .75rem; }
-.books-tile svg { grid-row: 1 / 3; width: 2.375rem; height: 2.375rem; }
-.books-tile b { font-size: 1rem; }
-.books-tile small { font-size: .75rem; opacity: .75; }
-.books-tile .t { grid-column: 1 / 3; margin-top: .375rem; font-size: .8125rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#books-content { container: books-content / inline-size; }
+#books-today, #books-today * { box-sizing: border-box; }
+/* The global SVG minimum is for charts, not the card's icons or artwork. */
+#books-today svg { min-width: 0; }
+#books-today {
+  --pad: clamp(8px, 3cqi, 32px); --inset: clamp(8px, 2.8cqi, 30px);
+  --gutter: clamp(6px, 2.5cqi, 28px); --gap: clamp(4px, 1.15cqi, 13px);
+  --ring-size: clamp(27px, 7.4cqi, 79px);
+  position: relative; isolation: isolate; overflow: hidden; max-width: 1080px; margin: 0 auto .75rem;
+  color: #fff5e7; font: 14px/1.4 system-ui, sans-serif;
+  padding: var(--pad); border: 1px solid #966b58; border-radius: clamp(12px, 4.5cqi, 46px);
+  background: radial-gradient(ellipse at 14% -16%, #8a4d32, transparent 55%), linear-gradient(128deg, #4a291c, #2b1914 56%, #201715);
+  box-shadow: inset 0 2px 2px #ffd4ab55, inset 0 0 0 3px #ffbe9a19, 0 16px 42px #54281344;
+}
+.books-today-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--gap); margin-bottom: var(--gutter); }
+.books-today-head h3 {
+  display: flex; align-items: center; gap: clamp(6px, 2.5cqi, 25px); margin: 0; color: inherit;
+  font: 700 clamp(24px, 5.4cqi, 58px)/1 Georgia, serif; letter-spacing: -.035em;
+}
+.today-mark {
+  display: grid; place-items: center; width: clamp(28px, 6.3cqi, 65px); aspect-ratio: 1;
+  border: 1px solid #f7bd7a7a; border-radius: clamp(7px, 1.8cqi, 19px); color: #fff1d7;
+  background: radial-gradient(ellipse at 44% 75%, #bb763b, #65391f 65%, #492918);
+  box-shadow: inset 0 1px 1px #ffe2b492, inset 0 -10px 21px #f4a85645, 0 4px 14px #21100e44;
+}
+.today-icon { display: block; width: 1.15em; flex: none; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+.today-mark .today-icon { width: 63%; filter: drop-shadow(0 0 4px #ffd69c9c); }
+#books-today-summary {
+  white-space: nowrap; padding: .42em .9em; border: 1px solid transparent; border-radius: 99px;
+  background: #eab39113; color: #e9d6c3; font-size: clamp(11px, 2.1cqi, 23px); font-variant-numeric: tabular-nums;
+}
+#books-today-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gutter); }
+#books-today .books-tile {
+  --accent: #ffaaa6; --muted: #f1ccc5; --ribbon-hue: -34deg;
+  --rim: #e18c875c; --top: #703b3c; --bottom: #382124; --bloom: #f8586248; --pill: #e66a6733;
+  display: grid; gap: var(--gap); min-width: 0; min-height: clamp(108px, 21.6cqi, 230px);
+  grid-template: "pages ring" auto "format ring" auto "title title" 1fr / minmax(0, 1fr) var(--ring-size);
+  position: relative; isolation: isolate; overflow: hidden; padding: var(--inset);
+  color: #fff7eb; font: inherit; text-align: left;
+  border: 1px solid var(--rim); border-radius: clamp(9px, 3.1cqi, 33px);
+  background: radial-gradient(ellipse at 94% 102%, var(--bloom), transparent 58%), linear-gradient(148deg, var(--top), var(--bottom) 74%);
+  box-shadow: inset 0 1px 2px #ffe1bf33, inset 0 0 0 2px #fff1dc0d, 0 8px 22px #180e0c48;
+}
+#books-today .today-digital {
+  --accent: #a4d4ff; --muted: #d1e4fa; --ribbon-hue: 49deg;
+  --rim: #8caeed5c; --top: #334963; --bottom: #1f293b; --bloom: #318bfa55; --pill: #609ff733;
+}
+#books-today .today-audio {
+  --accent: #b7eca3; --muted: #d5e8cc; --ribbon-hue: -57deg;
+  --rim: #94c3815c; --top: #3d5437; --bottom: #222e23; --bloom: #61c94755; --pill: #78bd5d33;
+}
+.today-art { position: absolute; height: auto; z-index: -1; pointer-events: none; }
+.today-sweep { top: 0; left: 8%; width: 61%; }
+.today-ribbon { right: 0; bottom: 0; width: 55%; filter: hue-rotate(var(--ribbon-hue)); }
+.today-ring { grid-area: ring; place-self: start end; width: var(--ring-size); height: var(--ring-size); color: var(--accent); }
+.today-pages {
+  grid-area: pages; display: flex; flex-wrap: wrap; align-items: baseline;
+  gap: 2px clamp(3px, 1cqi, 10px); color: var(--muted); line-height: 1;
+  font-size: clamp(11px, 2.65cqi, 28px); font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.today-pages strong { color: #fff7eb; font-size: clamp(22px, 4.45cqi, 48px); font-weight: 760; }
+.today-audio .today-pages strong { font-size: clamp(15px, 3.7cqi, 40px); }
+.today-format {
+  grid-area: format; display: flex; align-items: center; gap: .42em; justify-self: start; align-self: start; max-width: 100%;
+  font-size: clamp(11px, 2.35cqi, 24px); font-weight: 550; line-height: 1.15;
+  border: 1px solid var(--rim); border-radius: 99px; padding: .36em .68em; background: var(--pill);
+}
+.today-format .today-icon { color: var(--accent); filter: drop-shadow(0 0 4px var(--accent)); }
+.books-tile .t {
+  grid-area: title; align-self: end; font-size: clamp(14px, 3.6cqi, 38px); line-height: 1.08;
+  font-weight: 730; letter-spacing: -.025em; overflow-wrap: anywhere; text-shadow: 0 1px 8px #211512aa;
+}
+#books-today .books-tile:focus-visible { outline: 2px solid #ffc686; outline-offset: -3px; }
+@container books-content (max-width: 420px) {
+  .today-ribbon { width: 47%; opacity: .75; }
+}
+@container books-content (max-width: 255px) {
+  #books-today-tiles { grid-template-columns: minmax(0, 1fr); }
+}
 .books-today-empty { margin: 0; font-size: .875rem; opacity: .85; }
 .books-formats { display: flex; gap: .25rem; padding: .25rem; margin-bottom: .75rem; background: #f7ede2; border: 1px solid #d6baa1; border-radius: .875rem; }
 .books-formats button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: .375rem; min-height: 2.75rem; padding: .375rem .5rem; font-size: .875rem; color: #3a241a; background: transparent; border: 0; border-radius: .625rem; }
