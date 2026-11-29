@@ -306,6 +306,13 @@
     })),
   }));
 
+  const paceForWindow = (book, start, deadline, today, rest) => {
+    const candidate = Math.min(Math.max(start, today), deadline);
+    const days = countDays(candidate, deadline, rest);
+    return days ? book.remaining / days : 0;
+  };
+  const formatPagePace = (pace) => String(Math.ceil(pace));
+
   // Current required pace only reads the saved baseline; it never changes it.
   const requiredPace = (sections, baselines, todayIso, restDays) => {
     const today = parse(todayIso);
@@ -315,13 +322,21 @@
       for (const book of section.books) {
         const baseline = baselines[book.id];
         if (!baseline) continue;
-        const start = parse(baseline.startDate), deadline = parse(baseline.deadline);
-        const candidate = Math.min(Math.max(start, today), deadline);
-        const days = countDays(candidate, deadline, rest);
-        pace[book.id] = book.remaining && days ? book.remaining / days : 0;
+        pace[book.id] = paceForWindow(book, parse(baseline.startDate), parse(baseline.deadline), today, rest);
       }
     }
     return pace;
+  };
+
+  const readSavedBaseline = ({ baseline: saved }) => (
+    saved?.start_date && saved.deadline && Number.isFinite(Number(saved.daily_target))
+      ? { startDate: saved.start_date, deadline: saved.deadline, dailyTarget: Number(saved.daily_target) }
+      : null
+  );
+  const savedSectionBaselines = (booksFile, section) => {
+    if (booksFile.sections.find((item) => item.label.trim() === section.label).baseline_needs_recalculation) return null;
+    const entries = section.books.map((book) => [book.id, readSavedBaseline(book)]);
+    return entries.every(([, baseline]) => baseline) ? Object.fromEntries(entries) : null;
   };
 
   const stateFromBundle = (planFile, booksFile) => {
@@ -330,9 +345,9 @@
     let complete = true;
     for (const section of sections) {
       for (const book of section.books) {
-        const saved = book.baseline;
-        if (saved && saved.start_date && saved.deadline && Number.isFinite(Number(saved.daily_target))) {
-          baselines[book.id] = { startDate: saved.start_date, deadline: saved.deadline, dailyTarget: Number(saved.daily_target) };
+        const saved = readSavedBaseline(book);
+        if (saved) {
+          baselines[book.id] = saved;
         } else {
           complete = false;
         }
@@ -363,30 +378,26 @@
     const section = sections.find((item) => item.label === sectionLabel.trim());
     const book = section?.books.find((item) => item.id === bookId);
     if (!book) throw new Error('No target available.');
-    const rest = planFile.rest_days || [];
-    const state = stateFromBundle(planFile, booksFile);
-    const remainingStart = effectiveRemainingStart(parse(planFile.start_date), parse(planFile.end_date), parse(todayIso), normalizeRestDays(rest));
-    const live = calculateBaselines([section], iso(remainingStart), planFile.end_date, rest, true);
-    const saved = !booksFile.sections.find((item) => item.label.trim() === section.label).baseline_needs_recalculation
-      && section.books.every((item) => state.baselines[item.id]) ? state.baselines[bookId] : null;
-    const baseline = saved || live[bookId];
+    const rest = normalizeRestDays(planFile.rest_days);
+    const today = parse(todayIso), date = parse(dateIso);
+    const remainingStart = effectiveRemainingStart(parse(planFile.start_date), parse(planFile.end_date), today, rest);
+    const baselines = savedSectionBaselines(booksFile, section)
+      || calculateBaselines([section], iso(remainingStart), planFile.end_date, planFile.rest_days, true);
+    const baseline = baselines[bookId];
     if (!baseline) throw new Error('No target available.');
     const start = parse(baseline.startDate), deadline = parse(baseline.deadline);
-    const today = parse(todayIso), date = parse(dateIso);
-    const paceStart = effectiveRemainingStart(start, deadline, today, normalizeRestDays(rest));
-    const days = countDays(paceStart, deadline, normalizeRestDays(rest));
-    const dailyPace = book.remaining && days ? book.remaining / days : 0;
+    const dailyPace = paceForWindow(book, start, deadline, today, rest);
     let target = book.completed;
     if (!book.remaining || date > deadline) target = book.total;
     else if (date >= start && dailyPace > 0) {
       const from = book.completed && today > start ? today : start;
-      if (date >= from) target = Math.min(book.total, book.completed + Math.ceil(dailyPace * countDays(from, date, normalizeRestDays(rest)) - 1e-9));
+      if (date >= from) target = Math.min(book.total, book.completed + Math.ceil(dailyPace * countDays(from, date, rest) - 1e-9));
     }
     const raw = booksFile.sections.find((item) => item.label.trim() === section.label).books.find((item) => item.id === bookId);
     const first = Number(section.audio ? raw.start_time_seconds ?? 0 : raw.start_page ?? 1);
     return {
       value: section.audio ? formatDuration(book.total - target) : String(target <= 0 ? first : first + target - 1),
-      dailyPace: section.audio ? formatDuration(dailyPace) : String(Math.max(0, Math.ceil(dailyPace - 1e-9))),
+      dailyPace: section.audio ? formatDuration(dailyPace) : formatPagePace(dailyPace),
       units: target,
       completed: book.completed,
     };
@@ -398,7 +409,7 @@
     return `${hours}:${String(minutes).padStart(2, '0')}${remainder ? `:${String(remainder).padStart(2, '0')}` : ''}`;
   };
 
-  // Books view uses a fresh remaining-work plan, independent of saved baselines.
+  // The remaining-work plan decides which books appear; page amounts match Session.
   const todayReading = (planFile, booksFile, label, todayIso = window.ReadingSchedule.today()) => {
     const sections = sectionsFromBooksFile(booksFile);
     const section = sections.find((item) => item.label === label.trim());
@@ -406,22 +417,31 @@
     const rest = normalizeRestDays(planFile.rest_days);
     const today = parse(todayIso), end = parse(planFile.end_date);
     const start = effectiveRemainingStart(parse(planFile.start_date), end, today, rest);
-    const baselines = calculateBaselines(sections, iso(start), planFile.end_date, planFile.rest_days, true);
-    applyPersistedOverrides(sections, baselines, planFile.end_date, todayIso, planFile.rest_days);
+    const live = calculateBaselines(sections, iso(start), planFile.end_date, planFile.rest_days, true);
+    const sessionBaselines = section.audio ? null : savedSectionBaselines(booksFile, section) || live;
+    const baselines = applyPersistedOverrides(sections, { ...live }, planFile.end_date, todayIso, planFile.rest_days);
     const result = {};
     for (const book of section.books) {
       const baseline = baselines[book.id];
       const first = parse(baseline.startDate), last = parse(baseline.deadline);
       let value = section.audio ? formatDuration(0) : '0';
+      let dueToday = false;
       if (today >= first && today <= last && !rest.some((range) => today >= range.start && today <= range.end)) {
         const pace = baseline.dailyTarget;
-        // Audio targets are cumulative rounded units; today's amount is the difference.
-        const elapsed = countDays(first, today, rest);
-        const audioUnits = Math.max(0, Math.min(book.remaining, Math.ceil(pace * elapsed - 1e-9))
-          - Math.min(book.remaining, Math.ceil(pace * (elapsed - 1) - 1e-9)));
-        value = section.audio ? formatDuration(audioUnits) : String(Math.ceil(pace - 1e-9));
+        if (section.audio) {
+          // Audio targets are cumulative rounded units; today's amount is the difference.
+          const elapsed = countDays(first, today, rest);
+          const audioUnits = Math.max(0, Math.min(book.remaining, Math.ceil(pace * elapsed - 1e-9))
+            - Math.min(book.remaining, Math.ceil(pace * (elapsed - 1) - 1e-9)));
+          value = formatDuration(audioUnits);
+          dueToday = audioUnits > 0;
+        } else if (pace > 0) {
+          const { startDate, deadline } = sessionBaselines[book.id];
+          value = formatPagePace(paceForWindow(book, parse(startDate), parse(deadline), today, rest));
+          dueToday = true;
+        }
       }
-      result[book.id] = { value, startDate: baseline.startDate, deadline: baseline.deadline, dailyTarget: baseline.dailyTarget };
+      result[book.id] = { value, dueToday, ...baseline };
     }
     return result;
   };

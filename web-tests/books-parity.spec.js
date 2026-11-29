@@ -93,3 +93,49 @@ test('today reading uses remaining work for three formats and skips rest days', 
   expect(result[1]).toEqual({ 'Physical books': '0', 'Digital books': '0', Audiobooks: '0:00' });
   expect(result[2]).toEqual({ 'Physical books': '2', 'Digital books': '2', Audiobooks: '0:00:05' });
 });
+
+test('Today cards match the Session page pace without changing the Today list', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-01-01T12:00:00'));
+  await page.goto('./');
+  await page.evaluate(async () => {
+    const sections = ReadingQuarter.blankSections();
+    const book = (label, id, pages, start_date, deadline, number) => ({
+      ...ReadingQuarter.newBook(label, id, 1, pages), id, number,
+      baseline_schedule: { start_date, deadline, daily_target: 7 },
+    });
+    sections[0].books = [
+      book('Physical books', 'Exact', 400, '2026-01-02', '2026-04-11', 1),
+      book('Physical books', 'Just over', 401, '2026-01-02', '2026-04-11', 2),
+    ];
+    sections[0].simultaneous_groups = [['Exact', 'Just over']];
+    sections[1].books = [
+      book('Digital books', 'Design apps', 153, '2026-01-01', '2026-02-03', 1),
+      book('Digital books', 'Later', 447, '2026-02-04', '2026-04-11', 2),
+    ];
+    await writeBundleFiles({
+      'plan.json': { schema_version: 2, start_date: '2026-01-01', end_date: '2026-04-11', end_label: 'Target finish date', rest_days: [] },
+      'books.json': { schema_version: 2, sections, planned_quarter: null },
+      'sessions.json': { schema_version: 2, sessions: Object.fromEntries(sections.flatMap(({ books }) => books.map(({ id }) => [id, []]))) },
+    });
+  });
+  await page.reload();
+  const tab = (name) => page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name, exact: true }).click();
+  await tab('Books');
+  const tiles = page.locator('#books-today-tiles button');
+  await expect(tiles.locator('.t')).toHaveText(['Exact', 'Just over', 'Design apps']);
+  await expect(tiles.locator('.today-pages strong')).toHaveText(['4', '5', '5']);
+
+  await tab('Session');
+  const pace = page.locator('.session-metrics span').filter({ hasText: 'Pages per day' }).locator('strong');
+  for (const [title, pages] of [['Exact', '4'], ['Just over', '5']]) {
+    await page.getByRole('button', { name: `Choose book ${title}`, exact: true }).click();
+    await expect(pace).toHaveText(pages);
+  }
+  await page.getByRole('button', { name: 'Choose Digital books', exact: true }).click();
+  await expect(pace).toHaveText('5');
+
+  await tab('Plan');
+  await page.getByRole('button', { name: 'Reading schedule', exact: true }).click();
+  const row = page.locator('#schedule-rows tr').filter({ has: page.getByRole('cell', { name: 'Design apps', exact: true }) });
+  await expect(row.locator('[data-label="Required now"]')).toHaveText('4.5');
+});
