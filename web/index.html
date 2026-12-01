@@ -267,7 +267,25 @@
     <section aria-labelledby="source-heading">
       <h3 id="source-heading">Data source</h3>
       <p id="source-status" role="status">JSON not loaded in this browser.</p>
-      <p>Your plan is stored locally in this browser, not in a shared folder. It does not automatically sync with desktop or Android. Clearing browser data can delete it.</p>
+      <p>Your plan is stored locally in this browser. Clearing browser data can delete it.</p>
+    </section>
+    <section aria-labelledby="sync-heading">
+      <h3 id="sync-heading">Sync between installed PWAs</h3>
+      <p id="sync-status" role="status">Saved on this device. Sync is off.</p>
+      <details id="sync-settings"><summary>Connection and recovery</summary>
+        <form id="sync-login" method="post" hidden>
+          <label>Supabase project URL <input name="project" type="url" required placeholder="https://project-ref.supabase.co"></label>
+          <label>Publishable key <input name="key" required placeholder="sb_publishable_…"></label>
+          <label>Owner email <input name="email" type="email" autocomplete="username" required></label>
+          <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+          <button>Sign in</button>
+        </form>
+        <button id="sync-signout" hidden>Sign out on this device</button>
+        <a id="sync-dashboard" target="_blank" rel="noopener noreferrer" hidden>Open Supabase to resume sync</a>
+        <p>Before first link or recovery, export each existing plan to a separate ZIP and check all four files outside the browser. Publish from the Galaxy first, then adopt on Windows. Sign out to restore a backup without uploading it.</p>
+      </details>
+      <div id="sync-preview"></div>
+      <div id="sync-actions"></div>
     </section>
     <section aria-labelledby="bundle-heading">
       <h2 id="bundle-heading">Transfer desktop bundle</h2>
@@ -314,5 +332,8 @@
   <script src="./editor.js" defer></script>
   <script src="./csv.js" defer></script>
   <script src="./charts.js" defer></script>
+  <script src="./sync-service.js" defer></script>
+  <script src="./sync-merge.js" defer></script>
+  <script src="./sync.js" defer></script>
 </body>
 </html>
