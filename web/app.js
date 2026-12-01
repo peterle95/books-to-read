@@ -162,6 +162,26 @@ async function validateBundleBytes(buffers) {
     return parsed;
 }
 
+async function repairBundleHistory(parsed, buffers) {
+  const manifest = parsed['manifest.json'];
+  let repaired = false;
+  for (const section of parsed['books.json'].sections) {
+    for (const book of section.books || []) {
+      repaired = window.recalculateReadingHistory(book, parsed['sessions.json'].sessions[book.id.trim()], section.label, false) || repaired;
+    }
+  }
+  if (!repaired) return false;
+  if (manifest.revision === Number.MAX_SAFE_INTEGER) throw Error('Cannot increment bundle revision.');
+  const encoder = new TextEncoder();
+  buffers['sessions.json'] = encoder.encode(JSON.stringify(parsed['sessions.json']));
+  manifest.revision += 1;
+  manifest.last_modified = new Date().toISOString();
+  manifest.modified_by = 'web app';
+  manifest.files['sessions.json'] = await digest(buffers['sessions.json']);
+  buffers['manifest.json'] = encoder.encode(JSON.stringify(manifest));
+  return true;
+}
+
 const bundleForm = document.querySelector('#bundle-form');
 const bundleImport = bundleForm.querySelector('button[type="submit"]');
 bundleForm.addEventListener('submit', async (event) => {
@@ -175,32 +195,11 @@ bundleForm.addEventListener('submit', async (event) => {
     const names = bundleNames;
     if (files.length !== names.length || names.some((name) => files.filter((file) => file.name === name).length !== 1)) throw new Error('Select exactly the four required files.');
     const buffers = Object.fromEntries(await Promise.all(files.map(async (file) => [file.name, await readSelectedFile(file)])));
-    const parsed = await validateBundleBytes(buffers);
-    const manifest = parsed['manifest.json'];
-    let repaired = false;
-    for (const section of parsed['books.json'].sections) {
-      for (const book of section.books) {
-        repaired = window.recalculateReadingHistory(book, parsed['sessions.json'].sessions[book.id.trim()], section.label, false) || repaired;
-      }
-    }
-    if (repaired) {
-      const encoder = new TextEncoder();
-      buffers['sessions.json'] = encoder.encode(JSON.stringify(parsed['sessions.json']));
-      manifest.revision += 1;
-      manifest.last_modified = new Date().toISOString();
-      manifest.modified_by = 'web app';
-      manifest.files['sessions.json'] = await digest(buffers['sessions.json']);
-      buffers['manifest.json'] = encoder.encode(JSON.stringify(manifest));
-    }
+    await repairBundleHistory(await validateBundleBytes(buffers), buffers);
     if (!window.confirm('Replace the stored reading-plan bundle with these files?')) {
       return;
     }
-    const encoded = Object.fromEntries(names.map((name) => {
-      const bytes = new Uint8Array(buffers[name]);
-      let binary = '';
-      for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
-      return [name, btoa(binary)];
-    }));
+    const encoded = Object.fromEntries(names.map(name => [name, encodeFile(new Uint8Array(buffers[name]))]));
     saveLocalBundle(encoded, true);
     localStorage.removeItem(scheduleKey);
     scheduleState = null;
@@ -654,7 +653,10 @@ const digest = async (bytes) => Array.from(
 // Rewrite the changed files, keep the rest byte for byte, and re-checksum the bundle.
 let bundleWritePending = false;
 function saveLocalBundle(encoded, replacement = false) {
-  const marker = replacement ? crypto.randomUUID() : JSON.parse(localStorage.getItem(bundleKey))?.lineage;
+  const previous = localStorage.getItem(bundleKey);
+  let marker;
+  try { marker = JSON.parse(previous)?.lineage; } catch { /* Explicit import may replace an unreadable copy. */ }
+  if (replacement && marker) marker = crypto.randomUUID();
   if (marker) encoded.lineage = marker;
   localStorage.setItem(bundleKey, JSON.stringify(encoded));
   window.dispatchEvent(new Event('reading-plan-saved'));

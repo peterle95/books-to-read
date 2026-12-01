@@ -1,7 +1,13 @@
 // Only public project configuration and the owner's expiring session belong in the PWA.
 window.ReadingSyncService = (() => {
   const key = 'reading-plan-connection-v1';
-  const load = () => JSON.parse(localStorage.getItem(key));
+  const projectURL = /^https:\/\/[a-z0-9-]+\.supabase\.co$/;
+  const load = () => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(key));
+      return saved && projectURL.test(saved.project) && typeof saved.key === 'string' ? saved : null;
+    } catch { return null; }
+  };
   const save = value => localStorage.setItem(key, JSON.stringify(value));
   const scope = c => `${c.project}/${c.owner}`;
   async function post(c, path, body, token) {
@@ -27,7 +33,7 @@ window.ReadingSyncService = (() => {
   }
   async function login(fields) {
     const project = fields.project.trim().replace(/\/$/, '');
-    if (!/^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(project) || !fields.key.trim().startsWith('sb_publishable_')) {
+    if (!projectURL.test(project) || !fields.key.trim().startsWith('sb_publishable_')) {
       throw Error('Use the HTTPS Supabase project URL and its sb_publishable_ key.');
     }
     const c = { project, key: fields.key.trim(), email: fields.email };

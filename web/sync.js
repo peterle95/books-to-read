@@ -1,5 +1,5 @@
-// Save locally first. The durable attempt always describes the exact local
-// candidate sent, so a later save already includes any merged remote edits.
+// Keep the original local plan until a conditional write is acknowledged.
+// The journal survives lost replies, interrupted installs and later local saves.
 (() => {
   const service = window.ReadingSyncService;
   const el = id => document.getElementById(id);
@@ -8,6 +8,7 @@
   const readState = () => JSON.parse(localStorage.getItem(key)) || {};
   const store = state => localStorage.setItem(key, JSON.stringify(state));
   const raw = () => localStorage.getItem(bundleKey);
+  const scoped = scope => ({ scope, recovery: true });
   const same = (a, b) => !!a && !!b && a.lineage === b.lineage && bundleNames.every(n => a[n] === b[n]);
   const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value);
   const text = message => { status.textContent = message; };
@@ -32,13 +33,17 @@
     }
     return c;
   }
-  async function validate(s, cloud = true) {
+  async function validate(s, cloud = true, repair = false) {
     if (cloud && !uuid(s?.lineage)) throw Error('Snapshot is missing its plan identity.');
+    if (!s || Object.keys(s).some(name => name !== 'lineage' && !bundleNames.includes(name))) throw Error('Unexpected snapshot contents.');
     const bytes = Object.fromEntries(bundleNames.map(name => {
       if (typeof s?.[name] !== 'string') throw Error(`Missing ${name}.`);
       return [name, Uint8Array.from(atob(s[name]), c => c.charCodeAt(0))];
     }));
-    return validateBundleBytes(bytes);
+    const data = await validateBundleBytes(bytes);
+    if (!repair) return data;
+    if (!await repairBundleHistory(data, bytes)) return s;
+    return { ...s, 'sessions.json': encodeFile(bytes['sessions.json']), 'manifest.json': encodeFile(bytes['manifest.json']) };
   }
   function summary(data) {
     if (!data) return 'No plan';
@@ -64,6 +69,12 @@
     if (same(JSON.parse(from), candidate)) { store(next); return; }
     const state = { ...next, apply: { from, to: JSON.stringify(candidate) } };
     store(state); finish(state);
+  }
+  function pauseConnection() {
+    let state;
+    try { state = readState(); } catch { state = scoped(service.scope(service.load())); }
+    if (state.base || state.attempt || state.recovery) store({ ...state, paused: true });
+    service.signout(); connection(); showSourceStatus();
   }
   function display(mode, token, local, remote, conflicts = [], choices = new Map()) {
     const labels = JSON.stringify(conflicts.map(x => x.label));
@@ -94,7 +105,8 @@
       choose('Resume automatic sync', 'resume', 'Resume syncing the saved plan on this device?');
     } else {
       const backup = 'Have you backed up each existing plan and checked all four files? ';
-      if (local && (!remote || mode === 'recover')) choose('Publish this plan', 'publish', backup + 'Use this device’s whole plan as the published copy?');
+      if (local && !remote) choose('Publish this plan', 'publish', backup + 'Use this device’s whole plan as the published copy?');
+      if (mode === 'recover' && remote) line('To start over from your local backup instead, first back up the published copy and explicitly clear the project snapshot in the dashboard.');
       if (remote) choose('Adopt published plan', 'adopt', backup + 'Replace this device’s plan with the published copy?');
     }
   }
@@ -107,8 +119,17 @@
     try { state = readState(); } catch { state = { recovery: true }; }
     if (state.scope !== bound) state = { scope: bound, recovery: !!(state.scope || state.recovery) };
     if (state.apply) {
-      if (raw() === state.apply.from || raw() === state.apply.to) state = finish(state);
-      else { state = { scope: bound, recovery: true }; store(state); }
+      let trustworthy = raw() === state.apply.from || raw() === state.apply.to;
+      try {
+        await validate(JSON.parse(state.apply.to));
+        if (state.base) {
+          if (!uuid(state.base.revision)) throw Error();
+          await validate(state.base.snapshot);
+        }
+      } catch { trustworthy = false; }
+      active();
+      if (trustworthy) state = finish(state);
+      else { state = scoped(bound); store(state); }
     }
     if (localStorage.getItem(scheduleKey)) throw Error('Export a bundle ZIP to include your locally saved schedule before syncing.');
     if (!navigator.onLine) throw Error('Offline.');
@@ -129,42 +150,55 @@
       delete state.paused; store(state); command = null;
     }
     let base = state.base;
+    try {
+      if (state.attempt) {
+        await validate(state.attempt.candidate);
+        await validate(state.attempt.captured);
+        if (state.attempt.expected !== null && !uuid(state.attempt.expected)) throw Error();
+        if (state.attempt.expected !== null && !base) throw Error();
+      }
+      if (state.rebase) {
+        await validate(state.rebase.captured);
+        if (!base) throw Error();
+      }
+    } catch { state = scoped(bound); store(state); base = null; }
     if (base) {
       try {
         if (!uuid(base.revision)) throw Error();
         await validate(base.snapshot);
         if (base.revision === row?.revision && !same(base.snapshot, row.snapshot)) throw Error();
-      } catch { state.recovery = true; base = null; }
+      } catch { state = scoped(bound); store(state); base = null; }
     }
     async function send(candidate, expected, review) {
-      await validate(candidate);
+      candidate = await validate(candidate,true,true);
       current();
-      const attempt = { candidate, expected, review };
-      stage(source, candidate, { scope: bound, base: row, attempt });
+      const attempt = { candidate, captured: localSnapshot, expected, review };
+      const prior = { scope: bound, base, rebase: state.rebase, review: review || state.review };
+      store({ ...prior, attempt });
       clear(); text('Saved on this device. Uploading…');
       const revision = await service.rpc('save_plan', { expected, snapshot: candidate });
       active();
       if (revision === null) {
-        store({ scope: bound, base: row, review, recovery: !row });
+        store({ ...prior, recovery: !row || !base });
         queued = true; return;
       }
       if (!uuid(revision) || revision === expected) throw Error('Unconfirmed upload.');
-      store({ scope: bound, base: { revision, snapshot: candidate } });
-      if (same(JSON.parse(raw()), candidate)) text('Synced');
-      else { text('Saved on this device. More changes pending.'); queued = true; }
+      const confirmed = { revision, snapshot: candidate };
+      store({ scope: bound, base: confirmed, rebase: { captured: localSnapshot } });
+      if (source === raw() && !bundleWritePending) {
+        stage(source, candidate, { scope: bound, base: confirmed });
+        text('Synced');
+      } else { text('Saved on this device. More changes pending.'); queued = true; }
     }
     if (state.attempt && !state.recovery) {
-      const { candidate, expected, review } = state.attempt;
-      await validate(candidate);
+      const { candidate, captured, expected, review } = state.attempt;
       current();
       if (row && row.revision !== expected && same(candidate, row.snapshot)) {
-        store({ scope: bound, base: row }); queued = true; return;
+        store({ scope: bound, base: row, rebase: { captured } }); queued = true; return;
       }
-      if ((row?.revision ?? null) === expected && (row || !base)) {
-        // The attempted revision is still current. Recompute from the saved
-        // candidate plus later local edits; never overwrite them with candidate.
-        if (!row && same(localSnapshot, candidate)) return send(candidate, null, review);
-        state = { scope: bound, base: row, review, recovery: !row };
+      if ((row?.revision ?? null) === expected && (expected === null || base)) {
+        if (same(localSnapshot, captured)) return send(candidate, expected, review);
+        state = { scope: bound, base, rebase: state.rebase, review, recovery: !row };
         store(state);
       } else {
         state.recovery = true; store(state);
@@ -172,11 +206,19 @@
     }
     current();
     if (command?.kind === 'adopt' && row) {
-      stage(source, row.snapshot, { scope: bound, base: row });
-      clear(); text('Synced'); return;
+      const candidate = await validate(row.snapshot,true,true);
+      current(); stage(source, candidate, { scope: bound, base: row });
+      clear(); if (same(candidate,row.snapshot)) text('Synced'); else { text('Saved on this device. History repaired.'); queued = true; } return;
     }
-    if (command?.kind === 'publish' && local) {
-      return send({ ...localSnapshot, lineage: localSnapshot.lineage || crypto.randomUUID() }, row?.revision ?? null, true);
+    if (command?.kind === 'publish' && local && !row) {
+      if (!localSnapshot.lineage) {
+        // Start tracking replacements only after explicit first link. The
+        // packaged backup still contains exactly the original four files.
+        const marked = { ...localSnapshot, lineage: crypto.randomUUID() };
+        stage(source,marked,{ scope: bound, base, recovery: state.recovery });
+        return cycle({ ...command, token: JSON.stringify([raw(),null]) },epoch);
+      }
+      return send(localSnapshot, null, true);
     }
     if (!base || !row || !local || state.recovery) {
       const recover = !!(state.recovery || base);
@@ -186,14 +228,17 @@
       return;
     }
     if (same(localSnapshot, row.snapshot) && !state.review) {
-      if (base.revision !== row.revision) store({ scope: bound, base: row });
+      if (base.revision !== row.revision || state.rebase) store({ scope: bound, base: row });
       clear(); text('Synced'); return;
     }
     let candidate, conflicts = [];
-    if (same(localSnapshot, base.snapshot)) candidate = row.snapshot;
-    else if (same(row.snapshot, base.snapshot)) candidate = localSnapshot;
+    // After an acknowledgement only edits since capture are outstanding.
+    // Compare those to the latest published plan, not to an older preview.
+    const ancestor = state.rebase?.captured ?? base.snapshot;
+    if (same(localSnapshot, ancestor)) candidate = row.snapshot;
+    else if (same(row.snapshot, ancestor)) candidate = localSnapshot;
     else {
-      const result = await window.mergeReadingSnapshots(base.snapshot, localSnapshot, row.snapshot, command?.choices || new Map());
+      const result = await window.mergeReadingSnapshots(ancestor, localSnapshot, row.snapshot, command?.choices || new Map());
       candidate = result.snapshot; conflicts = result.conflicts;
     }
     current();
@@ -202,6 +247,8 @@
       text('Saved on this device. Review changes before publishing.');
       display('review', token, local, remote, conflicts, command?.choices); return;
     }
+    candidate = await validate(candidate,true,true);
+    current();
     if (same(candidate, row.snapshot)) {
       stage(source, candidate, { scope: bound, base: row }); clear(); text('Synced'); return;
     }
@@ -219,7 +266,7 @@
         failures++;
         clear(); text(`Saved on this device. ${error.message}`);
         if (error.status === 401 || error.status === 403) {
-          service.signout(); connection(); el('sync-settings').open = true;
+          pauseConnection(); el('sync-settings').open = true;
           text('Saved on this device. Sign in with the configured owner to resume.');
         } else action('Retry now', () => run());
       }
@@ -239,10 +286,8 @@
     finally { button.disabled = false; }
   };
   el('sync-signout').onclick = () => {
-    generation++; service.signout(); clearTimeout(timer);
-    const state = readState();
-    if (state.base || state.attempt) store({ ...state, paused: true });
-    clear(); connection(); showSourceStatus(); text('Saved on this device. Sign in to sync.');
+    generation++; pauseConnection(); clearTimeout(timer);
+    clear(); text('Saved on this device. Sign in to sync.');
   };
   function wake() {
     if (!service.load()?.refresh) return;
