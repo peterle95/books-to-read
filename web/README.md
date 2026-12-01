@@ -1,12 +1,12 @@
 # Reading Plan web app
 
-An offline web app for structured reading plans, books, reading history, schedules and projections. There is no automatic synchronization. Clearing site data or losing the device can erase saved data; keep exported backups outside the browser.
+An offline web app for structured reading plans, books, reading history, schedules and projections. Optional [owner-only sync between PWAs](../docs/pwa-sync.md) keeps one current plan on Supabase Free. Clearing site data or losing the device can erase saved data; keep exported backups outside the browser.
 
 ## Transfer a bundle
 
 Select `plan.json`, `books.json`, `sessions.json`, and `manifest.json` together, then import. Validation runs before confirmation; confirming replaces the previously stored bundle. To transfer back, download the bundle ZIP, extract its four files into a new empty folder, and open that folder in the desktop app. Unedited files retain their original bytes. Structured edits update the affected files and manifest checksums. Positive session-chain amount mismatches are repaired in canonical session order; invalid or regressing progress is rejected before replacement.
 
-There is no merge or automatic sync. Use one active editor at a time, including browser tabs: finish saves and export from one app before importing into the other, and keep a backup before replacement. Changes made independently in two places cannot be combined here. The native Android and desktop apps remain available.
+File import is a replacement, not a merge. Use one active editor per installation, including browser tabs. Native Android and desktop continue to use file transfers.
 
 ## Books and reading history
 

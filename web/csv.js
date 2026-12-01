@@ -93,7 +93,7 @@
           rest_days: result.rest.map((range) => ({ start_date: window.ReadingSchedule.iso(range.start), end_date: window.ReadingSchedule.iso(range.end) })) },
         'books.json': { ...(current?.books || { schema_version: 2 }), sections: result.sections },
         'sessions.json': { schema_version: 2, sessions: Object.fromEntries(result.sections.flatMap((section) => section.books.map((book) => [book.id, []]))) },
-      });
+      }, true);
       localStorage.removeItem(scheduleKey);
       scheduleState = null;
       resetBook(); resetSession(); cancelPlannedEdit();

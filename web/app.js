@@ -76,7 +76,8 @@ async function showSourceStatus() {
   }
   try { if (localStorage.getItem(bundleKey) !== stored) return; } catch { /* Storage may be unavailable. */ }
   const label = loaded ? 'JSON loaded' : 'JSON not loaded';
-  document.querySelector('#source-status').textContent = `${label} in this browser. Transfers are manual.`;
+  const connected = window.ReadingSyncService?.load()?.refresh;
+  document.querySelector('#source-status').textContent = `${label} in this browser. ${connected ? 'See sync status below.' : 'Transfers are manual.'}`;
 }
 
 // The export is a complete backup; remind only when it is missing or a week old.
@@ -114,20 +115,9 @@ const readSelectedFile = async (file) => {
   }
 };
 
-const bundleForm = document.querySelector('#bundle-form');
-const bundleImport = bundleForm.querySelector('button[type="submit"]');
-bundleForm.addEventListener('submit', async (event) => {
-  event.preventDefault();
-  if (bundleImport.disabled) return;
-  bundleImport.disabled = true;
-  bundleMessage.textContent = '';
-  let imported = false;
-  try {
-    const files = Array.from(document.querySelector('#bundle-files').files);
+async function validateBundleBytes(buffers) {
     const names = bundleNames;
-    if (files.length !== names.length || names.some((name) => files.filter((file) => file.name === name).length !== 1)) throw new Error('Select exactly the four required files.');
     const decoder = new TextDecoder('utf-8', { fatal: true });
-    const buffers = Object.fromEntries(await Promise.all(files.map(async (file) => [file.name, await readSelectedFile(file)])));
     const nonIntegers = new WeakMap();
     const parsed = {};
     const parse = (name) => {
@@ -169,31 +159,48 @@ bundleForm.addEventListener('submit', async (event) => {
       if (actual !== expected.toLowerCase()) throw new Error(`Checksum mismatch for ${name}.`);
     }
     window.validateBundleContents(Object.fromEntries(names.map((name) => [name, parse(name)])), nonIntegers);
-    let repaired = false;
-    for (const section of parsed['books.json'].sections) {
-      for (const book of section.books) {
-        repaired = window.recalculateReadingHistory(book, parsed['sessions.json'].sessions[book.id.trim()], section.label, false) || repaired;
-      }
+    return parsed;
+}
+
+async function repairBundleHistory(parsed, buffers) {
+  const manifest = parsed['manifest.json'];
+  let repaired = false;
+  for (const section of parsed['books.json'].sections) {
+    for (const book of section.books || []) {
+      repaired = window.recalculateReadingHistory(book, parsed['sessions.json'].sessions[book.id.trim()], section.label, false) || repaired;
     }
-    if (repaired) {
-      const encoder = new TextEncoder();
-      buffers['sessions.json'] = encoder.encode(JSON.stringify(parsed['sessions.json']));
-      manifest.revision += 1;
-      manifest.last_modified = new Date().toISOString();
-      manifest.modified_by = 'web app';
-      manifest.files['sessions.json'] = await digest(buffers['sessions.json']);
-      buffers['manifest.json'] = encoder.encode(JSON.stringify(manifest));
-    }
+  }
+  if (!repaired) return false;
+  if (manifest.revision === Number.MAX_SAFE_INTEGER) throw Error('Cannot increment bundle revision.');
+  const encoder = new TextEncoder();
+  buffers['sessions.json'] = encoder.encode(JSON.stringify(parsed['sessions.json']));
+  manifest.revision += 1;
+  manifest.last_modified = new Date().toISOString();
+  manifest.modified_by = 'web app';
+  manifest.files['sessions.json'] = await digest(buffers['sessions.json']);
+  buffers['manifest.json'] = encoder.encode(JSON.stringify(manifest));
+  return true;
+}
+
+const bundleForm = document.querySelector('#bundle-form');
+const bundleImport = bundleForm.querySelector('button[type="submit"]');
+bundleForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (bundleImport.disabled) return;
+  bundleImport.disabled = true;
+  bundleMessage.textContent = '';
+  let imported = false;
+  try {
+    const files = Array.from(document.querySelector('#bundle-files').files);
+    const names = bundleNames;
+    if (files.length !== names.length || names.some((name) => files.filter((file) => file.name === name).length !== 1)) throw new Error('Select exactly the four required files.');
+    const buffers = Object.fromEntries(await Promise.all(files.map(async (file) => [file.name, await readSelectedFile(file)])));
+    await repairBundleHistory(await validateBundleBytes(buffers), buffers);
     if (!window.confirm('Replace the stored reading-plan bundle with these files?')) {
       return;
     }
-    const encoded = Object.fromEntries(names.map((name) => {
-      const bytes = new Uint8Array(buffers[name]);
-      let binary = '';
-      for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
-      return [name, btoa(binary)];
-    }));
-    localStorage.setItem(bundleKey, JSON.stringify(encoded));
+    const encoded = Object.fromEntries(names.map(name => [name, encodeFile(new Uint8Array(buffers[name]))]));
+    saveLocalBundle(encoded, true);
     localStorage.removeItem(scheduleKey);
     scheduleState = null;
     showExports();
@@ -645,7 +652,16 @@ const digest = async (bytes) => Array.from(
 
 // Rewrite the changed files, keep the rest byte for byte, and re-checksum the bundle.
 let bundleWritePending = false;
-const writeBundleFiles = async (updates) => {
+function saveLocalBundle(encoded, replacement = false) {
+  const previous = localStorage.getItem(bundleKey);
+  let marker;
+  try { marker = JSON.parse(previous)?.lineage; } catch { /* Explicit import may replace an unreadable copy. */ }
+  if (replacement && marker) marker = crypto.randomUUID();
+  if (marker) encoded.lineage = marker;
+  localStorage.setItem(bundleKey, JSON.stringify(encoded));
+  window.dispatchEvent(new Event('reading-plan-saved'));
+}
+const writeBundleFiles = async (updates, replacement = false) => {
   if (bundleWritePending) throw new Error('A save is already in progress. Wait for it to finish.');
   bundleWritePending = true;
   const controls = [...document.querySelectorAll('button, input, select')].filter((control) => !control.disabled);
@@ -675,7 +691,7 @@ const writeBundleFiles = async (updates) => {
       'books.json': updates['books.json'] || current.books,
       'sessions.json': updates['sessions.json'] || current.sessions }, new WeakMap());
     if (localStorage.getItem(bundleKey) !== original) throw new Error('The plan changed during this save. Try again.');
-    localStorage.setItem(bundleKey, JSON.stringify(Object.fromEntries(bundleNames.map((name) => [name, encodeFile(data[name])]))));
+    saveLocalBundle(Object.fromEntries(bundleNames.map((name) => [name, encodeFile(data[name])])), replacement);
     showExports();
   } finally {
     bundleWritePending = false;
@@ -802,8 +818,8 @@ newPlanForm.addEventListener('submit', async (event) => {
     await writeBundleFiles({
       'plan.json': plan,
       'books.json': withPlanBaselines({ schema_version: 2, sections }, plan),
-      'sessions.json': { schema_version: 2, sessions },
-    });
+       'sessions.json': { schema_version: 2, sessions },
+    }, true);
     newPlanDialog.close();
     localStorage.removeItem(scheduleKey);
     scheduleState = null;
