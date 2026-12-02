@@ -1,6 +1,10 @@
 const { test, expect } = require('@playwright/test');
-const { randomUUID } = require('node:crypto');
-const { openBook, saveDetail } = require('./books-helper');
+const { createHash, randomUUID } = require('node:crypto');
+const { addBook, arrange, openBook, saveDetail, settle } = require('./books-helper');
+const { confirmBundleImport } = require('./bundle-helper');
+const { execFileSync } = require('node:child_process');
+const { readFileSync } = require('node:fs');
+const path = require('node:path');
 const root = 'https://reader-test.supabase.co';
 const button = (page, name) => page.getByRole('button', { name, exact: true });
 
@@ -34,7 +38,7 @@ async function open(page) {
   await button(page, 'Settings').click();
 }
 async function signIn(page) {
-  await page.getByText('Connection and recovery', { exact: true }).click();
+  if (!await page.getByLabel('Supabase project URL').isVisible()) await page.getByText('Connection and recovery', { exact: true }).click();
   await page.getByLabel('Supabase project URL').fill(root);
   await page.getByLabel('Publishable key').fill('sb_publishable_test');
   await page.getByLabel('Owner email').fill('reader@example.invalid');
@@ -43,10 +47,11 @@ async function signIn(page) {
 }
 async function newPlan(page, title) {
   await button(page, 'Plan').click();
-  page.once('dialog', (dialog) => dialog.accept());
+  const replace = dialog => dialog.accept();
+  page.once('dialog', replace);
   await button(page, 'New plan').click();
   // Only an existing plan prompts. Don't leave a listener for the link dialog.
-  page.removeAllListeners('dialog');
+  page.off('dialog', replace);
   await page.locator('#new-plan-add-book').click();
   await page.getByLabel('Book name').fill(title);
   await page.locator('#create-plan-dialog').getByLabel('End page', { exact: true }).fill('200');
@@ -88,13 +93,18 @@ test('sign-in alone never publishes or replaces; Windows previews and adopts the
   } finally { await Promise.all(contexts.map(context => context.close())); }
 });
 
-async function linked(browser, baseURL, run) {
+async function linked(browser, baseURL, run, { pausePCClock = false } = {}) {
   const cloud = service();
   const contexts = await Promise.all([0, 1].map(() => browser.newContext({ baseURL, serviceWorkers: 'block' })));
   try {
-    const [phone, pc] = await Promise.all(contexts.map(async context => {
+    const [phone, pc] = await Promise.all(contexts.map(async (context, index) => {
       await cloud.attach(context);
-      const page = await context.newPage(); await open(page); return page;
+      const page = await context.newPage();
+      if (pausePCClock && index === 1) {
+        await page.clock.install({ time: new Date('2026-11-01T12:00:00Z') });
+        await page.clock.pauseAt(new Date('2026-11-01T12:01:00Z'));
+      }
+      await open(page); return page;
     }));
     await newPlan(phone, 'Test paperback');
     await signIn(phone); await accept(phone, 'Publish this plan');
@@ -117,6 +127,19 @@ async function rename(page, old, title) {
   await page.locator('#book-title').fill(title); await saveDetail(page);
   await button(page, 'Settings').click();
 }
+test('an idle PC receives the published title on its timer after the Galaxy closes', async ({ browser, baseURL }) => {
+  await linked(browser, baseURL, async (phone, pc) => {
+    await button(pc,'Books').click();
+    const board = pc.locator('#books-board');
+    await expect(board).toContainText('Test paperback');
+    await rename(phone,'Test paperback','Published on Galaxy');
+    await expect(phone.locator('#sync-status')).toHaveText('Synced');
+    await phone.close();
+    await expect(board).toContainText('Test paperback');
+    await pc.clock.fastForward('00:30');
+    await expect(board).toContainText('Published on Galaxy');
+  }, { pausePCClock: true });
+});
 test('compatible offline sessions converge in canonical order and preserve an independent title edit', async ({ browser, baseURL }) => {
   await linked(browser, baseURL, async (phone, pc) => {
     await pc.context().setOffline(true);
@@ -141,8 +164,14 @@ test('a conflict holds the entire upload; a changed published preview needs anot
     await rename(phone,'Test paperback','Phone title');
     await expect(phone.locator('#sync-status')).toHaveText('Synced');
     const revision = cloud.row.revision;
+    await button(pc,'Books').click();
     await pc.context().setOffline(false);
+    const review = button(pc,'Review changes');
+    await expect(review).toBeVisible();
+    await expect(pc.locator('#screen-books')).toBeVisible();
+    await review.click();
     const options = pc.locator('#sync-preview select');
+    await expect(options).toBeVisible();
     await expect(options).toHaveValue('published');
     expect(cloud.row.revision).toBe(revision);
     await options.selectOption('device');
@@ -153,6 +182,8 @@ test('a conflict holds the entire upload; a changed published preview needs anot
     await options.selectOption('device');
     await button(pc,'Confirm reviewed changes').click();
     await expect(pc.locator('#sync-status')).toHaveText('Synced');
+    await button(pc,'Books').click();
+    await expect(review).toBeHidden();
     await open(phone);
     await expect(phone.locator('#sync-status')).toHaveText('Synced');
     await button(phone,'Books').click(); await expect(phone.locator('#books-board')).toContainText('PC title');
@@ -188,19 +219,31 @@ for (const outcome of ['not committed','committed','superseded']) {
     });
   });
 }
-test('a save during an upload stays local until a second acknowledgement', async ({ browser, baseURL }) => {
+test('a later local save during a merged upload keeps the inbound edit through the second acknowledgement', async ({ browser, baseURL }) => {
   await linked(browser, baseURL, async (phone, pc, cloud) => {
+    await pc.context().setOffline(true);
+    await log(pc,10,'2026-11-01');
+    await rename(phone,'Test paperback','Inbound title');
+    await expect(phone.locator('#sync-status')).toHaveText('Synced');
     const release = Promise.withResolvers(), arrived = Promise.withResolvers();
     cloud.afterSave = async () => { delete cloud.afterSave; arrived.resolve(); await release.promise; };
-    await rename(pc,'Test paperback','First edit');
+    await pc.context().setOffline(false);
     await arrived.promise;
-    await log(pc,18,'2026-11-02');
-    await expect(pc.locator('#sync-status')).not.toHaveText('Synced');
-    release.resolve();
+    const second = Promise.withResolvers(), acknowledge = Promise.withResolvers();
+    try {
+      await log(pc,18,'2026-11-02');
+      await expect(pc.locator('#sync-status')).not.toHaveText('Synced');
+      cloud.afterSave = async () => { delete cloud.afterSave; second.resolve(); await acknowledge.promise; };
+    } finally { release.resolve(); }
+    await second.promise;
+    try { await expect(pc.locator('#sync-status')).not.toHaveText('Synced'); }
+    finally { acknowledge.resolve(); }
     await expect(pc.locator('#sync-status')).toHaveText('Synced');
     await open(phone); await expect(phone.locator('#sync-status')).toHaveText('Synced');
     await button(phone,'Session').click(); await button(phone,'Entries').click();
-    await expect(phone.locator('#history-list')).toContainText('contribution 18');
+    await expect(phone.locator('#entries-book option:checked')).toContainText('Inbound title');
+    await expect(phone.locator('#history-list')).toContainText('contribution 10');
+    await expect(phone.locator('#history-list')).toContainText('contribution 8');
   });
 });
 test('missing or invalid published state never overwrites or silently reseeds a plan', async ({ browser, baseURL }) => {
@@ -231,6 +274,38 @@ test('a stale conditional save refetches instead of losing the winning edit', as
     await open(phone); await expect(phone.locator('#sync-status')).toHaveText('Synced');
     await button(phone,'Session').click(); await button(phone,'Entries').click();
     await expect(phone.locator('#history-list')).toContainText('contribution 30');
+  });
+});
+test('a stale reviewed POST offers the original device title again', async ({ browser, baseURL }) => {
+  await linked(browser, baseURL, async (phone, pc, cloud) => {
+    await pc.context().setOffline(true);
+    await rename(pc,'Test paperback','Original device title');
+    await log(pc,12,'2026-11-02'); // The published title choice still needs a POST.
+    await rename(phone,'Test paperback','First published title');
+    await expect(phone.locator('#sync-status')).toHaveText('Synced');
+    await pc.context().setOffline(false);
+    const options = pc.locator('#sync-preview select');
+    await expect(options).toHaveValue('published');
+    const release = Promise.withResolvers(), arrived = Promise.withResolvers();
+    cloud.beforeSave = async () => { delete cloud.beforeSave; arrived.resolve(); await release.promise; };
+    await button(pc,'Confirm reviewed changes').click();
+    await arrived.promise;
+    let revision;
+    try {
+      await rename(phone,'First published title','Latest published title');
+      await expect(phone.locator('#sync-status')).toHaveText('Synced');
+      revision = cloud.row.revision;
+    } finally { release.resolve(); }
+    await expect(options.locator('option[value=published]')).toContainText('Latest published title');
+    await expect(options.locator('option[value=device]')).toContainText('Original device title');
+    expect(cloud.row.revision).toBe(revision);
+    await options.selectOption('device');
+    await button(pc,'Confirm reviewed changes').click();
+    await expect(pc.locator('#sync-status')).toHaveText('Synced');
+    await open(phone); await expect(phone.locator('#sync-status')).toHaveText('Synced');
+    await button(phone,'Session').click(); await button(phone,'Entries').click();
+    await expect(phone.locator('#entries-book option:checked')).toContainText('Original device title');
+    await expect(phone.locator('#history-list')).toContainText('contribution 12');
   });
 });
 test('a replaced quarter competing with offline reading requires a whole-plan choice', async ({ browser, baseURL }) => {
@@ -279,5 +354,204 @@ test('a corrected session is proposed over its competing deletion', async ({ bro
     await button(pc,'Confirm reviewed changes').click(); await expect(pc.locator('#sync-status')).toHaveText('Synced');
     await button(pc,'Session').click(); await button(pc,'Entries').click();
     await expect(pc.locator('#history-list')).toContainText('contribution 32');
+  });
+});
+
+async function exportFiles(page, info) {
+  const saved = page.waitForEvent('download'); await button(page,'Export bundle ZIP').click();
+  const archive = info.outputPath('sync-backup.zip'), folder = info.outputPath('extracted');
+  await (await saved).saveAs(archive);
+  execFileSync('python',['-c','import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])',archive,folder]);
+  return folder;
+}
+async function restoreFiles(page, folder) {
+  await page.getByLabel('Bundle files').setInputFiles(['plan.json','books.json','sessions.json','manifest.json'].map(n => path.join(folder,n)));
+  await confirmBundleImport(page);
+}
+test('quota failure, reload and signed-out ZIP restore retain unsynced reading', async ({ browser, baseURL }, info) => {
+  await linked(browser, baseURL, async (phone, pc, cloud) => {
+    const revision = cloud.row.revision;
+    cloud.beforeSave = async route => { await route.fulfill({ status: 429, json: {} }); return true; };
+    await log(pc,45,'2026-11-04');
+    await expect(pc.locator('#sync-status')).toContainText('quota');
+    await open(pc);
+    await expect(pc.locator('#sync-status')).toContainText('quota');
+    await pc.getByText('Connection and recovery', { exact: true }).click();
+    await button(pc,'Sign out on this device').click();
+    const folder = await exportFiles(pc,info);
+    execFileSync('python',['-c', `
+import sys
+from pathlib import Path
+from reading_plan import load_json_bundle
+book = load_json_bundle(Path(sys.argv[1]))[0][0].books[0]
+assert book.current_page == 45 and book.reading_sessions[0].pages_read == 45
+`,folder]);
+    await pc.context().setOffline(true);
+    await restoreFiles(pc,folder);
+    delete cloud.beforeSave;
+    await pc.context().setOffline(false); await signIn(pc);
+    await expect(button(pc,'Resume automatic sync')).toBeVisible();
+    expect(cloud.row.revision).toBe(revision);
+    await accept(pc,'Resume automatic sync'); await expect(pc.locator('#sync-status')).toHaveText('Synced');
+    await open(phone); await expect(phone.locator('#sync-status')).toHaveText('Synced');
+    await button(phone,'Session').click(); await button(phone,'Entries').click();
+    await expect(phone.locator('#history-list')).toContainText('contribution 45');
+  });
+});
+test('after token expiry a restored ZIP stays local until explicit resume', async ({ browser, baseURL }, info) => {
+  await linked(browser, baseURL, async (phone, pc, cloud) => {
+    const revision = cloud.row.revision;
+    await pc.route(`${root}/auth/v1/token?grant_type=refresh_token`, route => route.fulfill({ status: 400, json: { error: 'invalid_grant' } }));
+    await pc.clock.setFixedTime(new Date(Date.now() + 7200000));
+    await log(pc,55,'2026-11-04');
+    await expect(button(pc,'Sign in')).toBeVisible();
+    const folder = await exportFiles(pc,info);
+    await restoreFiles(pc,folder);
+    await open(pc); await signIn(pc);
+    await expect(button(pc,'Resume automatic sync')).toBeVisible();
+    expect(cloud.row.revision).toBe(revision);
+    await accept(pc,'Resume automatic sync'); await expect(pc.locator('#sync-status')).toHaveText('Synced');
+    await open(phone); await expect(phone.locator('#sync-status')).toHaveText('Synced');
+    await button(phone,'Session').click(); await button(phone,'Entries').click();
+    await expect(phone.locator('#history-list')).toContainText('contribution 55');
+  });
+});
+test('book deletion versus new reading proposes keeping the book and its session', async ({ browser, baseURL }) => {
+  await linked(browser, baseURL, async (phone, pc) => {
+    await pc.context().setOffline(true); await log(pc,33,'2026-11-05');
+    await button(phone,'Books').click(); await openBook(phone,'Test paperback');
+    await phone.locator('#delete-book').click(); await phone.locator('#confirm-delete-book').click();
+    await button(phone,'Settings').click(); await expect(phone.locator('#sync-status')).toHaveText('Synced');
+    await pc.context().setOffline(false);
+    await expect(pc.locator('#sync-preview select')).toHaveValue('device');
+    await button(pc,'Confirm reviewed changes').click();
+    await expect(pc.locator('#sync-status')).toHaveText('Synced');
+    await button(pc,'Session').click(); await button(pc,'Entries').click();
+    await expect(pc.locator('#history-list')).toContainText('contribution 33');
+  });
+});
+
+test('reviewing incompatible grouping and order keeps unrelated reading history', async ({ browser, baseURL }) => {
+  await linked(browser, baseURL, async (phone, pc, cloud) => {
+    await button(phone,'Books').click();
+    for (const title of ['Second','Third']) await addBook(phone,'Physical books',{ title, from: '1', to: '200' });
+    await button(phone,'Settings').click(); await expect(phone.locator('#sync-status')).toHaveText('Synced');
+    await open(pc); await expect(pc.locator('#sync-status')).toHaveText('Synced');
+    await pc.context().setOffline(true);
+    await log(pc,26,'2026-11-03');
+    await button(pc,'Books').click();
+    await (await arrange(pc,'Physical books')).getByRole('button',{ name: 'Move Second down', exact: true }).click();
+    await settle(pc); await button(pc,'Settings').click();
+    await button(phone,'Books').click();
+    await (await arrange(phone,'Physical books')).getByRole('button',{ name: 'Read Test paperback and Second together', exact: true }).click();
+    await settle(phone); await button(phone,'Settings').click();
+    await expect(phone.locator('#sync-status')).toHaveText('Synced');
+    const revision = cloud.row.revision;
+    await pc.context().setOffline(false);
+    await expect(button(pc,'Confirm reviewed changes')).toBeVisible();
+    expect(cloud.row.revision).toBe(revision);
+    await button(pc,'Confirm reviewed changes').click();
+    await expect(pc.locator('#sync-status')).toHaveText('Synced');
+    await open(phone); await expect(phone.locator('#sync-status')).toHaveText('Synced');
+    const section = await phone.evaluate(() => readBundleFiles().books.sections[0]);
+    expect(section.books.map(b => b.title)).toEqual(['Test paperback','Second','Third']);
+    expect(section.simultaneous_groups).toEqual([section.books.slice(0,2).map(b => b.id)]);
+    await button(phone,'Session').click(); await button(phone,'Entries').click();
+    await expect(phone.locator('#history-list')).toContainText('contribution 26');
+  });
+});
+
+test('choosing a shorter range over incompatible history preserves the independent rename in the ZIP', async ({ browser, baseURL }, info) => {
+  await linked(browser, baseURL, async (phone, pc, cloud) => {
+    const planBytes = cloud.row.snapshot['plan.json'];
+    await pc.context().setOffline(true);
+    await rename(pc,'Test paperback','Renamed offline');
+    await log(pc,95,'2026-11-04');
+    await button(phone,'Books').click(); await openBook(phone,'Test paperback');
+    await phone.locator('#book-to').fill('60'); await saveDetail(phone);
+    await button(phone,'Settings').click(); await expect(phone.locator('#sync-status')).toHaveText('Synced');
+    const baseline = await phone.evaluate(() => readBundleFiles().books.sections[0].books[0].baseline_schedule);
+    expect(baseline).not.toBeNull();
+    await pc.context().setOffline(false);
+    const range = pc.locator('#sync-preview label').filter({ hasText: /range/i }).locator('select');
+    await range.selectOption('published'); await button(pc,'Confirm reviewed changes').click();
+    await expect(pc.locator('#sync-status')).toHaveText('Synced');
+    await open(phone); await expect(phone.locator('#sync-status')).toHaveText('Synced');
+    const folder = await exportFiles(phone,info);
+    const book = JSON.parse(readFileSync(path.join(folder,'books.json'))).sections[0].books[0];
+    expect(book).toMatchObject({ title: 'Renamed offline', end_page: 60, baseline_schedule: baseline, current_page: null });
+    expect(JSON.parse(readFileSync(path.join(folder,'sessions.json'))).sessions[book.id]).toEqual([]);
+    expect(readFileSync(path.join(folder,'plan.json')).toString('base64')).toBe(planBytes);
+  });
+});
+
+function replacePublishedFile(cloud, name, data) {
+  const snapshot = cloud.row.snapshot;
+  const bytes = Buffer.from(JSON.stringify(data));
+  const manifest = JSON.parse(Buffer.from(snapshot['manifest.json'],'base64'));
+  manifest.files[name] = createHash('sha256').update(bytes).digest('hex');
+  manifest.revision++;
+  snapshot[name] = bytes.toString('base64');
+  snapshot['manifest.json'] = Buffer.from(JSON.stringify(manifest)).toString('base64');
+  return cloud.row.revision = randomUUID();
+}
+
+test('individually valid plans with a shared active and planned book ID require explicit recovery', async ({ browser, baseURL }) => {
+  await linked(browser, baseURL, async (phone, pc, cloud) => {
+    await phone.close();
+    await pc.context().setOffline(true);
+    await button(pc,'Books').click();
+    await addBook(pc,'Physical books',{ title: 'Local addition', from: '1', to: '100' });
+    const id = await pc.locator('#books-board [data-book-id]').filter({ hasText: 'Local addition' }).getAttribute('data-book-id');
+    await button(pc,'Settings').click();
+
+    // Both bundles are valid on their own; only combining them reuses the active book's ID.
+    const books = JSON.parse(Buffer.from(cloud.row.snapshot['books.json'],'base64'));
+    books.planned_quarter = { start_date: '2027-04-01', sections: books.sections.map(({ label }) => ({ label,
+      books: label === 'Digital books' ? [{ id, title: 'Planned addition', start_page: 1, end_page: 100 }] : [] })) };
+    const revision = replacePublishedFile(cloud,'books.json',books);
+    await pc.context().setOffline(false);
+    await expect(pc.locator('#sync-status')).toContainText('planned books must have unique IDs');
+    await expect(pc.locator('#sync-preview')).toContainText('Local addition');
+    await open(pc);
+    await expect(pc.locator('#sync-status')).toContainText('Back up and choose which whole plan to use');
+    await expect(pc.locator('#sync-preview')).toContainText('Local addition');
+    expect(cloud.row.revision).toBe(revision);
+    await accept(pc,'Adopt published plan'); await expect(pc.locator('#sync-status')).toHaveText('Synced');
+    expect(cloud.row.revision).toBe(revision);
+    await button(pc,'Books').click();
+    await expect(pc.locator('#books-board')).toContainText('Test paperback');
+    await expect(pc.locator('#books-board')).not.toContainText('Local addition');
+  });
+});
+
+test('a clean peer repairs downloaded history and republishes against the downloaded revision', async ({ browser, baseURL }, info) => {
+  await linked(browser, baseURL, async (phone, pc, cloud) => {
+    await log(phone,21,'2026-11-01'); await log(phone,34,'2026-11-02');
+    await expect(phone.locator('#sync-status')).toHaveText('Synced');
+    await phone.close();
+    const snapshot = cloud.row.snapshot;
+    const history = JSON.parse(Buffer.from(snapshot['sessions.json'],'base64'));
+    const events = Object.values(history.sessions)[0];
+    events.reverse();
+    events[0].pages_read = 1;
+    const revision = replacePublishedFile(cloud,'sessions.json',history);
+    const expected = [];
+    cloud.beforeSave = async route => { expected.push(route.request().postDataJSON().expected); };
+
+    await open(pc); await expect(pc.locator('#sync-status')).toHaveText('Synced');
+    expect(expected).toEqual([revision]);
+    expect(cloud.row.revision).not.toBe(revision);
+    const folder = await exportFiles(pc,info);
+    for (const name of ['plan.json','books.json']) expect(readFileSync(path.join(folder,name)).toString('base64')).toBe(snapshot[name]);
+    const repaired = readFileSync(path.join(folder,'sessions.json'));
+    expect(cloud.row.snapshot['sessions.json']).toBe(repaired.toString('base64'));
+    expect(Object.values(JSON.parse(repaired).sessions)[0]).toMatchObject([
+      { date: '2026-11-01', current_page: 21, pages_read: 21 },
+      { date: '2026-11-02', current_page: 34, pages_read: 13 },
+    ]);
+    expect(JSON.parse(readFileSync(path.join(folder,'manifest.json'))).files['sessions.json']).toBe(createHash('sha256').update(repaired).digest('hex'));
+    await button(pc,'Session').click(); await button(pc,'Entries').click();
+    await expect(pc.locator('#history-list')).toContainText('contribution 13');
   });
 });
