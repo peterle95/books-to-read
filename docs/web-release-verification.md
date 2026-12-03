@@ -1,7 +1,7 @@
 # Web switch verification — issue #44
 
 Status: **not approved for switching yet**. Automated Chromium checks are not
-actual Android/desktop device evidence. Keep the native Android and desktop apps.
+actual Android/desktop device evidence. The native Android app has since been removed from the repository; Android references below are historical.
 
 The deployment workflow runs the full Chromium suite on Windows before deploying
 from Ubuntu. The measured visual tests pass on Windows but fail on Ubuntu with
@@ -26,7 +26,7 @@ not replace the outstanding actual-device and same-data parity checks.
 | Reading projections | Central estimate and approximate 80% finish range in tables and charts; native-style All toggle and focused metrics views |
 | Audiobook input | Books range fields use HH:MM or HH:MM:SS; session remaining time also accepts whole seconds. Planned-book input differences are tracked in #62 |
 | CSV import/export | Desktop-compatible current-plan CSV; deliberately not a complete history/next-quarter backup |
-| Syncthing / directory access | Not available in web; manual four-file import and ZIP export only |
+| Directory access | Not available in web; manual four-file import and ZIP export only |
 | Summary settings and start-date overrides | Imported summary settings are preserved but have no web editor; start-date overrides are editable and persisted. Verify transfer on phone and desktop |
 | Desktop snapshot comparison | Desktop-only, intentionally out of scope |
 
@@ -48,7 +48,7 @@ Compare against the **current Android build**, not an older mockup. Scope is
 responsive mobile **and** desktop web layouts, with the same reader-used features
 and Android screen hierarchy, controls and visual presentation. Visual differences
 are not a second release exception. The only accepted exception is synchronization: Android
-directory/Syncthing access becomes manual four-file import and ZIP export on web,
+directory access becomes manual four-file import and ZIP export on web,
 with one active editor and no automatic merge or sync.
 
 Browser-native controls are **not** an approved exception. Custom Android-style
@@ -127,7 +127,7 @@ and remaining limitations in #44. **Parity and device sign-off remain pending.**
 1. Finish saves in the source app. Close other tabs/apps that could edit this
    reading plan, including the native app and any synced desktop instance.
 2. Copy the complete, stable `reading_plan_data/` directory to a backup. Do not
-   select files while another app or Syncthing is changing them.
+   select files while another app is changing them.
 3. In web, select `plan.json`, `books.json`, `sessions.json`, and `manifest.json`
    together. Export any existing web plan before confirming replacement.
 4. Check the imported books, progress, history, dates, rest days, groups,
