@@ -70,7 +70,7 @@ test('charts select one eligible book across formats; All and projection toggle 
   await expect(selector).toHaveText('Audiobooks - 1. Audio');
   await expect(selector).toBeFocused();
   await expect(page.getByRole('img', { name: 'Reading chart for Audio' })).toBeVisible();
-  await expect(page.locator('#charts svg')).toContainText('Time (left); time/day (right)');
+  await expect(page.locator('#charts svg')).toContainText('Time (top); time/day (bottom strip)');
   await expect(toggle).not.toBeChecked();
   await toggle.check();
   await expect(page.locator('#charts polyline')).toHaveCount(4);
