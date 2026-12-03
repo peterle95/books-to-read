@@ -6,7 +6,7 @@ An offline web app for structured reading plans, books, reading history, schedul
 
 Select `plan.json`, `books.json`, `sessions.json`, and `manifest.json` together, then import. Validation runs before confirmation; confirming replaces the previously stored bundle. To transfer back, download the bundle ZIP, extract its four files into a new empty folder, and open that folder in the desktop app. Unedited files retain their original bytes. Structured edits update the affected files and manifest checksums. Positive session-chain amount mismatches are repaired in canonical session order; invalid or regressing progress is rejected before replacement.
 
-File import is a replacement, not a merge. Use one active editor per installation, including browser tabs. Native Android and desktop continue to use file transfers.
+File import is a replacement, not a merge. Use one active editor per installation, including browser tabs. The desktop app continues to use file transfers.
 
 ## Books and reading history
 
@@ -38,7 +38,7 @@ Set or clear deadline and start-date overrides in **Books**. A **start-date over
 
 ## Reading projections
 
-After importing a bundle, **Reading projections** estimates when each book will be finished from its recorded reading history, separately from the baseline schedule and deadline. The estimate and its approximate 80% range follow the Android forecast in [docs/reading-projections.md](../docs/reading-projections.md): they use the whole history, treat same-day sessions as one day, exclude deleted and future-dated sessions, and skip rest days. A range needs seven completed observation days and positive mean progress; otherwise the table says why it is unavailable. Projections never change the baseline schedule, required pace or stored bundle, and the range is an estimate rather than a guarantee.
+After importing a bundle, **Reading projections** estimates when each book will be finished from its recorded reading history, separately from the baseline schedule and deadline. The estimate and its approximate 80% range follow the forecast in [docs/reading-projections.md](../docs/reading-projections.md): they use the whole history, treat same-day sessions as one day, exclude deleted and future-dated sessions, and skip rest days. A range needs seven completed observation days and positive mean progress; otherwise the table says why it is unavailable. Projections never change the baseline schedule, required pace or stored bundle, and the range is an estimate rather than a guarantee.
 
 **Charts** overlays the baseline plan, actual progress, read/required per day, central projection and approximate 80% range. The main panel shows pages/time; read/required per day has its own strip below it. That strip is capped near your biggest real reading day (or twice today's required pace), and a label such as **↑ 27 on 12-11** shows where a higher required pace peaks. **All** defaults off (slate): only started, unfinished books appear. Turn it on (green) to include completed and unstarted books. Chart display is bounded to ten years around today. **Metrics** opens book schedules and one focused detail view at a time: Summary metrics, Schedule information or Key metrics. A saved next-quarter plan can be previewed without activating it.
 

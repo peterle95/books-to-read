@@ -1,4 +1,4 @@
-# Android reading projections
+# Reading projections
 
 Charts show a central reading projection and, when supported by the book's
 history, one translucent approximate 80% prediction range. The legend retains
@@ -9,7 +9,7 @@ The percentage is an internal model target, not part of the finish-range label.
 The chart uses the space of the removed explanatory footer for a taller plot;
 only compact schedule/pace details remain beneath it.
 
-This is an Android-only view of recorded reading behavior. It does not change
+This is a view of recorded reading behavior. It does not change
 baseline schedules, current required pace, rest days, or the shared storage format.
 Physical and digital books use pages; audiobooks use seconds.
 
@@ -108,12 +108,11 @@ The **Read / required** line uses pages/day (or time/day for audiobooks):
 This no-progress scenario is separate from the reading projection, which assumes
 continued reading based on recorded history. Neither changes the baseline schedule.
 
-### Web/PWA layout
+### Daily strip layout
 
-The web app uses the same values but draws them in a separate **Pages/day** (or
+The web app draws these values in a separate **Pages/day** (or
 **Time/day**) strip below the progress chart instead of on a right axis, so daily
-amounts are never drawn over page counts at a different scale. Android keeps the
-right axis.
+amounts are never drawn over page counts at a different scale.
 
 - Cap the strip at the larger of the biggest past reading day and twice today's
   required pace, rounded up to a 1/2/5 step with at most five ticks (time steps for
@@ -124,16 +123,6 @@ right axis.
 
 ## Checks
 
-From `reading-plan-android`:
-
-```powershell
-.\gradlew.bat :app:checkChartProjection :app:checkQuarterPlanning
-.\gradlew.bat :app:assembleDebug :app:assembleDebugAndroidTest
-```
-
-The standalone chart check covers observation construction, deterministic bands,
-learning versus variability, rest days, unit offsets, finish/boundary consistency,
-insufficient history, open-ended/remote forecasts, and schedule isolation. The
-native device check additionally verifies filled-area rendering, wrapped legends,
-accessibility, the toggle, and book selection. Run it only on a disposable emulator
-using the instructions in `reading-plan-android/README.md`.
+The browser specs `web-tests/projection.spec.js`, `web-tests/chart-parity.spec.js`
+and `web-tests/chart-presentation-parity.spec.js` cover the forecast, the finish
+range and the chart layout. Run them with `npx playwright test`.
