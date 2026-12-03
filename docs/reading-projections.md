@@ -108,6 +108,20 @@ The **Read / required** line uses pages/day (or time/day for audiobooks):
 This no-progress scenario is separate from the reading projection, which assumes
 continued reading based on recorded history. Neither changes the baseline schedule.
 
+### Web/PWA layout
+
+The web app uses the same values but draws them in a separate **Pages/day** (or
+**Time/day**) strip below the progress chart instead of on a right axis, so daily
+amounts are never drawn over page counts at a different scale. Android keeps the
+right axis.
+
+- Cap the strip at the larger of the biggest past reading day and twice today's
+  required pace, rounded up to a 1/2/5 step with at most five ticks (time steps for
+  audiobooks). The cap only changes when the history or today's need changes, not
+  as the deadline approaches.
+- Clip the line at the cap. When required pace exceeds it, label the highest
+  value and its date, such as **↑ 27 on 12-11**.
+
 ## Checks
 
 From `reading-plan-android`:

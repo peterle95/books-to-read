@@ -6,6 +6,7 @@ window.mergeReadingSnapshots = async (base, device, published, choices) => {
   const ordered = v => Array.isArray(v) ? v.map(ordered) : object(v)
     ? Object.fromEntries(Object.keys(v).sort().map(k => [k, ordered(v[k])])) : v;
   const eq = (a, b) => JSON.stringify(ordered(a)) === JSON.stringify(ordered(b));
+  const invalid = (context,error) => Object.assign(new Error(`${context}: ${error.message}`), { code: 'SYNC_MERGE_INVALID' });
   const describe = v => v === undefined ? 'removed' : typeof v === 'string' ? v : JSON.stringify(v);
   function choose(label, l, r, prefer = 'published', format = describe) {
     conflicts.push({ label, local: format(l), remote: format(r), prefer });
@@ -29,7 +30,8 @@ window.mergeReadingSnapshots = async (base, device, published, choices) => {
   const title = data => {
     const plan = data['plan.json'];
     const books = data['books.json'].sections.flatMap(s => s.books || []).map(x => x.title);
-    return `${plan.start_date} – ${plan.end_date}: ${books.join(', ')}; ${Object.values(data['sessions.json'].sessions).flat().length} sessions`;
+    const active = Object.values(data['sessions.json'].sessions).flat().filter(s => !s.deleted);
+    return `${plan.start_date} – ${plan.end_date}: ${books.join(', ')}; ${active.length} sessions`;
   };
   function whole(reason) {
     conflicts.length = 0;
@@ -41,18 +43,46 @@ window.mergeReadingSnapshots = async (base, device, published, choices) => {
   const range = ['start_page','end_page','pages','start_time_seconds','end_time_seconds','duration_seconds'];
   const sectionMap = data => new Map(data['books.json'].sections.map(s => [s.label.trim(), s]));
   const sections = [b,l,r].map(sectionMap);
+  const locations = sections.map(map => new Map([...map].flatMap(([label,s]) =>
+    (s.books || []).map(book => [book.id.trim(),label]))));
+  const placements = new Map();
+  for (const [id,label] of locations[1]) {
+    const remote = locations[2].get(id);
+    if (remote && remote !== label) {
+      const option = (source,format) => format && ({ format, book: sections[source].get(format).books.find(book => book.id.trim() === id),
+        history: [b,l,r][source]['sessions.json'].sessions[id] });
+      placements.set(id,merge(`Book ${id} / conflicting formats`,option(0,locations[0].get(id)),option(1,label),option(2,remote)).format);
+    }
+  }
+  const originals = new WeakMap();
+  function historyText(events,label) {
+    const audio = label === 'Audiobooks';
+    return Object.values(events).map(s => {
+      const position = audio ? s.current_time_seconds : s.current_page;
+      const at = position == null ? '' : audio ? ` at ${window.formatReadingTime(position)}` : ` at page ${position}`;
+      return `${s.date}${at}${s.deleted ? ' (deleted)' : ''} [${s.id}]`;
+    }).join('; ') || 'no sessions';
+  }
+  function recalculate(book,sessions,label) {
+    const working = { ...book, duration_seconds: book.duration_seconds ?? book.pages };
+    try { window.recalculateReadingHistory(working,sessions,label); }
+    catch (error) { throw invalid(`${label} / ${book.title} history`,error); }
+    return subset(working,progress);
+  }
   function records(section, data) {
-    return new Map((section.books || []).map(original => {
-      const book = { ...original }, id = book.id.trim(), audio = section.label.trim() === 'Audiobooks';
-      const sessions = structuredClone(data['sessions.json'].sessions[id]);
-      window.recalculateReadingHistory(book, sessions, section.label);
+    return new Map((section.books || []).map((original, index) => {
+      const id = original.id.trim(), audio = section.label.trim() === 'Audiobooks';
+      const raw = data['sessions.json'].sessions[id], sessions = structuredClone(raw);
+      recalculate(original,sessions,section.label);
       const events = Object.fromEntries(sessions.map(s => [s.id, s.deleted ? s
         : without(s, audio ? ['pages','pages_read','time_listened_seconds','remaining_time_seconds'] : ['pages','pages_read'])]));
-      return [id, { fields: without(book, [...range,...progress,'number','baseline_schedule']),
-        range: subset(book,range), baseline: book.baseline_schedule, progress: sessions.length ? undefined : subset(book,progress), events }];
+      const record = { fields: without(original, [...range,...progress,'number','baseline_schedule']),
+        range: subset(original,range), baseline: original.baseline_schedule, progress: raw.length ? undefined : subset(original,progress), events };
+      originals.set(record, { book: original, sessions: raw, index });
+      return [id, record];
     }));
   }
-  function mergeHistory(path, label, bb, ll, rr, record) {
+  function mergeHistory(path, label, bb, ll, rr) {
     const ids = keys(bb.events, ll.events, rr.events);
     const events = new Map();
     for (const id of ids) {
@@ -62,24 +92,35 @@ window.mergeReadingSnapshots = async (base, device, published, choices) => {
       if (picked) events.set(id, picked);
     }
     const audio = label === 'Audiobooks', position = s => s[audio ? 'current_time_seconds' : 'current_page'];
-    const field = audio ? 'current_time_seconds' : 'current_page';
-    const start = Number(record.range[audio ? 'start_time_seconds' : 'start_page'] ?? (audio ? 0 : 1));
-    const end = Number(record.range[audio ? 'end_time_seconds' : 'end_page'] ?? record.range.duration_seconds ?? record.range.pages);
-    // Replace only the colliding sessions; retain other compatible additions.
-    const bad = new Set();
-    const sorted = [...events.values()].filter(s => !s.deleted)
-      .sort((a,b) => window.compareReadingSessions(a,b,position(a),position(b)));
-    let high;
-    for (const s of sorted) {
-      if (s[field] < start || s[field] > end || (audio && s[field] === start)) bad.add(s.id);
-      if (high && position(s) <= position(high)) { bad.add(high.id); bad.add(s.id); }
-      else high = s;
-    }
-    if (bad.size) {
-      const affected = e => Object.values(e).filter(s => bad.has(s.id));
-      const picked = choose(`${path} / sessions that cannot both advance`, affected(ll.events), affected(rr.events));
-      for (const id of bad) events.delete(id);
-      for (const s of picked) events.set(s.id,s);
+    // Components of overlapping position intervals in calendar order. Each
+    // component can be reviewed without discarding compatible sessions.
+    const resolved = new Map();
+    for (;;) {
+      const groups = [];
+      for (const s of [...events.values()].filter(s => !s.deleted)
+        .sort((a,b) => window.compareReadingSessions(a,b,position(a),position(b)))) {
+        const group = { min: position(s), max: position(s), ids: [s.id] };
+        while (groups.length && groups.at(-1).max >= group.min) {
+          const other = groups.pop();
+          group.ids = other.ids.concat(group.ids);
+          group.min = Math.min(other.min,group.min);
+          group.max = Math.max(other.max,group.max);
+        }
+        groups.push(group);
+      }
+      const bad = groups.find(g => g.ids.length > 1);
+      if (!bad) break;
+      // Restoring an alternative correction may collide with a neighbour.
+      // Widen that decision, never loop between two invalid projections.
+      const ids = [...new Set(bad.ids.flatMap(id => resolved.get(id) || [id]))].sort();
+      if (resolved.has(ids[0]) && ids.every(id => resolved.get(id) === resolved.get(ids[0]))) {
+        throw invalid(path,new Error(`The selected sessions still cannot advance: ${ids.join(', ')}.`));
+      }
+      const affected = e => ids.filter(id => Object.hasOwn(e,id)).map(id => e[id]);
+      const picked = choose(`${path} / sessions that cannot both advance (${ids.join(', ')})`, affected(ll.events), affected(rr.events),
+        'published',events => historyText(events,label));
+      for (const id of ids) { events.delete(id); resolved.set(id,ids); }
+      for (const s of picked) events.set(s.id, s);
     }
     return Object.fromEntries(events);
   }
@@ -87,17 +128,22 @@ window.mergeReadingSnapshots = async (base, device, published, choices) => {
     if (eq(ll,rr) || eq(bb,rr)) return ll;
     if (eq(bb,ll)) return rr;
     if (!ll || !rr || !bb) return choose(path, ll, rr, ll && !rr ? 'device' : 'published');
-    if ((!eq(bb.range,ll.range) && !eq(bb.events,rr.events)) || (!eq(bb.range,rr.range) && !eq(bb.events,ll.events))) {
-      return choose(`${path} / range and reading history`, ll, rr, !eq(bb.range,rr.range) ? 'device' : 'published');
+    const fields = merge(path, bb.fields, ll.fields, rr.fields, true);
+    const changedRange = x => !eq(bb.range,x.range);
+    const changedProgress = x => x.progress !== undefined && !eq(bb.progress,x.progress);
+    const changedHistory = x => !eq(bb.events,x.events);
+    const coupled = x => subset(x,['range','progress','events']);
+    if (!eq(coupled(ll),coupled(rr)) && ((changedRange(ll) && (changedHistory(rr) || changedProgress(rr))) ||
+        (changedRange(rr) && (changedHistory(ll) || changedProgress(ll))) ||
+        (changedProgress(ll) && changedHistory(rr)) || (changedProgress(rr) && changedHistory(ll)))) {
+      const prefer = changedHistory(ll) && !changedRange(ll) && changedRange(rr) ? 'device' : 'published';
+      const details = x => `Range: ${describe(x.range)}; ${historyText(x.events,label)}${
+        x.progress ? `; recorded progress: ${describe(x.progress)}` : ''}`;
+      return { fields, ...choose(`${path} / range and reading history`, coupled(ll), coupled(rr), prefer,details) };
     }
-    const record = {
-      fields: merge(path, bb.fields, ll.fields, rr.fields, true),
-      range: merge(`${path} / range`, bb.range,ll.range,rr.range),
-      baseline: merge(`${path} / baseline schedule`, bb.baseline,ll.baseline,rr.baseline),
+    return { fields, range: merge(`${path} / range`, bb.range,ll.range,rr.range),
       progress: merge(`${path} / recorded progress`, bb.progress,ll.progress,rr.progress),
-    };
-    record.events = mergeHistory(path,label,bb,ll,rr,record);
-    return record;
+      events: mergeHistory(path,label,bb,ll,rr) };
   }
   function bookOrder(label, lists, kept) {
     const [old,left,right] = lists.map(ids => ids.filter(id => kept.has(id)));
@@ -115,42 +161,121 @@ window.mergeReadingSnapshots = async (base, device, published, choices) => {
   }
   const sessions = Object.create(null);
   const mergedSections = [];
+  const plans = [b,l,r].map(d => d['plan.json']);
+  const plan = { ...merge('Reading plan',...plans,true) };
+  if (window.ReadingSchedule.parseDate(plan.start_date) > window.ReadingSchedule.parseDate(plan.end_date)) {
+    const period = p => subset(p,['start_date','end_date']);
+    Object.assign(plan,choose('Reading plan / incompatible dates',period(plans[1]),period(plans[2])));
+  }
+  const scheduleInputsFor = (p, ids, groups, map) => [
+    p.start_date, p.end_date, p.rest_days || [], groups, ids.map(id => {
+      const { fields, range } = map.get(id);
+      return [id,range,fields.deadline_override || null,fields.start_date_override || null];
+    }),
+  ];
   for (const label of sections[2].keys()) {
     const sec = sections.map(m => m.get(label));
     const maps = sec.map((s,i) => records(s,[b,l,r][i]));
     const kept = new Map();
     for (const id of new Set(maps.flatMap(m => [...m.keys()]))) {
       const [bb,ll,rr] = maps.map(m => m.get(id));
+      if (placements.has(id)) {
+        if (placements.get(id) === label) kept.set(id,ll || rr);
+        continue;
+      }
       const path = `${label} / ${(rr || ll || bb).fields.title} (${id})`;
       const record = mergeRecord(path,label,bb,ll,rr);
       if (record) kept.set(id,record);
     }
     const lists = maps.map(m => [...m.keys()]);
-    const order = bookOrder(label,lists,kept);
-    const attrs = sec.map((s,i) => ({ ...without(s,['books']), simultaneous_groups: (s.simultaneous_groups || []).map(g =>
-      g.map(id => maps[i].has(id) ? id : lists[i][Number(id)-1])) }));
-    const section = merge(label,...attrs,true);
-    section.books = order.map((id,i) => {
-      const v = kept.get(id), book = { ...v.fields, ...v.range, ...v.progress, number: i+1, baseline_schedule: v.baseline };
-      sessions[id] = structuredClone(Object.values(v.events));
-      window.recalculateReadingHistory(book, sessions[id],label);
+    const groups = sec.map((s,i) => (s.simultaneous_groups || []).map(group =>
+      group.map(id => maps[i].has(id) ? id : lists[i][Number(id)-1]).sort()));
+    const groupKeys = groups.map(gs => gs.map(g => JSON.stringify(g)).sort());
+    let combined = [...new Set(groupKeys.flat())].filter(k =>
+      groupKeys[0].includes(k) ? groupKeys[1].includes(k) && groupKeys[2].includes(k) :
+        groupKeys[1].includes(k) || groupKeys[2].includes(k)).sort().map(k => JSON.parse(k));
+    const beforeOrder = conflicts.length;
+    let order = bookOrder(label,lists,kept);
+    try {
+      window.ReadingSchedule.validateGroups(order,combined.map(g => g.map(id => order.indexOf(id)+1)));
+    } catch {
+      // The order and groups depend on one another, not on the books' titles
+      // or their histories. Retain independent additions outside grouped runs.
+      conflicts.splice(beforeOrder);
+      const option = i => {
+        const validGroups = groups[i].map(g => g.filter(id => kept.has(id))).filter(g => g.length >= 2);
+        return { order: lists[i].filter(id => kept.has(id)).concat(order.filter(id => !maps[i].has(id))), groups: validGroups };
+      };
+      const name = id => (kept.get(id) || maps[2].get(id) || maps[1].get(id)).fields.title;
+      const describeStructure = value => `Order: ${value.order.map(name).join(' → ')}; together: ${
+        value.groups.map(g => g.map(name).join(' + ')).join('; ') || 'none'}`;
+      const structure = choose(`${label} / incompatible book order and simultaneous groups`,option(1),option(2),'published',describeStructure);
+      order = structure.order;
+      combined = structure.groups;
+    }
+    const section = { ...merge(label,...sec.map(s => without(s,['books','simultaneous_groups','baseline_needs_recalculation'])),true) };
+    const sources = [2,1,0];
+    const combinedKeys = combined.map(g => JSON.stringify(g)).sort();
+    const groupsFrom = sources.find(i => eq(groupKeys[i],combinedKeys) && eq(order,lists[i]));
+    if (groupsFrom === undefined) section.simultaneous_groups = combined.map(g => order.filter(id => g.includes(id)));
+    else if ('simultaneous_groups' in sec[groupsFrom]) section.simultaneous_groups = sec[groupsFrom].simultaneous_groups;
+
+    const inputs = scheduleInputsFor(plan,order,combinedKeys,kept);
+    const fits = [2,1].filter(i => eq(inputs,scheduleInputsFor(plans[i],lists[i],groupKeys[i],maps[i])));
+    const flag = 'baseline_needs_recalculation';
+    const needs = fits.length === 1 ? sec[fits[0]][flag] : merge(`${label} / schedule status`,...sec.map(s => s[flag]));
+    if (needs !== undefined) section[flag] = needs;
+    const books = order.map((id,index) => {
+      const v = kept.get(id), book = { ...v.fields, ...v.range, ...v.progress };
+      const rows = maps.map(m => m.get(id));
+      const existing = sources.map(i => rows[i]).filter(Boolean);
+      const atIndex = existing.map(row => originals.get(row)).find(src => src.index === index);
+      if (!atIndex || 'number' in atIndex.book) book.number = atIndex ? atIndex.book.number : index+1;
+      const baseline = fits.length === 1 ? rows[fits[0]].baseline : fits.length === 2 ?
+        merge(`${label} / ${book.title} (${id}) / baseline schedule`,...rows.map(row => row?.baseline)) : undefined;
+      if (baseline !== undefined) book.baseline_schedule = baseline;
+
+      const historyFrom = existing.find(row => eq(row.range,v.range) && eq(row.events,v.events));
+      if (historyFrom) {
+        const src = originals.get(historyFrom);
+        sessions[id] = src.sessions;
+        if (sessions[id].length) Object.assign(book,subset(src.book,progress));
+      } else {
+        sessions[id] = structuredClone(Object.values(v.events));
+        Object.assign(book,recalculate(book,sessions[id],label));
+      }
       return book;
     });
-    mergedSections.push(section);
+    if (books.length || sec[groupsFrom ?? 2].books) section.books = books;
+    if (fits.length || !books.length) mergedSections.push(section);
+    else {
+      try { mergedSections.push(withPlanBaselines({ sections: [section] },plan).sections[0]); }
+      catch (error) { throw invalid(`${label} / combined baseline schedule`,error); }
+    }
   }
   const data = {
-    'plan.json': merge('Reading plan',b['plan.json'],l['plan.json'],r['plan.json'],true),
+    'plan.json': plan,
     'books.json': { ...merge('Quarter', ...[b,l,r].map(d => without(d['books.json'],['sections'])),true), sections: mergedSections },
     'sessions.json': { ...merge('Reading history', ...[b,l,r].map(d => without(d['sessions.json'],['sessions'])),true), sessions },
   };
   try { window.validateBundleContents(data,new WeakMap()); }
-  catch (error) { return whole(`Incompatible plan structure: ${error.message}`); }
+  catch (error) { throw invalid('The reviewed changes cannot form one valid bundle',error); }
   const snapshot = { lineage: published.lineage };
   const manifest = { ...r['manifest.json'], revision: r['manifest.json'].revision + 1, last_modified: new Date().toISOString(), modified_by: 'web sync', files: {} };
   for (const name of bundleNames.slice(0,3)) {
-    const bytes = new TextEncoder().encode(JSON.stringify(data[name]));
-    snapshot[name] = encodeFile(bytes); manifest.files[name] = await digest(bytes);
+    const sources = device[name] !== base[name] && published[name] === base[name]
+      ? [[l,device],[r,published]] : [[r,published],[l,device]];
+    const from = [...sources,[b,base]].find(([parsed]) => eq(data[name],parsed[name]));
+    if (from) {
+      snapshot[name] = from[1][name];
+      manifest.files[name] = from[0]['manifest.json'].files[name];
+    } else {
+      const bytes = new TextEncoder().encode(JSON.stringify(data[name]));
+      snapshot[name] = encodeFile(bytes); manifest.files[name] = await digest(bytes);
+    }
   }
+  if (bundleNames.slice(0,3).every(n => snapshot[n] === published[n])) return { snapshot: published, conflicts };
+  if (!Number.isSafeInteger(manifest.revision)) throw invalid('Bundle manifest',new Error('Cannot increment bundle revision.'));
   snapshot['manifest.json'] = encodeFile(new TextEncoder().encode(JSON.stringify(manifest)));
   return { snapshot, conflicts };
 };

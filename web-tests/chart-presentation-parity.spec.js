@@ -51,11 +51,18 @@ test('chart stays 500px tall across widths with wrapped violet forecasts, separa
     await expect(legend).toHaveCSS('color', 'rgb(124, 58, 237)');
     expect(await legend.evaluate((element) => element.scrollHeight <= element.parentElement.height.baseVal.value)).toBe(true);
     const left = svg.locator('text').filter({ hasText: /^Pages$/ });
-    const right = svg.locator('text').filter({ hasText: /^Pages\/day$/ });
+    const daily = svg.locator('.chart-daily-label');
+    await expect(daily).toHaveText('Pages/day');
     await expect(left).toHaveAttribute('transform', /^rotate\(-90 /);
-    expect(Number(await right.getAttribute('x'))).toBeGreaterThan(Number(await left.getAttribute('x')));
+    // Pages/day has its own strip below the pages panel instead of a second axis on the right.
+    const [mainToday, stripToday] = await svg.locator('line[stroke="#9f3a2b"]').evaluateAll((lines) => lines.map((line) => ({
+      top: Number(line.getAttribute('y1')), bottom: Number(line.getAttribute('y2')) })));
     const legendHeight = await legend.evaluate((element) => Math.ceil(element.getBoundingClientRect().height));
-    expect(Number(await right.getAttribute('y'))).toBeCloseTo(40 + legendHeight, 1);
+    expect(mainToday.top).toBeCloseTo(50 + legendHeight, 1);
+    expect(Number(await daily.getAttribute('y'))).toBeGreaterThan(mainToday.bottom);
+    expect(stripToday.top).toBeGreaterThan(Number(await daily.getAttribute('y')));
+    expect(stripToday.bottom).toBe(448);
+    await expect(svg.locator('.chart-right-tick')).toHaveCount(0);
     await expect(svg.locator('.chart-date-label')).toHaveCount(5);
     for (const label of await svg.locator('.chart-date-label').allTextContents()) expect(label).toMatch(/^\d{2}-\d{2}$/);
   }
@@ -65,7 +72,9 @@ test('chart stays 500px tall across widths with wrapped violet forecasts, separa
   await expect(svg.locator('text').filter({ hasText: /^Time$/ })).toHaveCount(1);
   await expect(svg.locator('text').filter({ hasText: /^Time\/day$/ })).toHaveCount(1);
   await expect(svg.locator('.chart-left-tick')).toHaveText(['0:00:00', '0:15:01', '0:30:01', '0:45:01', '1:00:01']);
-  await expect(svg.locator('.chart-right-tick')).toHaveText(['0:00:00', '0:12:31', '0:25:01', '0:37:31', '0:50:01']);
+  // Capped near twice today's required time; the no-progress deadline spike is labelled instead of setting the scale.
+  await expect(svg.locator('.chart-daily-tick')).toHaveText(['0:00:00', '0:01:00', '0:02:00', '0:03:00']);
+  await expect(svg.locator('.chart-daily-peak')).toHaveText(`↑ 0:50:01 on ${date(40).slice(5)}`);
   await page.getByRole('checkbox', { name: 'Show projection and estimated finish range' }).uncheck();
   await expect(svg.locator('foreignObject')).toHaveCount(0);
   await expect(svg.locator('polyline')).toHaveCount(3);
@@ -120,7 +129,9 @@ test('settled screenshot fixture carries Actual through plot end with native pag
     for (const visible of [true, false]) {
       await projection.setChecked(visible);
       await expect(svg.locator('.chart-left-tick')).toHaveText(['0', '25', '50', '75', '100']);
-      await expect(svg.locator('.chart-right-tick')).toHaveText(['0', '18', '35', '53', '70']);
+      // Biggest real day (10 pages) sets the cap; the 70-page no-progress spike is labelled instead.
+      await expect(svg.locator('.chart-daily-tick')).toHaveText(['0', '5', '10']);
+      await expect(svg.locator('.chart-daily-peak')).toHaveText(/^↑ 70 on 12-0\d$/);
       const points = await svg.evaluate((element) => {
         const series = [...element.querySelectorAll('polyline')].map((line) => [...line.points].map(({ x, y }) => ({ x, y })));
         const today = element.querySelector('line[stroke="#9f3a2b"]');

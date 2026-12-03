@@ -13,7 +13,8 @@
   const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value);
   const text = message => { status.textContent = message; };
   let busy = false, queued = false, nextCommand, timer, failures = 0, view, generation = 0;
-  function clear() { preview.replaceChildren(); actions.replaceChildren(); view = null; }
+  function clear() { preview.replaceChildren(); actions.replaceChildren(); el('sync-review-notice').hidden = true; view = null; }
+  el('open-sync-review').onclick = () => { showScreen('settings'); preview.focus(); };
   function action(label, callback) {
     const b = document.createElement('button');
     b.type = 'button'; b.textContent = label; b.onclick = callback; actions.append(b);
@@ -90,6 +91,7 @@
       });
     }
     if (mode === 'review') {
+      el('sync-review-notice').hidden = false;
       for (const conflict of conflicts) {
         const label = document.createElement('label'), select = document.createElement('select');
         label.textContent = conflict.label;
@@ -99,6 +101,12 @@
         select.value = choices.get(conflict.label) || conflict.prefer || 'published';
         select.onchange = () => view.choices.set(conflict.label, select.value);
         label.append(select); preview.append(label);
+        const detail = document.createElement('details'), summary = document.createElement('summary');
+        summary.textContent = 'Compare both values'; detail.append(summary);
+        for (const [source, value] of [['Published', conflict.remote], ['On this device', conflict.local]]) {
+          const p = document.createElement('p'); p.textContent = `${source}: ${value}`; detail.append(p);
+        }
+        preview.append(detail);
       }
       choose('Confirm reviewed changes', 'merge');
     } else if (mode === 'paused') {
@@ -223,7 +231,7 @@
     if (!base || !row || !local || state.recovery) {
       const recover = !!(state.recovery || base);
       if (recover && !state.recovery) store({ ...state, recovery: true });
-      text(recover ? 'Saved on this device. Back up and choose which whole plan to use.' : 'Not linked. Back up both devices before choosing a plan.');
+      text(recover ? `Saved on this device. ${state.recoveryReason ? `${state.recoveryReason} ` : ''}Back up and choose which whole plan to use.` : 'Not linked. Back up both devices before choosing a plan.');
       display(recover ? 'recover' : 'link', token, local, remote);
       return;
     }
@@ -238,8 +246,16 @@
     if (same(localSnapshot, ancestor)) candidate = row.snapshot;
     else if (same(row.snapshot, ancestor)) candidate = localSnapshot;
     else {
-      const result = await window.mergeReadingSnapshots(ancestor, localSnapshot, row.snapshot, command?.choices || new Map());
-      candidate = result.snapshot; conflicts = result.conflicts;
+      try {
+        const result = await window.mergeReadingSnapshots(ancestor, localSnapshot, row.snapshot, command?.choices || new Map());
+        candidate = result.snapshot; conflicts = result.conflicts;
+      } catch (error) {
+        if (error.code !== 'SYNC_MERGE_INVALID') throw error;
+        current();
+        store({ ...state, recovery: true, recoveryReason: error.message });
+        text(`Saved on this device. ${error.message} Back up and choose which whole plan to use.`);
+        display('recover',token,local,remote); return;
+      }
     }
     current();
     if ((conflicts.length || state.review) && (command?.kind !== 'merge' || command.labels !== JSON.stringify(conflicts.map(x => x.label)))) {

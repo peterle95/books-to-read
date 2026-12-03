@@ -112,6 +112,9 @@ td button { margin: .25rem .25rem 0 0; padding: .4rem .6rem; font-size: .9rem; }
 .note { color: #6f4e37; font-size: .9rem; }
 .notice { margin: 0 0 1rem; padding: .75rem 1rem; border: 1px solid #b56b3c; border-radius: .875rem; background: #fff8f0; }
 .notice p { margin: 0; }
+main:has(#screen-settings:not([hidden])) > #sync-review-notice { display: none; }
+#sync-preview { overflow-wrap: anywhere; }
+#sync-preview label, #sync-preview select { display: block; max-width: 100%; }
 li { margin-bottom: .75rem; overflow-wrap: anywhere; }
 table { border-collapse: collapse; }
 td, th { padding: .5rem; text-align: left; }
