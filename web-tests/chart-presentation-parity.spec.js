@@ -277,7 +277,7 @@ test('Metrics tabs show every format without rewriting imported false options', 
   await page.getByRole('button', { name: 'Charts', exact: true }).click();
   const panel = page.locator('#metrics-panel');
   await expect(panel.locator('.metrics-format')).toHaveCount(3);
-  for (const tab of ['Books', 'Timeline', 'Overview']) {
+  for (const tab of ['Forecast', 'Timeline', 'Overview']) {
     await panel.getByRole('tab', { name: tab }).click();
     await expect(panel.getByRole('tab', { name: tab })).toHaveAttribute('aria-selected', 'true');
   }

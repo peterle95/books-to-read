@@ -360,9 +360,9 @@
     return { bundle, planned, state, sections, totals, days, baselines, pace };
   };
 
-  // Metrics: three short tabs (Overview, Books, Timeline) shared by the phone page and the wide panel.
+  // Metrics: three short tabs (Overview, Forecast, Timeline) shared by the phone page and the wide panel.
   const DAY_MS = 86400000;
-  const METRIC_TABS = ['Overview', 'Books', 'Timeline'];
+  const METRIC_TABS = ['Overview', 'Forecast', 'Timeline'];
   const node = (tag, className, ...children) => {
     const element = document.createElement(tag);
     if (className) element.className = className;
@@ -438,19 +438,197 @@
     }
     return view;
   };
-  const booksTab = (groups) => groups.flatMap(({ section, items }) => [node('h3', '', section.label),
-    ...(items.length ? items.map((item) => {
-      const ring = node('span', 'metrics-ring', node('span', '', `${item.percent}%`));
-      ring.style.setProperty('--p', item.percent);
-      ring.setAttribute('aria-hidden', 'true');
-      const card = node('div', `metrics-book${item.late ? ' late' : ''}`, ring, node('span', 'title', `${item.book.number}. ${item.book.title}`),
-        definitions('', [['Daily', item.audio ? daily(item.daily, true) : `${formatUnits(item.daily)} p`],
-          ['Left', item.audio ? window.formatReadingTime(item.book.remaining) : `${item.book.remaining} p`],
-          ['Days', String(item.days)], ['Due', dateLabel(item.baseline.deadline), item.late]]));
-      card.setAttribute('aria-label', `${item.book.number}. ${item.book.title}, ${item.percent}% done`);
-      card.setAttribute('role', 'group');
-      return card;
-    }) : [text('p', 'No scheduled books.')])]);
+  // Month ticks between two day numbers, thinned so that even a decades-long span keeps about five labels.
+  const monthTicks = (first, last) => {
+    const firstDate = utcDate(first), lastDate = utcDate(last - 1);
+    const startMonth = firstDate.getUTCFullYear() * 12 + firstDate.getUTCMonth() + (firstDate.getUTCDate() > 1 ? 1 : 0);
+    const span = lastDate.getUTCFullYear() * 12 + lastDate.getUTCMonth() - startMonth;
+    let step = Math.max(1, Math.ceil((span + 1) / 5));
+    if (step > 12) step = Math.ceil(step / 12) * 12;
+    const ticks = [];
+    for (let month = startMonth; month <= startMonth + span; month += step) {
+      const date = utcDate(monthStart(month));
+      ticks.push({ day: monthStart(month), label: step >= 12 ? String(date.getUTCFullYear())
+        : date.toLocaleDateString('en-US', { month: 'short', ...(span >= 12 ? { year: '2-digit' } : {}), timeZone: 'UTC' }) });
+    }
+    return ticks;
+  };
+
+  // Forecast: finish dates at the recent pace, per format, with a burndown against the plan.
+  let forecastWindow = 14;
+  let forecastKind = 'pages';
+  const LAST_DAY = parseDate('9999-12-31');
+  // The day on which `count` reading days starting at `from` are used up, skipping rest ranges arithmetically.
+  const nthReadingDay = (from, count, rest) => {
+    let day = from - 1, left = count;
+    for (const range of rest) {
+      if (range.end <= day) continue;
+      const gap = range.start - day - 1;
+      if (gap >= left) return day + left;
+      left -= Math.max(0, gap);
+      day = range.end;
+    }
+    return day + left;
+  };
+  const SVG = 'http://www.w3.org/2000/svg';
+  const svg = (tag, attributes, label) => {
+    const element = document.createElementNS(SVG, tag);
+    for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+    if (label !== undefined) element.textContent = label;
+    return element;
+  };
+  const segmented = (prefix, name, label, options, current, pick) => {
+    const group = node('div', 'metrics-seg');
+    group.setAttribute('role', 'group');
+    group.setAttribute('aria-label', label);
+    for (const [value, caption] of options) {
+      const button = action(caption, () => {
+        pick(value);
+        renderMetrics();
+        document.querySelector(`#${prefix}-view [data-seg="${name}"][data-value="${value}"]`)?.focus();
+      });
+      button.dataset.seg = name;
+      button.dataset.value = value;
+      button.setAttribute('aria-pressed', String(value === current));
+      group.append(button);
+    }
+    return group;
+  };
+  const rate = (value, audio) => (audio ? `${daily(Math.round(value), true)}/day` : `${formatUnits(Math.round(value * 10) / 10)} p/day`);
+  const burndown = ({ total, remaining, actual, planStart, planEnd, today, from, finish, audio }) => {
+    const W = 348, H = 180, L = 44, R = 10, T = 18, B = 22;
+    const first = planStart, planLast = planEnd + 1;
+    // Keep a slow projection from squeezing the plan into a sliver.
+    const last = Math.max(planLast, Math.min(finish === null ? planLast : finish + 1, planLast + 2 * (planLast - first))) + Math.max(1, Math.round((planLast - first) * .03));
+    const x = (day) => L + (W - L - R) * (day - first) / (last - first);
+    const y = (value) => T + (H - T - B) * (1 - (total ? value / total : 0));
+    const chart = svg('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', class: 'metrics-burndown',
+      'aria-label': `${audio ? 'Listening' : 'Pages'} left against the plan` });
+    const label = (value) => (audio ? `${formatUnits(Math.round(value / 360) / 10)} h` : String(Math.round(value)));
+    for (const value of [total, total / 2, 0]) {
+      chart.append(svg('line', { x1: L, x2: W - R, y1: y(value), y2: y(value), class: 'grid' }),
+        svg('text', { x: L - 6, y: y(value) + 4, 'text-anchor': 'end' }, label(value)));
+    }
+    for (const tick of monthTicks(first, last)) chart.append(svg('text', { x: x(tick.day), y: H - 5, 'text-anchor': 'middle' }, tick.label));
+    chart.append(svg('line', { x1: x(first), y1: y(total), x2: x(planLast), y2: y(0), class: 'plan' }));
+    if (actual.length) {
+      let left = total;
+      const points = [`${x(first)},${y(total)}`];
+      for (const [day, value] of actual) { left -= value; points.push(`${x(day + 1)},${y(left)}`); }
+      chart.append(svg('polyline', { points: points.join(' '), class: 'actual' }));
+    }
+    const late = finish === null || finish > planEnd;
+    if (remaining > 0 && finish !== null) {
+      const end = Math.min(finish + 1, last);
+      const endValue = remaining * (1 - (end - from) / Math.max(1, finish + 1 - from));
+      chart.append(svg('line', { x1: x(from), y1: y(remaining), x2: x(end), y2: y(endValue), class: `projection${late ? ' late' : ''}` }));
+      if (end === finish + 1) {
+        chart.append(svg('circle', { cx: x(end), cy: y(0), r: 5, class: `finish${late ? ' late' : ''}` }),
+          svg('text', { x: x(end), y: y(0) - 9, 'text-anchor': x(end) > W - 70 ? 'end' : 'middle', class: `finish${late ? ' late' : ''}` }, dateLabel(iso(finish))));
+      }
+    }
+    if (today >= first && today < last) {
+      chart.append(svg('line', { x1: x(today), x2: x(today), y1: T - 6, y2: H - B, class: 'today' }),
+        svg('text', { x: x(today) + 4, y: T - 4, class: 'today' }, 'Today'));
+    }
+    chart.append(svg('line', { x1: x(planLast), x2: x(planLast), y1: T - 6, y2: H - B, class: 'end' }),
+      svg('text', { x: x(planLast) - 4, y: T - 4, 'text-anchor': 'end', class: 'end' }, 'Plan end'));
+    return chart;
+  };
+  const forecastTab = (data, prefix) => {
+    if (nextMetrics) return [text('p', 'The forecast starts once this plan begins. Switch back to the current plan to see it.')];
+    const { state, sections, bundle } = data;
+    const todayIso = window.ReadingSchedule.today(), today = parseDate(todayIso);
+    const planStart = parseDate(state.startDate), planEnd = parseDate(state.endDate);
+    const rest = window.ReadingSchedule.normalizeRestDays(state.restDays);
+    const windowStart = today - forecastWindow + 1;
+    const windowDays = availableDayCount(iso(windowStart), todayIso, state.restDays);
+    const daysLeft = data.days;
+    // Sum logged amounts per format: within the pace window, since the plan start (per day), and today.
+    const formats = sections.map((section) => {
+      const perDay = new Map();
+      let recent = 0, readToday = false;
+      for (const book of section.books) {
+        for (const session of bundle.sessions[String(book.id).trim()] || []) {
+          if (session.deleted) continue;
+          const day = parseDate(session.date);
+          if (day > today) continue;
+          const value = Number(section.audio ? session.time_listened_seconds : session.pages_read) || 0;
+          if (day >= windowStart) recent += value;
+          if (day === today && value > 0) readToday = true;
+          if (day >= planStart) perDay.set(day, (perDay.get(day) || 0) + value);
+        }
+      }
+      const remaining = section.books.reduce((total, book) => total + book.remaining, 0);
+      return { label: section.label, audio: section.audio, remaining, perDay, readToday,
+        pace: windowDays ? recent / windowDays : 0, need: daysLeft ? remaining / daysLeft : remaining };
+    });
+    const project = (remaining, pace, readToday) => {
+      const from = Math.max(planStart, readToday ? today + 1 : today);
+      if (remaining <= 0) return { from, finish: today };
+      if (pace <= 0) return { from, finish: null };
+      const count = Math.ceil(remaining / pace - 1e-9);
+      const finish = count > LAST_DAY - from ? null : nthReadingDay(from, count, rest);
+      return { from, finish: finish !== null && finish <= LAST_DAY ? finish : null };
+    };
+    for (const format of formats) Object.assign(format, project(format.remaining, format.pace, format.readToday));
+    const view = [node('div', 'metrics-segrow', node('span', '', 'Pace from the last'),
+      segmented(prefix, 'window', 'Pace window', [[7, '7 d'], [14, '14 d'], [30, '30 d']], forecastWindow, (value) => { forecastWindow = value; }))];
+
+    const open = formats.filter((format) => format.remaining > 0);
+    const stalled = open.filter((format) => format.finish === null);
+    const lastFinish = Math.max(today, ...open.map((format) => format.finish ?? today));
+    const endName = dateLabel(state.endDate);
+    const [mark, title, detail] = !open.length ? ['✓', 'Everything is read', 'Nothing is left in this plan.']
+      : stalled.length ? ['!', `${stalled.map((format) => format.label).join(' and ')} won't finish`, `There's no ${forecastWindow}-day pace to project, so they never catch up.`]
+        : lastFinish > planEnd ? ['!', `Last book finishes ${dateLabel(iso(lastFinish), true)}`, `${plural(lastFinish - planEnd, 'day')} after the plan ends (${endName}).`]
+          : ['✓', `Everything finishes by ${dateLabel(iso(lastFinish), true)}`, lastFinish === planEnd ? 'Right on the plan end.' : `${plural(planEnd - lastFinish, 'day')} before the plan ends.`];
+    const callout = node('div', `metrics-callout ${mark === '✓' ? 'ok' : 'bad'}`, node('span', '', mark), node('div', '', node('b', '', title), ` ${detail}`));
+    callout.firstChild.setAttribute('aria-hidden', 'true');
+    view.push(callout);
+
+    const kinds = [['pages', 'Pages', formats.filter((format) => !format.audio)], ['audio', 'Listening', formats.filter((format) => format.audio)]]
+      .map(([kind, caption, members]) => {
+        const actual = new Map();
+        for (const format of members) for (const [day, value] of format.perDay) actual.set(day, (actual.get(day) || 0) + value);
+        const remaining = sum(members.map((format) => format.remaining));
+        return { kind, caption, actual: [...actual].sort((a, b) => a[0] - b[0]), remaining,
+          total: remaining + sum([...actual.values()]), pace: sum(members.map((format) => format.pace)),
+          readToday: members.some((format) => format.readToday), audio: kind === 'audio' };
+      }).filter((item) => item.total > 0);
+    if (kinds.length) {
+      const chosen = kinds.find((item) => item.kind === forecastKind) || kinds[0];
+      const heading = node('h3', '', 'Left to read');
+      view.push(kinds.length > 1 ? node('div', 'metrics-segrow', heading, segmented(prefix, 'kind', 'Chart',
+        kinds.map((item) => [item.kind, item.caption]), chosen.kind, (value) => { forecastKind = value; })) : heading);
+      view.push(burndown({ ...chosen, ...project(chosen.remaining, chosen.pace, chosen.readToday), planStart, planEnd, today }));
+      const legend = node('div', 'metrics-legend');
+      const key = (className, label) => node('span', '', node('i', className), label);
+      legend.append(key('actual', 'Actual'), key('plan', 'Plan'), key('pace', 'At your pace'));
+      legend.setAttribute('aria-hidden', 'true');
+      view.push(legend);
+    }
+
+    view.push(node('h3', '', 'By format'));
+    for (const format of formats) {
+      const diff = format.finish === null ? null : planEnd - format.finish;
+      const [badge, good] = format.remaining <= 0 ? ['Done', true] : diff === null ? [format.pace > 0 ? 'Too slow' : 'No pace', false]
+        : diff === 0 ? ['On time', true] : diff > 0 ? [`${diff} d early`, true] : [`${-diff} d late`, false];
+      view.push(node('div', 'metrics-forecast', node('span', 'name', format.label),
+        node('b', '', format.remaining <= 0 ? 'Done' : format.finish === null ? '—' : dateLabel(iso(format.finish))),
+        node('small', '', format.remaining <= 0 ? 'Nothing left' : `needs ${rate(format.need, format.audio)} · you do ${rate(format.pace, format.audio)}`),
+        node('span', `metrics-badge ${good ? 'ok' : 'bad'}`, badge)));
+    }
+    const behind = formats.filter((format) => format.remaining > 0 && daysLeft > 0 && format.need > format.pace
+      && (format.finish === null || format.finish > planEnd));
+    if (behind.length) {
+      view.push(node('div', 'metrics-fix', node('b', '', 'To finish on time'), behind.map((format) => (format.audio
+        ? `Listen ${daily(Math.round(format.need - format.pace), true)} more a day.`
+        : `Read ${formatUnits(Math.round((format.need - format.pace) * 10) / 10)} more ${format.label.toLowerCase().replace(/ books$/, '')} pages a day.`)).join(' ')));
+    }
+    view.push(node('p', 'metrics-note', `Pace is the average per reading day over the last ${forecastWindow} days (${plural(windowDays, 'reading day')}).`));
+    return view;
+  };
   const timelineTab = (data, groups) => {
     const { state } = data;
     const items = groups.flatMap((group) => group.items);
@@ -463,18 +641,8 @@
       if (to !== undefined) element.style.width = `${Math.max(0, position(to) - position(from))}%`;
       return element;
     };
-    // Month ticks, thinned so that even a decades-long plan keeps about five labels.
-    const firstDate = utcDate(first), lastDate = utcDate(last - 1);
-    const startMonth = firstDate.getUTCFullYear() * 12 + firstDate.getUTCMonth() + (firstDate.getUTCDate() > 1 ? 1 : 0);
-    const span = lastDate.getUTCFullYear() * 12 + lastDate.getUTCMonth() - startMonth;
-    let step = Math.max(1, Math.ceil((span + 1) / 5));
-    if (step > 12) step = Math.ceil(step / 12) * 12;
     const axis = node('div', 'metrics-axis');
-    for (let month = startMonth; month <= startMonth + span; month += step) {
-      const date = utcDate(monthStart(month));
-      const label = step >= 12 ? String(date.getUTCFullYear()) : date.toLocaleDateString('en-US', { month: 'short', ...(span >= 12 ? { year: '2-digit' } : {}), timeZone: 'UTC' });
-      axis.append(place(node('span', '', label), monthStart(month)));
-    }
+    for (const tick of monthTicks(first, last)) axis.append(place(node('span', '', tick.label), tick.day));
     axis.setAttribute('aria-hidden', 'true');
     const lines = node('div', 'metrics-lines');
     lines.setAttribute('aria-hidden', 'true');
@@ -506,10 +674,16 @@
   };
   const fillMetrics = (container, prefix) => {
     container.replaceChildren();
+    const plan = document.querySelector(`#${prefix}-plan`);
+    plan.replaceChildren();
+    plan.removeAttribute('title');
     const data = metricData();
     if (!data) { container.append(text('p', 'Import a bundle to see metrics.')); return; }
     const { state } = data;
-    container.append(node('p', 'metrics-sub', `${nextMetrics ? 'Next plan' : 'Current plan'} · ${dateLabel(state.startDate, true)} – ${dateLabel(state.endDate, true)} · ${availableDayCount(state.startDate, state.endDate, state.restDays)} reading days`));
+    // Compact plan summary beside the title; the full wording stays in the tooltip.
+    const readingDays = plural(availableDayCount(state.startDate, state.endDate, state.restDays), 'reading day');
+    plan.title = `${nextMetrics ? 'Next plan' : 'Current plan'} · ${dateLabel(state.startDate, true)} – ${dateLabel(state.endDate, true)} · ${readingDays}`;
+    plan.append(node('b', '', `${dateLabel(state.startDate)} – ${dateLabel(state.endDate)}`), node('span', '', nextMetrics ? `Next plan · ${readingDays}` : readingDays));
     if (data.planned) {
       const toggle = action(nextMetrics ? 'Show current plan' : `Show next plan — ${data.planned.startDate}`, () => { nextMetrics = !nextMetrics; renderMetrics(); });
       toggle.className = 'metrics-plan-toggle';
@@ -539,7 +713,7 @@
       tablist.append(button);
     }
     const groups = scheduledBooks(data);
-    panel.append(...(metricsTab === 'Books' ? booksTab(groups) : metricsTab === 'Timeline' ? timelineTab(data, groups) : overviewTab(data, groups)));
+    panel.append(...(metricsTab === 'Forecast' ? forecastTab(data, prefix) : metricsTab === 'Timeline' ? timelineTab(data, groups) : overviewTab(data, groups)));
     container.append(tablist, panel);
   };
   const renderMetrics = () => {

@@ -29,6 +29,7 @@ async function openMetricsPage(page) {
 
 test('metrics open as a tabbed page on phones and sit beside the charts on wider screens', async ({ page }) => {
   const today = new Date().toISOString().slice(0, 10);
+  const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
   const end = new Date(Date.now() + 60 * 86400000).toISOString().slice(0, 10);
   const section = (label, books) => ({ label, books, simultaneous_groups: [] });
   const baseline_schedule = { start_date: today, deadline: end, daily_target: 2 };
@@ -38,27 +39,43 @@ test('metrics open as a tabbed page on phones and sit beside the charts on wider
     'books.json': { schema_version: 2, sections: [section('Physical books', [book('paper', 'Paper')]),
       section('Digital books', [book('digital', 'Digital')]), section('Audiobooks', [{ id: 'audio', title: 'Audio',
         start_time_seconds: 0, end_time_seconds: 3600, current_time_seconds: 600, baseline_schedule }])] },
-    'sessions.json': { schema_version: 2, sessions: { paper: [], digital: [], audio: [] } },
+    // Yesterday: 30 pages and 600 s, so the 14-day pace is about 2.1 pages and 43 s per reading day.
+    'sessions.json': { schema_version: 2, sessions: { paper: [{ id: 's-paper', date: yesterday, pages_read: 30, current_page: 30 }], digital: [],
+      audio: [{ id: 's-audio', date: yesterday, time_listened_seconds: 600, current_time_seconds: 600 }] } },
   }, today);
 
   const sheet = await openMetricsPage(page);
   expect(await sheet.boundingBox()).toEqual({ x: 0, y: 0, width: 390, height: 800 });
   await expect(sheet.getByRole('heading', { name: 'Metrics', exact: true })).toBeVisible();
   await expect(sheet.getByRole('button', { name: 'Back to charts', exact: true })).toHaveText('← Charts');
-  await expect(sheet.getByRole('tablist', { name: 'Metrics views' }).getByRole('tab')).toHaveText(['Overview', 'Books', 'Timeline']);
+  // The plan summary sits beside the title, with the full wording in its tooltip.
+  const plan = sheet.locator('.metrics-heading .metrics-plan');
+  await expect(plan.locator('span')).toHaveText('61 reading days');
+  await expect(plan).toHaveAttribute('title', /^Current plan · .+ · 61 reading days$/);
+  await expect(sheet.getByRole('tablist', { name: 'Metrics views' }).getByRole('tab')).toHaveText(['Overview', 'Forecast', 'Timeline']);
   await expect(sheet.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
   await expect(sheet.locator('.metrics-stats')).toContainText('140pages left');
   await expect(sheet.locator('.metrics-stats')).toContainText('0:50:00listening left');
   await expect(sheet.locator('.metrics-format')).toHaveCount(3);
   await expect(sheet.getByRole('table')).toHaveCount(0);
 
-  await sheet.getByRole('tab', { name: 'Books' }).click();
-  await expect(sheet.getByRole('tab', { name: 'Books' })).toHaveAttribute('aria-selected', 'true');
-  for (const label of ['Physical books', 'Digital books', 'Audiobooks']) await expect(sheet.getByRole('heading', { name: label, exact: true })).toBeVisible();
-  await expect(sheet.getByRole('group', { name: '1. Paper, 30% done' })).toContainText('70 p');
-  await expect(sheet.getByRole('group', { name: '1. Audio, 17% done' })).toContainText('0:50:00');
+  await sheet.getByRole('tab', { name: 'Forecast' }).click();
+  await expect(sheet.getByRole('tab', { name: 'Forecast' })).toHaveAttribute('aria-selected', 'true');
+  const rows = sheet.locator('.metrics-forecast');
+  await expect(rows.locator('.name')).toHaveText(['Physical books', 'Digital books', 'Audiobooks']);
+  await expect(rows.locator('.metrics-badge')).toHaveText(['28 d early', 'No pace', '9 d late']);
+  await expect(rows.nth(0)).toContainText('you do 2.1 p/day');
+  await expect(rows.nth(2)).toContainText('you do 0:00:43/day');
+  await expect(sheet.locator('.metrics-callout')).toContainText("Digital books won't finish");
+  await expect(sheet.locator('.metrics-fix')).toContainText('Read 1.1 more digital pages a day.');
+  await expect(sheet.getByRole('img', { name: 'Pages left against the plan' })).toBeVisible();
+  await sheet.getByRole('button', { name: '7 d', exact: true }).click();
+  await expect(sheet.getByRole('button', { name: '7 d', exact: true })).toBeFocused();
+  await expect(rows.locator('.metrics-badge').first()).toHaveText('44 d early');
+  await sheet.getByRole('button', { name: 'Listening', exact: true }).click();
+  await expect(sheet.getByRole('img', { name: 'Listening left against the plan' })).toBeVisible();
 
-  await sheet.getByRole('tab', { name: 'Books' }).press('ArrowRight');
+  await sheet.getByRole('tab', { name: 'Forecast' }).press('ArrowRight');
   await expect(sheet.getByRole('tab', { name: 'Timeline' })).toBeFocused();
   await expect(sheet.locator('.metrics-row')).toHaveCount(3);
   await expect(sheet.locator('.metrics-deadlines dt')).toHaveText(['Paper', 'Digital', 'Audio']);
@@ -96,15 +113,10 @@ test('current daily pace uses remaining work and saved windows without changing 
   const storage = () => page.evaluate(() => ({ bundle: localStorage.getItem('reading-plan-bundle-v1'), schedule: localStorage.getItem('reading-plan-schedule-v1') }));
   const original = await storage();
   const sheet = await openMetricsPage(page);
-  await sheet.getByRole('tab', { name: 'Books' }).click();
-  const daily = (name) => sheet.getByRole('group', { name: `${name}, ` }).locator('dd').first();
-  await expect(daily('1. paper')).toHaveText('2.7 p');
-  await expect(daily('2. finished')).toHaveText('0 p');
-  await expect(daily('1. future')).toHaveText('4 p');
-  await expect(daily('2. no-days')).toHaveText('0 p');
-  await expect(daily('1. Audio')).toHaveText('0:05');
-  await expect(daily('2. Seconds')).toHaveText('0:05:03');
-  for (const tab of ['Timeline', 'Overview']) await sheet.getByRole('tab', { name: tab }).click();
+  // Today sums the books in progress: paper 2.7 pages, Audio 0:05:00 and Seconds 0:05:03.
+  await expect(sheet.locator('.metrics-today b')).toHaveText('2.7 pages · 0:10:03');
+  await expect(sheet.locator('.metrics-today span')).toHaveText('across 3 books in progress');
+  for (const tab of ['Forecast', 'Timeline', 'Overview']) await sheet.getByRole('tab', { name: tab }).click();
   await sheet.getByRole('button', { name: 'Back to charts', exact: true }).click();
   expect(await storage()).toEqual(original);
 });
