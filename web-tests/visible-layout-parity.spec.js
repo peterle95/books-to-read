@@ -72,7 +72,7 @@ test('360x732 chart controls, arrange rows and the Metrics page retain native ge
   expect(await page.locator('#metrics-dialog').boundingBox()).toEqual({ x: 0, y: 0, width: 360, height: 732 });
   const metrics = page.locator('#metrics-content');
   await expect(metrics.getByRole('tablist', { name: 'Metrics views' })).toBeVisible();
-  for (const name of ['Overview', 'Books', 'Timeline']) {
+  for (const name of ['Overview', 'Forecast', 'Timeline']) {
     await metrics.getByRole('tab', { name }).click();
     expect(await metrics.evaluate(node => node.scrollWidth)).toBe(await metrics.evaluate(node => node.clientWidth)); // No sideways scroll.
     await page.screenshot({ path: testInfo.outputPath(`metrics-${name.toLowerCase()}.png`) });
