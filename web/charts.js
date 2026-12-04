@@ -5,27 +5,12 @@
   const chartContainer = document.querySelector('#charts');
   const dialog = document.querySelector('#metrics-dialog');
   const content = document.querySelector('#metrics-content');
+  const panelContent = document.querySelector('#metrics-panel-content');
+  // At 700px and wider the metrics sit in a panel beside the charts instead of a full page.
+  const wideMetrics = matchMedia('(min-width: 700px)');
   let nextMetrics = false;
-  let metricDetail = '';
-  const handle = document.createElement('div');
-  handle.className = 'metrics-handle';
-  handle.setAttribute('aria-hidden', 'true');
-  dialog.prepend(handle);
+  let metricsTab = 'Overview';
   const close = document.querySelector('#metrics-close');
-  let dragStart = null;
-  handle.addEventListener('pointerdown', (event) => { dragStart = event.clientY; handle.setPointerCapture(event.pointerId); });
-  handle.addEventListener('pointermove', (event) => {
-    if (dragStart !== null) dialog.style.transform = `translateY(${Math.max(0, event.clientY - dragStart)}px)`;
-  });
-  const endDrag = (event) => {
-    if (dragStart === null) return;
-    const distance = event.clientY - dragStart;
-    dragStart = null;
-    dialog.style.transform = '';
-    if (event.type === 'pointerup' && distance > 120) dialog.close();
-  };
-  handle.addEventListener('pointerup', endDrag);
-  handle.addEventListener('pointercancel', endDrag);
   let selectedBook = null;
   let expandedPlot = null, chartFrame = 0;
   window.resetChartExpansion = () => {
@@ -278,8 +263,6 @@
 
   window.renderCharts = () => {
     cancelAnimationFrame(chartFrame);
-    const focusedControl = bookControl.contains(document.activeElement)
-      ? document.activeElement.getAttribute('role') || document.activeElement.tagName.toLowerCase() : null;
     const bundle = readBundleData();
     const choices = [];
     if (bundle) {
@@ -290,7 +273,7 @@
         const progress = units(book, section.label.trim() === 'Audiobooks');
         const baseline = baselines[String(book.id).trim()];
         const readingToday = progress.remaining > 0 && baseline && baseline.startDate <= today && today <= baseline.deadline;
-        if (progress.total > 0 && (all.getAttribute('aria-pressed') === 'true' || readingToday)) {
+        if (progress.total > 0 && (all.dataset.show === 'all' || readingToday)) {
           choices.push({ book, label: section.label, sessions: bundle.sessions[String(book.id).trim()] || [], state, baselines });
         }
       }
@@ -300,33 +283,53 @@
       window.resetChartExpansion();
     }
     if (choices.length) {
-      const selector = document.createElement('select');
-      selector.setAttribute('aria-label', 'Book');
-      for (const { book, label } of choices) {
-        const option = document.createElement('option');
-        option.value = book.id;
-        option.textContent = `${label} - ${book.number}. ${book.title}`;
-        selector.append(option);
+      // Every eligible book is listed in place, grouped under its section heading.
+      const groups = [];
+      for (const choice of choices) {
+        if (groups.at(-1)?.label !== choice.label) groups.push({ label: choice.label, items: [] });
+        groups.at(-1).items.push(choice);
       }
-      selector.value = selectedBook;
-      selector.addEventListener('change', () => { selectedBook = selector.value; window.resetChartExpansion(); window.renderCharts(); });
+      bookControl.replaceChildren(...groups.map(({ label, items }, index) => {
+        const group = document.createElement('div');
+        const heading = text('h4', label);
+        heading.id = `chart-book-group-${index}`;
+        group.className = 'chart-book-group';
+        group.setAttribute('role', 'group');
+        group.setAttribute('aria-labelledby', heading.id);
+        group.append(heading, ...items.map(({ book }) => {
+          const button = text('button', `${book.number}. ${book.title}`);
+          button.type = 'button';
+          button.className = 'chart-book-option';
+          if (book.id === selectedBook) button.setAttribute('aria-current', 'true');
+          button.addEventListener('click', () => {
+            if (selectedBook !== book.id) { selectedBook = book.id; window.resetChartExpansion(); }
+            window.closeChartMenu();
+            menuToggle.focus({ preventScroll: true });
+            window.renderCharts();
+          });
+          return button;
+        }));
+        return group;
+      }));
       const selected = choices.find(({ book }) => book.id === selectedBook);
-      bookControl.replaceChildren(selector);
       chartContainer.replaceChildren(chart(selected.book, selected.label, selected.sessions, selected.state, selected.baselines));
       document.querySelector('#chart-book-summary').textContent = selected.book.title;
-      const trigger = window.AndroidControls.select(selector);
-      if (focusedControl === 'combobox') trigger.focus({ preventScroll: true });
     } else {
-      chartContainer.replaceChildren(text('p', bundle ? 'No currently reading books. Turn on All in the chart menu to see all books.' : 'Import a bundle to see charts.'));
+      chartContainer.replaceChildren(text('p', bundle ? 'No currently reading books. Tap Reading Now in the chart menu\'s Book section to switch to All.' : 'Import a bundle to see charts.'));
       bookControl.replaceChildren(text('p', 'No books available in this view.'));
       document.querySelector('#chart-book-summary').textContent = 'No book selected';
       forecastContent.replaceChildren();
       scheduleContent.textContent = '';
     }
     document.querySelector('#chart-projection-summary').textContent = showProjection ? 'On' : 'Off';
-    if (dialog.open) renderMetrics();
+    if (dialog.open || wideMetrics.matches) renderMetrics();
   };
-  all.addEventListener('click', () => { all.setAttribute('aria-pressed', String(all.getAttribute('aria-pressed') !== 'true')); window.renderCharts(); });
+  all.addEventListener('click', () => {
+    const showAll = all.dataset.show !== 'all';
+    all.dataset.show = showAll ? 'all' : 'reading';
+    all.textContent = showAll ? 'All' : 'Reading Now';
+    window.renderCharts();
+  });
   let chartSize = '';
   const resizeCharts = () => {
     const size = `${chartContainer.clientWidth}:${chartHeight()}`;
@@ -340,15 +343,6 @@
   chartObserver.observe(document.querySelector('.tab-bar'));
   window.addEventListener('resize', resizeCharts);
 
-  const table = (name, rows, headers = ['Metric', 'Value']) => {
-    const result = document.createElement('table'); result.setAttribute('aria-label', name);
-    const head = document.createElement('tr');
-    for (const label of headers) { const cell = text('th', label); cell.scope = 'col'; head.append(cell); }
-    const thead = document.createElement('thead'); thead.append(head); result.append(thead);
-    const body = document.createElement('tbody');
-    for (const row of rows) { const tr = document.createElement('tr'); for (const value of row) tr.append(text('td', String(value))); body.append(tr); }
-    result.append(body); return result;
-  };
   const action = (label, callback) => { const button = text('button', label); button.type = 'button'; button.addEventListener('click', callback); return button; };
   const metricData = () => {
     const bundle = readBundleData();
@@ -365,67 +359,196 @@
     const pace = activated ? null : window.ReadingSchedule.requiredPace(sections, baselines, window.ReadingSchedule.today(), state.restDays);
     return { bundle, planned, state, sections, totals, days, baselines, pace };
   };
-  const renderMetrics = (detail = metricDetail) => {
-    metricDetail = detail;
-    content.replaceChildren();
-    const data = metricData();
-    const heading = document.createElement('div');
-    heading.className = 'metrics-heading';
-    heading.append(text('h2', `${detail || 'Metrics'}${nextMetrics ? ' — Next plan' : ''}`),
-      action(detail ? 'Back to metrics' : 'Back to charts', () => { if (detail) renderMetrics(''); else dialog.close(); }));
-    content.append(heading);
-    if (!data) { content.append(text('p', 'Import a bundle to see metrics.')); return; }
-    const { state, totals, days } = data;
-    const physical = totals.find((item) => item.label === 'Physical books'), digital = totals.find((item) => item.label === 'Digital books'), audio = totals.find((item) => item.label === 'Audiobooks');
-    const remaining = physical.remaining + digital.remaining;
-    const highest = days ? Math.max(physical.remaining, digital.remaining) / days : 0;
-    content.append(text('p', detail ? 'Choose Back to metrics to return to the schedules.' : nextMetrics ? 'Your next-quarter book schedules.' : 'Your current book schedules.'));
-    if (data.planned) content.append(action(nextMetrics ? 'Show current plan' : `Show next plan — ${data.planned.startDate}`, () => { nextMetrics = !nextMetrics; renderMetrics(); }));
-    if (!detail) {
-      for (const section of data.sections) {
-        const card = document.createElement('section');
-        card.className = 'metrics-card';
-        card.append(text('h3', section.label));
-        const scheduled = section.books.filter((book) => data.baselines[book.id]);
-        if (!scheduled.length) card.append(text('p', 'No scheduled books.'));
-        else card.append(table(`${section.label} schedules`, scheduled.map((book) => {
-          const baseline = data.baselines[book.id];
-          const audioBook = section.audio;
-          const remainingStart = iso(Math.max(parseDate(baseline.startDate), parseDate(window.ReadingSchedule.today())));
-          const daily = data.pace ? data.pace[book.id] : baseline.dailyTarget;
-          return [`${book.number}. ${book.title}`, audioBook ? window.formatReadingTime(daily).replace(/:00$/, '') : `${data.pace ? daily.toFixed(2) : formatUnits(daily)} pages`,
-            audioBook ? window.formatReadingTime(book.remaining) : `${book.remaining} pages`,
-            availableDayCount(remainingStart, baseline.deadline, state.restDays), baseline.startDate, baseline.deadline,
-            baseline.deadline < state.endDate ? 'before end' : baseline.deadline === state.endDate ? 'on end date' : 'after end'];
-        }), ['Book', 'Daily', 'Remaining', 'Remaining days', 'Start date', 'Deadline', 'Status']));
-        content.append(card);
-      }
-      for (const label of ['Summary metrics', 'Schedule information', 'Key metrics']) content.append(action(label, () => renderMetrics(label)));
-      return;
-    }
-    let rows = [];
-    if (detail === 'Key metrics') rows = [['Overview', 'Remaining pages', remaining, 'Physical + digital'], ['Overview', 'Audiobook remaining time', window.formatReadingTime(audio.remaining), 'All audiobook titles'], ['Plan', 'Reading days', days, 'Rest days excluded'], ['Plan', 'Highest daily pace', `${formatUnits(highest)} pages/day`, 'Physical and digital'], ['Plan', 'Status', days || !totals.some((item) => item.remaining) ? 'Achievable at required pace' : 'No reading days available', nextMetrics ? 'Next plan' : 'Current plan']];
-    if (detail === 'Schedule information') rows = [['Schedule', 'Plan period', `${state.startDate} to ${state.endDate}`, nextMetrics ? 'Quarter end' : data.bundle.plan.end_label || 'Plan end'], ...totals.map((item) => {
-      const deadlines = data.sections.find((section) => section.label === item.label).books.map((book) => data.baselines[book.id]?.deadline).filter(Boolean).sort();
-      const last = deadlines.at(-1);
-      const difference = last ? parseDate(state.endDate) - parseDate(last) : 0;
-      const endName = nextMetrics || data.bundle.plan.end_label !== 'Target finish date' ? 'quarter end date' : 'target finish date';
-      const result = !last ? 'No books' : difference === 0 ? `You finish exactly on the ${endName}.`
-        : `You finish ${Math.abs(difference)} day${Math.abs(difference) === 1 ? '' : 's'} ${difference > 0 ? 'before' : 'after'} the ${endName}.`;
-      return [item.label, 'Daily pace', `${item.label === 'Audiobooks' ? window.formatReadingTime(days ? item.remaining / days : 0) : `${formatUnits(days ? item.remaining / days : 0)} pages`}/day`, result];
-    })];
-    if (detail === 'Summary metrics') {
-      rows.push(['Physical book count', physical.count], ['Digital book count', digital.count], ['Audiobook count', audio.count]);
-      rows.push(['Physical page share', `${(remaining ? physical.remaining / remaining * 100 : 0).toFixed(1)}%`], ['Digital page share', `${(remaining ? digital.remaining / remaining * 100 : 0).toFixed(1)}%`]);
-      rows.push(['Physical average pages/book', (physical.count ? physical.remaining / physical.count : 0).toFixed(1)], ['Digital average pages/book', (digital.count ? digital.remaining / digital.count : 0).toFixed(1)], ['Audiobook average duration', window.formatReadingTime(audio.count ? audio.remaining / audio.count : 0)]);
-      rows.push(['Reading period', `${availableDayCount(state.startDate, state.endDate, state.restDays)} days`]);
-      rows.push(['Pace driver', `${[physical, digital].filter((item) => item.remaining > 0 && days && Math.abs(item.remaining / days - highest) < 1e-9).map((item) => item.label).join(', ') || 'None'} (${highest.toFixed(2)} pages/day)`]);
-      rows = rows.map(([metric, value]) => ['Summary', metric, value, 'Optional metric']);
-    }
-    content.append(table(detail, rows, ['Area', 'Metric', 'Value', 'Details']));
+
+  // Metrics: three short tabs (Overview, Books, Timeline) shared by the phone page and the wide panel.
+  const DAY_MS = 86400000;
+  const METRIC_TABS = ['Overview', 'Books', 'Timeline'];
+  const node = (tag, className, ...children) => {
+    const element = document.createElement(tag);
+    if (className) element.className = className;
+    element.append(...children);
+    return element;
   };
-  document.querySelector('#metrics-open').addEventListener('click', () => { window.closeChartMenu(); nextMetrics = false; renderMetrics(''); dialog.showModal(); });
+  const sum = (values) => values.reduce((total, value) => total + value, 0);
+  const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
+  const utcDate = (day) => new Date(day * DAY_MS);
+  const dateLabel = (value, withYear = value.slice(0, 4) !== window.ReadingSchedule.today().slice(0, 4)) => utcDate(parseDate(value))
+    .toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(withYear ? { year: 'numeric' } : {}), timeZone: 'UTC' });
+  const amount = (value, audio) => (audio ? window.formatReadingTime(value) : `${formatUnits(value)} pages`);
+  const daily = (value, audio) => (audio ? window.formatReadingTime(value).replace(/:00$/, '') : `${formatUnits(value)} pages`);
+  const monthStart = (month) => { const date = new Date(0); date.setUTCFullYear(Math.floor(month / 12), month % 12, 1); return Math.round(date.getTime() / DAY_MS); };
+  const definitions = (className, rows) => {
+    const list = node('dl', className);
+    for (const [term, value, late] of rows) {
+      const detail = node('dd', late ? 'late' : '', value);
+      list.append(node('dt', '', term), detail);
+    }
+    return list;
+  };
+  const scheduledBooks = (data) => {
+    const reference = nextMetrics ? data.state.startDate : window.ReadingSchedule.today();
+    return data.sections.map((section) => ({ section, items: section.books.filter((book) => data.baselines[book.id]).map((book) => {
+      const baseline = data.baselines[book.id];
+      const from = iso(Math.max(parseDate(baseline.startDate), parseDate(reference)));
+      return {
+        book, baseline, audio: section.audio,
+        daily: data.pace?.[book.id] ?? baseline.dailyTarget,
+        days: availableDayCount(from, baseline.deadline, data.state.restDays),
+        percent: book.total ? Math.round(book.completed / book.total * 100) : 100,
+        started: baseline.startDate <= reference,
+        late: baseline.deadline > data.state.endDate,
+      };
+    }) }));
+  };
+  const overviewTab = (data, groups) => {
+    const { state, totals, days } = data;
+    const items = groups.flatMap((group) => group.items);
+    const active = items.filter((item) => item.started && item.book.remaining > 0);
+    const pages = sum(active.filter((item) => !item.audio).map((item) => item.daily));
+    const listening = sum(active.filter((item) => item.audio).map((item) => item.daily));
+    const view = [node('p', 'metrics-today', nextMetrics ? 'First day' : 'Today',
+      node('b', '', `${formatUnits(pages)} pages · ${daily(listening, true)}`),
+      node('span', '', `across ${plural(active.length, 'book')} ${nextMetrics ? 'on the first day' : 'in progress'}`))];
+    const late = items.filter((item) => item.late);
+    const callout = node('div', `metrics-callout ${late.length ? 'bad' : 'ok'}`, node('span', '', late.length ? '⚠' : '✓'),
+      node('div', '', late.length ? late.map(({ book, baseline }) => `${book.title} is due ${dateLabel(baseline.deadline)}, ${plural(parseDate(baseline.deadline) - parseDate(state.endDate), 'day')} after the plan end.`).join(' ')
+        : `Every book finishes by ${dateLabel(state.endDate)}.`));
+    callout.firstChild.setAttribute('aria-hidden', 'true');
+    view.push(callout);
+    const pageTotals = totals.filter((item) => item.label !== 'Audiobooks');
+    const audioTotal = totals.find((item) => item.label === 'Audiobooks');
+    const stat = (value, label) => node('div', '', node('b', '', value), node('span', '', label));
+    view.push(node('div', 'metrics-stats', stat(String(sum(pageTotals.map((item) => item.remaining))), 'pages left'),
+      stat(window.formatReadingTime(audioTotal?.remaining || 0), 'listening left'), stat(String(days), nextMetrics ? 'reading days' : 'reading days left')));
+    view.push(node('h3', '', 'Pace per format'));
+    const pace = (item) => (days ? item.remaining / days : 0);
+    const peak = Math.max(0, ...pageTotals.map(pace));
+    const endName = nextMetrics || data.bundle.plan.end_label !== 'Target finish date' ? 'plan end' : 'target finish date';
+    for (const item of totals) {
+      const audio = item.label === 'Audiobooks';
+      const reference = audio ? pace(item) : peak;
+      const last = groups.find((group) => group.section.label === item.label)?.items.map(({ baseline }) => baseline.deadline).sort().at(-1);
+      const difference = last ? parseDate(last) - parseDate(state.endDate) : 0;
+      const finish = !last ? 'No scheduled books' : difference === 0 ? `Finishes on the ${endName}`
+        : difference < 0 ? `Finishes ${plural(-difference, 'day')} early` : `Finishes ${plural(difference, 'day')} after the ${endName}`;
+      const bar = node('span', 'metrics-bar', node('i'));
+      bar.firstChild.style.width = `${reference ? pace(item) / reference * 100 : 0}%`;
+      view.push(node('div', 'metrics-format', node('div', '', node('span', '', item.label), node('b', '', `${daily(pace(item), audio)}/day`)),
+        bar, node('small', difference > 0 ? 'late' : '', `${finish} · ${amount(item.remaining, audio)} left`)));
+    }
+    return view;
+  };
+  const booksTab = (groups) => groups.flatMap(({ section, items }) => [node('h3', '', section.label),
+    ...(items.length ? items.map((item) => {
+      const ring = node('span', 'metrics-ring', node('span', '', `${item.percent}%`));
+      ring.style.setProperty('--p', item.percent);
+      ring.setAttribute('aria-hidden', 'true');
+      const card = node('div', `metrics-book${item.late ? ' late' : ''}`, ring, node('span', 'title', `${item.book.number}. ${item.book.title}`),
+        definitions('', [['Daily', item.audio ? daily(item.daily, true) : `${formatUnits(item.daily)} p`],
+          ['Left', item.audio ? window.formatReadingTime(item.book.remaining) : `${item.book.remaining} p`],
+          ['Days', String(item.days)], ['Due', dateLabel(item.baseline.deadline), item.late]]));
+      card.setAttribute('aria-label', `${item.book.number}. ${item.book.title}, ${item.percent}% done`);
+      card.setAttribute('role', 'group');
+      return card;
+    }) : [text('p', 'No scheduled books.')])]);
+  const timelineTab = (data, groups) => {
+    const { state } = data;
+    const items = groups.flatMap((group) => group.items);
+    if (!items.length) return [text('p', 'No scheduled books.')];
+    const first = Math.min(parseDate(state.startDate), ...items.map(({ baseline }) => parseDate(baseline.startDate)));
+    const last = Math.max(parseDate(state.endDate), ...items.map(({ baseline }) => parseDate(baseline.deadline))) + 1;
+    const position = (day) => Math.min(100, Math.max(0, (day - first) / (last - first) * 100));
+    const place = (element, from, to) => {
+      element.style.left = `${position(from)}%`;
+      if (to !== undefined) element.style.width = `${Math.max(0, position(to) - position(from))}%`;
+      return element;
+    };
+    // Month ticks, thinned so that even a decades-long plan keeps about five labels.
+    const firstDate = utcDate(first), lastDate = utcDate(last - 1);
+    const startMonth = firstDate.getUTCFullYear() * 12 + firstDate.getUTCMonth() + (firstDate.getUTCDate() > 1 ? 1 : 0);
+    const span = lastDate.getUTCFullYear() * 12 + lastDate.getUTCMonth() - startMonth;
+    let step = Math.max(1, Math.ceil((span + 1) / 5));
+    if (step > 12) step = Math.ceil(step / 12) * 12;
+    const axis = node('div', 'metrics-axis');
+    for (let month = startMonth; month <= startMonth + span; month += step) {
+      const date = utcDate(monthStart(month));
+      const label = step >= 12 ? String(date.getUTCFullYear()) : date.toLocaleDateString('en-US', { month: 'short', ...(span >= 12 ? { year: '2-digit' } : {}), timeZone: 'UTC' });
+      axis.append(place(node('span', '', label), monthStart(month)));
+    }
+    axis.setAttribute('aria-hidden', 'true');
+    const lines = node('div', 'metrics-lines');
+    lines.setAttribute('aria-hidden', 'true');
+    for (const range of state.restDays.slice(0, 200)) {
+      const from = Math.max(first, parseDate(range.start)), to = Math.min(last, parseDate(range.end) + 1);
+      if (from < to) lines.append(place(node('span', 'rest'), from, to));
+    }
+    const today = parseDate(window.ReadingSchedule.today());
+    if (today >= first && today < last) lines.append(place(node('span', 'today'), today));
+    lines.append(place(node('span', 'end'), parseDate(state.endDate) + 1));
+    const rows = items.map(({ book, baseline, percent, late }) => {
+      const bar = place(node('span', `metrics-span${late ? ' late' : ''}`, node('i')), parseDate(baseline.startDate), parseDate(baseline.deadline) + 1);
+      bar.firstChild.style.width = `${percent}%`;
+      bar.title = `${dateLabel(baseline.startDate)} – ${dateLabel(baseline.deadline)}`;
+      const label = node('span', 'label', book.title);
+      label.title = book.title;
+      return node('div', 'metrics-row', label, node('span', 'track', bar));
+    });
+    const legend = node('div', 'metrics-legend');
+    const key = (className, label) => node('span', '', node('i', className), label);
+    if (today >= first && today < last) legend.append(key('today', `Today ${dateLabel(window.ReadingSchedule.today())}`));
+    legend.append(key('end', `Plan end ${dateLabel(state.endDate)}`));
+    if (state.restDays.length) legend.append(key('rest', 'Rest days'));
+    legend.append(key('done', 'Done'));
+    legend.setAttribute('aria-hidden', 'true');
+    const deadlines = [...items].sort((a, b) => a.baseline.deadline.localeCompare(b.baseline.deadline))
+      .map(({ book, baseline, late }) => [book.title, `${dateLabel(baseline.deadline)}${late ? ' · late' : ''}`, late]);
+    return [node('div', 'metrics-gantt', axis, lines, ...rows), legend, node('h3', '', 'Deadlines'), definitions('metrics-deadlines', deadlines)];
+  };
+  const fillMetrics = (container, prefix) => {
+    container.replaceChildren();
+    const data = metricData();
+    if (!data) { container.append(text('p', 'Import a bundle to see metrics.')); return; }
+    const { state } = data;
+    container.append(node('p', 'metrics-sub', `${nextMetrics ? 'Next plan' : 'Current plan'} · ${dateLabel(state.startDate, true)} – ${dateLabel(state.endDate, true)} · ${availableDayCount(state.startDate, state.endDate, state.restDays)} reading days`));
+    if (data.planned) {
+      const toggle = action(nextMetrics ? 'Show current plan' : `Show next plan — ${data.planned.startDate}`, () => { nextMetrics = !nextMetrics; renderMetrics(); });
+      toggle.className = 'metrics-plan-toggle';
+      container.append(toggle);
+    }
+    const tablist = node('div', 'metrics-tabs');
+    tablist.setAttribute('role', 'tablist');
+    tablist.setAttribute('aria-label', 'Metrics views');
+    const panel = node('div', 'metrics-view');
+    panel.id = `${prefix}-view`;
+    panel.setAttribute('role', 'tabpanel');
+    panel.setAttribute('aria-labelledby', `${prefix}-tab-${metricsTab}`);
+    const select = (tab) => { metricsTab = tab; renderMetrics(); container.querySelector(`#${prefix}-tab-${tab}`)?.focus(); };
+    for (const tab of METRIC_TABS) {
+      const button = action(tab, () => select(tab));
+      button.id = `${prefix}-tab-${tab}`;
+      button.setAttribute('role', 'tab');
+      button.setAttribute('aria-selected', String(tab === metricsTab));
+      button.setAttribute('aria-controls', panel.id);
+      button.tabIndex = tab === metricsTab ? 0 : -1;
+      button.addEventListener('keydown', (event) => {
+        const move = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+        if (!move) return;
+        event.preventDefault();
+        select(METRIC_TABS[(METRIC_TABS.indexOf(tab) + move + METRIC_TABS.length) % METRIC_TABS.length]);
+      });
+      tablist.append(button);
+    }
+    const groups = scheduledBooks(data);
+    panel.append(...(metricsTab === 'Books' ? booksTab(groups) : metricsTab === 'Timeline' ? timelineTab(data, groups) : overviewTab(data, groups)));
+    container.append(tablist, panel);
+  };
+  const renderMetrics = () => {
+    if (dialog.open) fillMetrics(content, 'metrics-page');
+    if (wideMetrics.matches) fillMetrics(panelContent, 'metrics-panel');
+  };
+  document.querySelector('#metrics-open').addEventListener('click', () => { window.closeChartMenu(); nextMetrics = false; dialog.showModal(); renderMetrics(); content.scrollTop = 0; });
   dialog.addEventListener('close', () => menuToggle.focus({ preventScroll: true }));
   close.addEventListener('click', () => dialog.close());
+  wideMetrics.addEventListener('change', () => { if (wideMetrics.matches && dialog.open) dialog.close(); renderMetrics(); });
   window.renderCharts();
 })();

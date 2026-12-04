@@ -101,9 +101,7 @@ test('a long-range bundle renders charts, metrics and schedules without unbounde
   await expect(svg.locator('.chart-date-label')).toHaveCount(5);
   expect(await svg.innerHTML()).not.toMatch(/NaN|Infinity/);
 
-  await page.locator('#metrics-open').click();
-  await page.locator('#metrics-content').getByRole('button', { name: 'Summary metrics', exact: true }).click();
-  await expect(page.locator('#metrics-content')).toContainText('3652059 days');
+  await expect(page.locator('#metrics-panel-content')).toContainText('3652059 reading days');
   expect(Date.now() - started).toBeLessThan(10000);
 
   const schedule = await page.evaluate(() => {

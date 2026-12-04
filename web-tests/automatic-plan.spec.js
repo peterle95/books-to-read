@@ -1,5 +1,6 @@
 const { test, expect } = require('@playwright/test');
 const { addBook } = require('./books-helper');
+const { openChartPanel, toggleChartAll } = require('./chart-menu-helpers');
 
 test('new plan books are scheduled on save and replacement stays atomic', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-11-25T12:00:00'));
@@ -44,14 +45,13 @@ test('new plan books are scheduled on save and replacement stays atomic', async 
   expect(updated.books.sections[0].books[1].baseline_schedule.deadline).toBe('2026-12-31');
   await main.getByRole('button', { name: 'Charts' }).click();
   await expect(page.getByRole('img', { name: 'Reading chart for Paper', exact: true })).toBeVisible({ timeout: 2000 });
-  const chartBook = page.getByRole('combobox', { name: 'Book' });
-  await chartBook.click();
-  await expect(page.getByRole('option', { name: /Audio$/ })).toBeVisible();
-  await expect(page.getByRole('option', { name: /New paper$/ })).toHaveCount(0);
-  await page.getByRole('option', { name: /Audio$/ }).click();
-  await page.getByRole('button', { name: 'All', exact: true }).click();
-  await chartBook.click();
-  await page.getByRole('option', { name: /New paper$/ }).click();
+  const chartBooks = page.locator('#chart-book-control');
+  await openChartPanel(page, 'book');
+  await expect(chartBooks.getByRole('button', { name: /Audio$/ })).toBeVisible();
+  await expect(chartBooks.getByRole('button', { name: /New paper$/ })).toHaveCount(0);
+  await chartBooks.getByRole('button', { name: /Audio$/ }).click();
+  await toggleChartAll(page);
+  await chartBooks.getByRole('button', { name: /New paper$/ }).click();
   const futureChart = page.getByRole('img', { name: 'Reading chart for New paper' });
   await expect(futureChart.locator('.chart-date-label').first()).toHaveText(
     updated.books.sections[0].books[1].baseline_schedule.start_date.slice(5));

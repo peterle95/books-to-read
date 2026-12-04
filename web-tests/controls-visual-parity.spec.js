@@ -27,27 +27,24 @@ const stored = (page) => page.evaluate(() => localStorage.getItem('reading-plan-
 const near = (actual, expected) => expect(Math.abs(actual - expected)).toBeLessThan(1 / 3);
 const capture = (page, info, name) => page.screenshot({ path: info.outputPath(`${name}.png`) });
 
-test('Charts book popup stays anchored inside the drill-in and retains native rows', async ({ page }) => {
+test('Charts book list renders inside the drill-in with 48dp rows', async ({ page }) => {
   const before = await stored(page);
   // Accepted native-control crop: 360x732 CSS px, 48dp rows.
-  for (const [screen, selector, bounds] of [
-    ['Charts', '#chart-menu', { height: 96 }],
-  ]) {
-    await tab(page, screen);
-    await openChartPanel(page, 'book');
-    const combo = page.locator(selector).getByRole('combobox', { name: 'Book', exact: true });
-    await combo.click();
-    const popup = page.getByRole('listbox');
-    const box = await popup.boundingBox();
-    for (const key of Object.keys(bounds)) near(box[key], bounds[key]);
-    near((await combo.boundingBox()).y, box.y);
+  await tab(page, 'Charts');
+  await openChartPanel(page, 'book');
+  const list = page.locator('#chart-menu #chart-book-control');
+  const rows = await list.getByRole('button').all();
+  expect(rows.length).toBeGreaterThan(0);
+  for (const row of rows) {
+    const box = await row.boundingBox();
+    expect(await row.evaluate((button) => button.offsetHeight)).toBeGreaterThanOrEqual(48);
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(360);
-    for (const row of await popup.getByRole('option').all()) near((await row.boundingBox()).height, 48);
-    await combo.press('Escape');
-    await expect(combo).toBeFocused();
-    expect(await stored(page)).toBe(before);
   }
+  await expect(list.locator('[aria-current="true"]')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[data-chart-view="book"]')).toBeFocused();
+  expect(await stored(page)).toBe(before);
 });
 
 test('history spinner follows native handle, heading and row without browser button margins', async ({ page }, info) => {
@@ -101,7 +98,7 @@ test.describe('mobile display-sized history', () => {
     await tab(page, 'Charts');
     await openChartPanel(page, 'view');
     await page.getByRole('button', { name: 'Metrics', exact: true }).click();
-    near((await page.locator('#metrics-dialog').boundingBox()).y, 61 + 1 / 3);
+    near((await page.locator('#metrics-dialog').boundingBox()).y, 0); // Metrics is a full page on phones.
   });
 
   test('keeps the sheet usable when the viewport becomes shorter or taller', async ({ page }) => {

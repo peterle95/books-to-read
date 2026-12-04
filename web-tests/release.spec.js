@@ -381,33 +381,24 @@ test('charts default to unfinished reading, All includes finished books, and met
       await page.waitForFunction(() => typeof bundleWritePending === 'undefined' || !bundleWritePending);
     }
     await tab(page, 'Charts');
-    const selector = page.getByRole('combobox', { name: 'Book', exact: true });
-    await expect(page.locator('#charts-all')).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.locator('#charts-all')).toHaveText('Reading Now');
     await openChartPanel(page, 'book');
-    await selector.click();
-    await expect(page.getByRole('option')).toHaveText(['Physical books - 2. Ongoing']);
-    await selector.press('Escape');
+    expect(await chartBookEntries(page)).toEqual({ entries: ['Physical books - 2. Ongoing'], current: 'Physical books - 2. Ongoing' });
     await expect(page.locator('#charts figure')).toHaveCount(1);
     await expect(page.getByRole('img', { name: 'Reading chart for Ongoing', exact: true })).toBeVisible();
     await expect(page.getByRole('img', { name: 'Reading chart for Finished', exact: true })).toHaveCount(0);
-    await openChartPanel(page, 'view');
-    await page.getByRole('button', { name: 'All', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'All', exact: true })).toHaveAttribute('aria-pressed', 'true');
-    await openChartPanel(page, 'book');
-    await selector.click();
-    await expect(page.getByRole('option')).toHaveText(['Physical books - 1. Finished', 'Physical books - 2. Ongoing']);
-    await expect(page.getByRole('option', { name: 'Physical books - 2. Ongoing', exact: true })).toHaveAttribute('aria-selected', 'true');
-    await page.getByRole('option', { name: 'Physical books - 1. Finished', exact: true }).click();
+    await toggleChartAll(page);
+    await expect(page.locator('#charts-all')).toHaveText('All');
+    expect(await chartBookEntries(page)).toEqual({
+      entries: ['Physical books - 1. Finished', 'Physical books - 2. Ongoing'], current: 'Physical books - 2. Ongoing' });
+    await chartBookOption(page, 'Physical books', '1. Finished').click();
     await expect(page.getByRole('img', { name: 'Reading chart for Finished', exact: true })).toBeVisible();
     await expect(page.getByRole('img', { name: 'Reading chart for Ongoing', exact: true })).toHaveCount(0);
     await expect(page.locator('#charts figure')).toHaveCount(1);
-    await openChartPanel(page, 'view');
-    await page.getByRole('button', { name: 'Metrics', exact: true }).click();
-    await page.getByRole('button', { name: 'Key metrics', exact: true }).click();
-    await expect(page.getByRole('table', { name: 'Key metrics', exact: true })).toContainText('Remaining pages70');
-    await page.getByRole('button', { name: 'Back to metrics', exact: true }).click();
-    await page.getByRole('button', { name: 'Summary metrics', exact: true }).click();
-    await expect(page.getByRole('table', { name: 'Summary metrics', exact: true })).toContainText('Physical book count2');
+    const metrics = page.locator('#metrics-panel');
+    await expect(metrics.locator('.metrics-stats')).toContainText('70pages left');
+    await metrics.getByRole('tab', { name: 'Books' }).click();
+    await expect(metrics.locator('.metrics-book')).toHaveCount(2);
   });
 });
 
@@ -438,4 +429,4 @@ test('book positions and deletion persist, while invalid range edits leave the s
 assert sections[0].books[0].title == 'Second' and sections[0].books[0].end_page == 50`);
   });
 });
-const { openChartPanel } = require('./chart-menu-helpers');
+const { openChartPanel, chartBookOption, toggleChartAll, chartBookEntries } = require('./chart-menu-helpers');
