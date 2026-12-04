@@ -27,6 +27,7 @@ test('metrics sheet shows format schedules and focused detail tables, and closes
   await page.getByRole('button', { name: 'Import bundle' }).click();
   await expect(page.locator('#source-status')).toHaveText('JSON loaded in this browser. Transfers are manual.');
   await page.getByRole('button', { name: 'Charts', exact: true }).click();
+  await openChartPanel(page, 'view');
   await page.getByRole('button', { name: 'Metrics', exact: true }).click();
   const sheet = page.locator('#metrics-dialog');
   await expect(sheet).toBeVisible();
@@ -69,9 +70,11 @@ test('metrics sheet shows format schedules and focused detail tables, and closes
   await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2 + 150);
   await page.mouse.up();
   await expect(sheet).not.toBeVisible();
+  await openChartPanel(page, 'view');
   await page.getByRole('button', { name: 'Metrics', exact: true }).click();
   await sheet.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(sheet).not.toBeVisible();
+  await openChartPanel(page, 'view');
   await page.getByRole('button', { name: 'Metrics', exact: true }).click();
   await sheet.getByRole('button', { name: 'Back to charts', exact: true }).click();
   await expect(sheet).not.toBeVisible();
@@ -108,6 +111,7 @@ test('current daily pace uses remaining work and saved windows without changing 
   const storage = () => page.evaluate(() => ({ bundle: localStorage.getItem('reading-plan-bundle-v1'), schedule: localStorage.getItem('reading-plan-schedule-v1') }));
   const original = await storage();
   await page.getByRole('button', { name: 'Charts', exact: true }).click();
+  await openChartPanel(page, 'view');
   await page.getByRole('button', { name: 'Metrics', exact: true }).click();
   const sheet = page.locator('#metrics-dialog');
   const daily = (name) => sheet.locator('tbody tr').filter({ has: page.getByRole('cell', { name, exact: true }) }).locator('td').nth(1);
@@ -124,3 +128,4 @@ test('current daily pace uses remaining work and saved windows without changing 
   await sheet.getByRole('button', { name: 'Close', exact: true }).click();
   expect(await storage()).toEqual(original);
 });
+const { openChartPanel } = require('./chart-menu-helpers');

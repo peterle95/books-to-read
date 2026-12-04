@@ -88,23 +88,54 @@ button:disabled { opacity: .55; cursor: wait; }
 .tab-bar { position: fixed; bottom: 0; left: 0; right: 0; display: flex; justify-content: center; gap: .375rem; padding: .25rem .5rem .5rem; border-top: 2px solid #d6baa1; background: #f7ede2; z-index: 2; }
 .tab-bar button { flex: 1; margin: 0; min-width: 0; min-height: 2.875rem; padding: .65rem .15rem; box-shadow: 0 2px 3px #3a241a26; }
 .tab-bar button[aria-current="page"] { background: #3a241a; border-color: #3a241a; color: #fff8f0; }
-#screen-charts > section { background: transparent; border: 0; box-shadow: none; padding: 0; }
+body:has(#screen-charts:not([hidden])), main:has(#screen-charts:not([hidden])) { padding-bottom: 0; }
+#screen-charts > section { background: transparent; border: 0; box-shadow: none; padding: 0; margin-bottom: 0; }
 #screen-charts figure { margin: .75rem 0; padding: 0; background: #fff8f0; overflow-x: auto; }
 #screen-charts svg { min-width: 0; }
-.charts-heading { display: flex; align-items: center; gap: 2px; }
-.charts-heading h2 { flex: 1; margin: 0; padding: .25rem 0 .75rem; line-height: calc(97px / 3); }
-.charts-heading button { margin: 0; }
-/* ChartsView uses secondaryButton for both: 14sp, 44dp minimum height and
-   Android's 88dp default minimum width, so All and Metrics paint equal boxes. */
-.charts-heading button { min-width: 5.5rem; min-height: 44px; padding-block: .5rem; font-size: .875rem; }
-.charts-heading { padding: .25rem 0; }
+#chart-menu-anchor { position: relative; display: inline-flex; }
+#chart-menu-toggle { display: grid; place-items: center; width: 48px; height: 48px; padding: 0; border: 0; border-radius: 50%; background: #000; color: #fff; }
+#chart-menu-toggle[aria-expanded="true"] { background: #fff; color: #000; }
+.chart-menu-icon { position: relative; width: 16px; height: 16px; transform: rotate(0deg); transition: transform 350ms cubic-bezier(0.65, 0, 0.35, 1); }
+.chart-menu-icon i { position: absolute; left: 0; top: 7px; width: 16px; height: 2px; border-radius: 2px; background: currentColor; }
+.chart-menu-icon i + i { transform: rotate(90deg); }
+#chart-menu-toggle[aria-expanded="true"] .chart-menu-icon { transform: rotate(225deg); transition: transform 800ms cubic-bezier(0.16, 1, 0.3, 1); }
+#chart-menu { position: absolute; top: calc(100% + 8px); right: 0; z-index: 30; width: min(280px, calc(100vw - 32px)); padding: 6px; border-radius: 24px; background: #fff; color: #000; box-shadow: 0 12px 32px rgb(0 0 0 / 22%); text-align: left; max-height: min(70dvh, 560px); overflow-y: auto; overscroll-behavior: contain; transform-origin: top right; animation: chart-menu-scale 350ms cubic-bezier(0.16, 1, 0.3, 1), chart-menu-fade 200ms; }
+@keyframes chart-menu-scale { from { transform: scale(.85); } to { transform: scale(1); } }
+@keyframes chart-menu-fade { from { opacity: 0; } to { opacity: 1; } }
+#chart-menu h2 { margin: 12px 14px 4px; font-size: 1.125rem; }
+.chart-menu-actions { display: flex; gap: 8px; padding: 8px 14px; }
+.chart-menu-actions button { flex: 1; min-width: 0; min-height: 44px; }
+#chart-menu .chart-menu-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; padding: 12px 14px; border: 0; border-radius: 16px; text-align: left; background: none; color: inherit; }
+#chart-menu .chart-menu-row:is(:hover, :focus-visible), #chart-menu-back { background: #f6f8fa; }
+.chart-menu-row > span:first-child { flex: 1; min-width: 0; }
+.chart-menu-row small { display: block; margin-top: 2px; font-size: .75rem; line-height: 1.35; color: #59616b; overflow-wrap: anywhere; }
+.chart-menu-row > span:last-child { font-size: 1.25rem; opacity: .55; }
+#chart-menu-tool { padding: 8px 8px 10px; }
+#chart-menu { box-sizing: border-box; }
+#chart-menu .chart-projection-toggle { font-size: .875rem; font-weight: 400; }
+#chart-menu input[type="checkbox"] { accent-color: #2563eb; }
+.chart-menu-tool-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.chart-menu-tool-head h3 { margin: 0; font-size: 1rem; }
+#chart-menu-back { border: 0; border-radius: 999px; padding: 0 12px; min-height: 44px; white-space: nowrap; color: #000; }
+#chart-menu [data-chart-panel] { overflow-wrap: anywhere; }
+.chart-legend { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 16px; font-size: .75rem; }
+.chart-legend span:first-child { color: #6f4e37; }
+.chart-legend span:nth-child(2) { color: #3d6b4f; }
+.chart-legend span:last-child { color: #b56b3c; }
+#chart-forecast { color: #7c3aed; font-size: .875rem; margin-top: 12px; }
+#chart-schedule { font-size: .75rem; color: #59616b; }
+@media (prefers-reduced-motion: reduce) {
+  #chart-menu { animation: none; }
+  #chart-menu-toggle[aria-expanded] .chart-menu-icon { transition: none; }
+}
 #charts-all[aria-pressed="false"] { background: #475569; border-color: #334155; color: #fff8f0; }
 #charts-all[aria-pressed="true"] { background: #3b6a50; border-color: #315742; color: #fff8f0; }
 #metrics-open { background: #f7ede2; border-color: #d6baa1; color: #3a241a; }
-#charts label { font-size: .875rem; font-weight: 400; }
+.chart-panel-control { cursor: pointer; }
+.chart-panel-control:focus { outline: none; }
+.chart-panel-control:focus-visible { outline: none; stroke: #6f4e37; stroke-width: 2; }
 .chart-projection-toggle { display: flex; align-items: center; gap: .25rem; min-height: 2.75rem; margin: 0; }
-#charts input[type="checkbox"] { accent-color: #b56b3c; }
-#charts select, #charts .android-select-trigger { min-height: 3rem; height: 3rem; margin: 0; }
+#chart-book-control select, #chart-book-control .android-select-trigger { min-height: 3rem; height: 3rem; margin: 0; }
 #charts figure { margin: 0; }
 #screen-settings > .note { padding: 0 .875rem; }
 #group-books label { font-weight: 400; margin: .25rem 0; }

@@ -1,5 +1,6 @@
 const { test, expect } = require('@playwright/test');
 const { createHash } = require('node:crypto');
+const { openChartPanel } = require('./chart-menu-helpers');
 
 test.use({ timezoneId: 'UTC' });
 
@@ -53,13 +54,15 @@ for (const [today, paceLabels, quietLabels] of [
     const svg = page.getByRole('img', { name: 'Reading chart for Pace' });
     await expect(svg.locator('.chart-date-label')).toHaveText(paceLabels);
     if (today.startsWith('9999')) await expect(svg).toContainText('beyond supported date range');
-    const selector = page.locator('#charts').getByRole('combobox', { name: 'Book' });
+    const selector = page.getByRole('combobox', { name: 'Book', exact: true });
     const projection = page.getByRole('checkbox', { name: 'Show projection and estimated finish range' });
+    await openChartPanel(page, 'projection');
     for (const visible of [false, true]) {
       await projection.setChecked(visible);
       await expect(svg.locator('.chart-date-label')).toHaveText(paceLabels);
       expect(await svg.innerHTML()).not.toMatch(/NaN|Infinity|\+010000|0000-\d\d-\d\d/);
     }
+    await openChartPanel(page, 'book');
     await selector.click();
     await page.getByRole('option', { name: 'Physical books - 2. Quiet' }).click();
     const quiet = page.getByRole('img', { name: 'Reading chart for Quiet' });

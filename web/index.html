@@ -18,6 +18,27 @@
     <h1>Reading Plan</h1>
     <div class="header-actions">
       <button id="open-settings" type="button" aria-label="Settings" aria-controls="screen-settings" aria-expanded="false"><span class="native-settings-icon" aria-hidden="true"></span></button>
+      <div id="chart-menu-anchor" hidden>
+        <button id="chart-menu-toggle" type="button" aria-label="Chart menu" aria-controls="chart-menu" aria-expanded="false"><span class="chart-menu-icon" aria-hidden="true"><i></i><i></i></span></button>
+        <div id="chart-menu" role="group" aria-label="Chart controls" hidden>
+          <div id="chart-menu-list">
+            <h2>Charts</h2>
+            <div class="chart-menu-actions"><button id="charts-all" type="button" aria-pressed="false">All</button><button id="metrics-open" type="button">Metrics</button></div>
+            <button type="button" class="chart-menu-row" data-chart-view="book"><span>Book<small id="chart-book-summary">No book selected</small></span><span aria-hidden="true">›</span></button>
+            <button type="button" class="chart-menu-row" data-chart-view="projection"><span>Projection and legend<small id="chart-projection-summary">On</small></span><span aria-hidden="true">›</span></button>
+          </div>
+          <div id="chart-menu-tool" hidden>
+            <div class="chart-menu-tool-head"><button id="chart-menu-back" type="button" aria-label="Back to chart menu">← Menu</button><h3 id="chart-menu-title"></h3></div>
+            <div data-chart-panel="book" id="chart-book-control" hidden></div>
+            <div data-chart-panel="projection" hidden>
+              <label class="chart-projection-toggle"><input id="chart-projection-toggle" type="checkbox" checked> Show projection and estimated finish range</label>
+              <div class="chart-legend"><span>Plan</span><span>Actual</span><span>Read / required</span></div>
+              <div id="chart-forecast"></div>
+              <p id="chart-schedule"></p>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   </header>
   <main>
@@ -257,8 +278,7 @@
     </dialog>
     </div>
     <div id="screen-charts" class="screen" aria-label="Charts" hidden>
-    <section aria-labelledby="charts-heading">
-      <div class="charts-heading"><h2 id="charts-heading">Charts</h2><button id="charts-all" type="button" aria-pressed="false">All</button><button id="metrics-open" type="button">Metrics</button></div>
+    <section aria-label="Reading charts">
       <div id="charts"></div>
     </section>
     <dialog id="metrics-dialog" aria-label="Reading metrics">
