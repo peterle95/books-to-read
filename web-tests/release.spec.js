@@ -382,15 +382,18 @@ test('charts default to unfinished reading, All includes finished books, and met
     }
     await tab(page, 'Charts');
     const selector = page.getByRole('combobox', { name: 'Book', exact: true });
-    await expect(page.getByRole('button', { name: 'All', exact: true })).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.locator('#charts-all')).toHaveAttribute('aria-pressed', 'false');
+    await openChartPanel(page, 'book');
     await selector.click();
     await expect(page.getByRole('option')).toHaveText(['Physical books - 2. Ongoing']);
     await selector.press('Escape');
     await expect(page.locator('#charts figure')).toHaveCount(1);
     await expect(page.getByRole('img', { name: 'Reading chart for Ongoing', exact: true })).toBeVisible();
     await expect(page.getByRole('img', { name: 'Reading chart for Finished', exact: true })).toHaveCount(0);
+    await openChartPanel(page, 'view');
     await page.getByRole('button', { name: 'All', exact: true }).click();
     await expect(page.getByRole('button', { name: 'All', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await openChartPanel(page, 'book');
     await selector.click();
     await expect(page.getByRole('option')).toHaveText(['Physical books - 1. Finished', 'Physical books - 2. Ongoing']);
     await expect(page.getByRole('option', { name: 'Physical books - 2. Ongoing', exact: true })).toHaveAttribute('aria-selected', 'true');
@@ -398,6 +401,7 @@ test('charts default to unfinished reading, All includes finished books, and met
     await expect(page.getByRole('img', { name: 'Reading chart for Finished', exact: true })).toBeVisible();
     await expect(page.getByRole('img', { name: 'Reading chart for Ongoing', exact: true })).toHaveCount(0);
     await expect(page.locator('#charts figure')).toHaveCount(1);
+    await openChartPanel(page, 'view');
     await page.getByRole('button', { name: 'Metrics', exact: true }).click();
     await page.getByRole('button', { name: 'Key metrics', exact: true }).click();
     await expect(page.getByRole('table', { name: 'Key metrics', exact: true })).toContainText('Remaining pages70');
@@ -434,3 +438,4 @@ test('book positions and deletion persist, while invalid range edits leave the s
 assert sections[0].books[0].title == 'Second' and sections[0].books[0].end_page == 50`);
   });
 });
+const { openChartPanel } = require('./chart-menu-helpers');

@@ -53,26 +53,22 @@ test('360x732 chart controls, arrange rows and Metrics table viewport retain nat
   await populate(page, true);
   const original = await page.evaluate(() => localStorage.getItem(bundleKey));
   await tab(page, 'Charts');
-  const bookSelector = page.locator('#charts').getByRole('combobox', { name: 'Book', exact: true });
+  await openChartPanel(page, 'book');
+  const bookSelector = page.getByRole('combobox', { name: 'Book', exact: true });
   await expect(bookSelector).toBeVisible();
   const selector = await bookSelector.boundingBox();
-  const toggle = await page.locator('.chart-projection-toggle').boundingBox();
   const plot = await page.locator('#charts svg').boundingBox();
   expect(selector.height).toBe(48); // ReadingPlanUi.spinner minimum height.
-  expect(toggle.height).toBe(44); // ReadingPlanUi.checkBox minimum height.
-  const projectionCheckbox = page.locator('#charts input[type="checkbox"]');
-  const indicator = await projectionCheckbox.boundingBox();
-  expect([indicator.width, indicator.height, indicator.x]).toEqual([18, 18, 23]);
+  await openChartPanel(page, 'projection');
+  const projectionCheckbox = page.locator('#chart-projection-toggle');
   await projectionCheckbox.focus();
   await page.keyboard.press('Space');
   await expect(projectionCheckbox).not.toBeChecked();
   await page.keyboard.press('Space');
   await expect(projectionCheckbox).toBeChecked();
-  expect(toggle.y).toBe(selector.y + selector.height);
-  expect(plot.y).toBe(toggle.y + toggle.height);
-  // parity-reference-v2/android-run-20261106-1140/android-charts.xml: (793 - 72) / 3 = 240⅓ CSS px.
-  expect(Math.abs(plot.y - (240 + 1 / 3))).toBeLessThanOrEqual(0.02); // Chromium 1/64px layout quantization.
+  expect(plot.y).toBeLessThan(110); // Controls no longer push the plots down.
   await page.screenshot({ path: testInfo.outputPath('charts-control-geometry.png') });
+  await openChartPanel(page, 'view');
   await page.locator('#metrics-open').click();
   const card = page.locator('#metrics-content .metrics-card').first();
   const table = card.getByRole('table');
@@ -171,22 +167,11 @@ test('populated 360x732 first fold preserves native page gutters and useful land
   await page.screenshot({ path: testInfo.outputPath('populated-plan-360x732.png') });
 
   await tab(page, 'Charts');
-  const heading = await page.locator('.charts-heading').boundingBox();
-  for (const id of ['#charts-heading', '#charts-all', '#metrics-open']) {
-    const box = await page.locator(id).boundingBox();
-    expect(box.y).toBeGreaterThanOrEqual(heading.y);
-    expect(box.y + box.height).toBeLessThanOrEqual(heading.y + heading.height);
-  }
-  // ReadingPlanChartsView: both header buttons are 14sp secondaryButton boxes
-  // with Android's 88dp minimum width and 44dp minimum height, 2dp apart.
-  const all = await page.locator('#charts-all').boundingBox();
-  const metrics = await page.locator('#metrics-open').boundingBox();
-  expect([all.width, all.height, metrics.width, metrics.height]).toEqual([88, 44, 88, 44]);
-  expect(metrics.x - all.x - all.width).toBe(2);
-  await expect(page.locator('#charts-all')).toHaveCSS('font-size', '14px');
-  await expect(page.locator('#charts-all')).toHaveCSS('min-width', '88px');
+  await expect(page.locator('#charts-all')).toBeHidden();
+  await expect(page.locator('#metrics-open')).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Chart menu', exact: true })).toBeVisible();
   const plot = await page.locator('#charts svg').first().boundingBox();
-  expect(plot.height).toBe(500);
+   expect(Math.round(nav.y - plot.y - plot.height)).toBe(8);
   expect(plot.width).toBeLessThanOrEqual(328);
   expect(nav.y - plot.y).toBeGreaterThan(350);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
@@ -314,3 +299,4 @@ test('360x732 populated sheets preserve native hierarchy, density and pinned chr
   await page.screenshot({ path: testInfo.outputPath('books-pinned-header.png') });
   expect(await page.evaluate(() => localStorage.getItem(bundleKey))).toBe(original);
 });
+const { openChartPanel } = require('./chart-menu-helpers');

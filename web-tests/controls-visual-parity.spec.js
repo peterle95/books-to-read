@@ -27,19 +27,22 @@ const stored = (page) => page.evaluate(() => localStorage.getItem('reading-plan-
 const near = (actual, expected) => expect(Math.abs(actual - expected)).toBeLessThan(1 / 3);
 const capture = (page, info, name) => page.screenshot({ path: info.outputPath(`${name}.png`) });
 
-test('Charts popup bounds follow native heading and label line boxes', async ({ page }) => {
+test('Charts book popup stays anchored inside the drill-in and retains native rows', async ({ page }) => {
   const before = await stored(page);
   // Accepted native-control crop: 360x732 CSS px, 48dp rows.
   for (const [screen, selector, bounds] of [
-    ['Charts', '#screen-charts', { x: 0, y: 148 + 1 / 3, width: 360, height: 96 }],
+    ['Charts', '#chart-menu', { height: 96 }],
   ]) {
     await tab(page, screen);
+    await openChartPanel(page, 'book');
     const combo = page.locator(selector).getByRole('combobox', { name: 'Book', exact: true });
     await combo.click();
     const popup = page.getByRole('listbox');
     const box = await popup.boundingBox();
     for (const key of Object.keys(bounds)) near(box[key], bounds[key]);
-    near((await combo.boundingBox()).y, bounds.y);
+    near((await combo.boundingBox()).y, box.y);
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(360);
     for (const row of await popup.getByRole('option').all()) near((await row.boundingBox()).height, 48);
     await combo.press('Escape');
     await expect(combo).toBeFocused();
@@ -96,6 +99,7 @@ test.describe('mobile display-sized history', () => {
     await expect(page.getByRole('button', { name: 'Entries', exact: true })).toBeFocused();
     expect(await stored(page)).toBe(before);
     await tab(page, 'Charts');
+    await openChartPanel(page, 'view');
     await page.getByRole('button', { name: 'Metrics', exact: true }).click();
     near((await page.locator('#metrics-dialog').boundingBox()).y, 61 + 1 / 3);
   });
@@ -217,3 +221,4 @@ test('calendar preserves framework month boxes and a styled scrollable year list
   await expect(field).toHaveValue('');
   expect(await stored(page)).toBe(before);
 });
+const { openChartPanel } = require('./chart-menu-helpers');

@@ -1,5 +1,6 @@
 const { test, expect } = require('@playwright/test');
 const { createHash } = require('node:crypto');
+const { openChartPanel } = require('./chart-menu-helpers');
 
 // A book added after the plan was created has no saved baseline yet. Both the chart
 // and the metrics sheet must show that book's own scheduled window, not the plan's.
@@ -34,13 +35,16 @@ test('charts and metrics fall back to the book schedule when no baseline is save
   await expect(page.locator('#source-status')).toHaveText('JSON loaded in this browser. Transfers are manual.');
 
   await page.getByRole('button', { name: 'Charts', exact: true }).click();
+  await openChartPanel(page, 'view');
   await page.getByRole('button', { name: 'All', exact: true }).click();
-  const caption = page.locator('#charts figcaption');
+  const caption = page.locator('#chart-schedule');
   await expect(caption).toHaveText('Physical books: test — 2026-11-16 to 2027-01-06');
-  await page.locator('#charts').getByRole('combobox', { name: 'Book' }).click();
+  await openChartPanel(page, 'book');
+  await page.getByRole('combobox', { name: 'Book', exact: true }).click();
   await page.getByRole('option', { name: 'Physical books - 2. test2', exact: true }).click();
   await expect(caption).toHaveText('Physical books: test2 — 2027-01-07 to 2027-01-31');
 
+  await openChartPanel(page, 'view');
   await page.getByRole('button', { name: 'Metrics', exact: true }).click();
   const sheet = page.locator('#metrics-dialog');
   const card = sheet.locator('.metrics-card').filter({ has: page.getByRole('heading', { name: 'Physical books', exact: true }) });

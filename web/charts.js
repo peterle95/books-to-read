@@ -29,8 +29,60 @@
   let selectedBook = null;
   let showProjection = true;
   const text = (tag, value) => { const element = document.createElement(tag); element.textContent = value; return element; };
+  // Same disclosure and drill-in behavior as FermentStation's BatchMenu.
+  const menu = document.querySelector('#chart-menu');
+  const menuToggle = document.querySelector('#chart-menu-toggle');
+  const menuList = document.querySelector('#chart-menu-list');
+  const menuTool = document.querySelector('#chart-menu-tool');
+  const menuBack = document.querySelector('#chart-menu-back');
+  const bookControl = document.querySelector('#chart-book-control');
+  const projectionToggle = document.querySelector('#chart-projection-toggle');
+  const forecastContent = document.querySelector('#chart-forecast');
+  const scheduleContent = document.querySelector('#chart-schedule');
+  const chartHeight = () => Math.max(360, Math.floor(document.querySelector('.tab-bar').getBoundingClientRect().top
+    - chartContainer.getBoundingClientRect().top - 8));
+  let menuView = null, lastView = null;
+  const showMenuView = (view, focus = true) => {
+    const from = menu.offsetHeight;
+    menuView = view;
+    if (view) lastView = view;
+    menuList.hidden = !!view;
+    menuTool.hidden = !view;
+    for (const panel of menu.querySelectorAll('[data-chart-panel]')) panel.hidden = panel.dataset.chartPanel !== view;
+    document.querySelector('#chart-menu-title').textContent = { book: 'Book', projection: 'Projection and legend' }[view] || '';
+    if (focus) (view ? menuBack : menu.querySelector(`[data-chart-view="${lastView}"]`))?.focus({ preventScroll: true });
+    const to = menu.offsetHeight;
+    if (from && to && from !== to && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      menu.animate([{ height: `${from}px`, overflow: 'hidden' }, { height: `${to}px`, overflow: 'hidden' }],
+        { duration: 300, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' });
+    }
+  };
+  window.closeChartMenu = () => {
+    menu.hidden = true;
+    menuToggle.setAttribute('aria-expanded', 'false');
+    showMenuView(null, false);
+  };
+  menuToggle.addEventListener('click', () => {
+    if (!menu.hidden) { window.closeChartMenu(); menuToggle.focus(); return; }
+    menu.hidden = false;
+    menuToggle.setAttribute('aria-expanded', 'true');
+    menuList.querySelector('button').focus({ preventScroll: true });
+  });
+  menu.querySelectorAll('[data-chart-view]').forEach((row) => row.addEventListener('click', () => showMenuView(row.dataset.chartView)));
+  menuBack.addEventListener('click', () => showMenuView(null));
+  document.addEventListener('pointerdown', (event) => {
+    if (!menu.hidden && !menu.contains(event.target) && !menuToggle.contains(event.target)
+      && !event.target.closest('#android-select-options')) window.closeChartMenu();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || menu.hidden || dialog.open || !document.querySelector('#android-select-options').hidden) return;
+    event.preventDefault();
+    if (menuView) showMenuView(null);
+    else { window.closeChartMenu(); menuToggle.focus({ preventScroll: true }); }
+  });
+  projectionToggle.addEventListener('change', () => { showProjection = projectionToggle.checked; window.renderCharts(); });
   let chartCount = 0;
-  // Cap the daily strip near real reading so the no-progress spike cannot squash it; the peak is labelled instead.
+  // Cap the daily strip near real reading so the no-progress spike cannot squash it.
   const dailyAxis = (data, day, audio) => {
     const past = data.filter((item) => item.date < day && item.required >= 0).map((item) => item.required);
     const current = data.find((item) => item.date >= day && item.required >= 0);
@@ -39,8 +91,7 @@
     let step = steps.find((value) => Math.ceil(reference / value) <= 4);
     for (let scale = audio ? 3600 : 10; !step; scale *= 10) step = [1, 2, 5].map((value) => value * scale).find((value) => Math.ceil(reference / value) <= 4);
     const max = Math.ceil(reference / step - 1e-9) * step;
-    const highest = data.reduce((best, item) => item.required > (best?.required ?? max) ? item : best, null);
-    return { max, ticks: Array.from({ length: max / step + 1 }, (_, index) => index * step), peak: highest };
+    return { max, ticks: Array.from({ length: max / step + 1 }, (_, index) => index * step) };
   };
   const svgElement = (tag, attributes = {}, value = '') => {
     const element = document.createElementNS('http://www.w3.org/2000/svg', tag);
@@ -110,24 +161,16 @@
     const figure = document.createElement('figure');
     figure.className = 'reading-chart';
     const width = Math.max(280, chartContainer.clientWidth), left = 54, right = width - 16;
-    let top = 42;
-    const bottom = 448;
-    const svg = svgElement('svg', { class: 'reading-chart-plot', viewBox: `0 0 ${width} 500`, role: 'img', 'aria-label': `Reading chart for ${book.title}` });
-    svg.style.cssText = 'display:block;width:100%;min-width:0;height:500px;';
+    const top = 26;
+    const height = chartHeight(), bottom = height - 54;
+    const svg = svgElement('svg', { class: 'reading-chart-plot', viewBox: `0 0 ${width} ${height}`, role: 'img', 'aria-label': `Reading chart for ${book.title}` });
+    svg.style.cssText = `display:block;width:100%;min-width:0;height:${height}px;`;
     figure.append(svg);
     chartContainer.append(figure);
     svg.append(svgElement('desc', {}, `${audio ? 'Time (top); time/day (bottom strip)' : 'Pages (top); pages/day (bottom strip)'}. Daily strip: actual daily reading before today; required pace from today, assuming no further progress, through the deadline.${showProjection ? ` ${forecast.projectionLabel}. ${forecast.rangeLabel}.` : ''}`));
-    if (showProjection) {
-      const legend = svgElement('foreignObject', { x: left, y: 24, width: width - left - 8, height: 500 });
-      const forecastLabels = document.createElementNS('http://www.w3.org/1999/xhtml', 'p');
-      forecastLabels.style.cssText = 'margin:0;color:#7c3aed;font-size:11px;font-weight:400;line-height:1.18;';
-      forecastLabels.append(forecast.projectionLabel, document.createElement('br'), forecast.rangeLabel);
-      legend.append(forecastLabels);
-      svg.append(legend);
-      const legendHeight = Math.ceil(forecastLabels.getBoundingClientRect().height);
-      legend.setAttribute('height', legendHeight);
-      top = 50 + legendHeight;
-    }
+    forecastContent.replaceChildren(text('p', forecast.projectionLabel), text('p', forecast.rangeLabel));
+    forecastContent.hidden = !showProjection;
+    scheduleContent.textContent = `${label}: ${book.title} — ${baseline ? `${baseline.startDate} to ${baseline.deadline}` : 'No baseline calculated'}`;
     const x = (date) => left + (date - start) / (end - start) * (right - left);
     // Pages/day sits in its own strip below the pages chart so the two scales never overlap.
     const stripHeight = Math.round(Math.max(64, (bottom - top) * .24)), stripTop = bottom - stripHeight, mainBottom = stripTop - 28;
@@ -159,34 +202,26 @@
       svg.append(svgElement('line', { x1: left, x2: left, y1: panelTop, y2: panelBottom, stroke: '#3a241a', 'stroke-width': 2 }),
         svgElement('line', { x1: left, x2: right, y1: panelBottom, y2: panelBottom, stroke: '#3a241a', 'stroke-width': 2 }));
     }
-    if (dailyScale.peak) {
-      const peakX = x(dailyScale.peak.date);
-      svg.append(svgElement('text', { x: Math.max(left + 4, Math.min(right - 2, peakX)), y: stripTop + 11, 'text-anchor': peakX > (left + right) / 2 ? 'end' : 'start',
-        fill: '#b56b3c', 'font-size': 10, stroke: '#fff8f0', 'stroke-width': 3, 'paint-order': 'stroke', class: 'chart-daily-peak' },
-      `↑ ${formatValue(dailyScale.peak.required)} on ${iso(dailyScale.peak.date).slice(5)}`));
-    }
     if (start <= day && day <= end) svg.append(
       svgElement('line', { x1: x(day), x2: x(day), y1: top, y2: mainBottom, stroke: '#9f3a2b', 'stroke-width': 2, 'stroke-dasharray': '6 4' }),
       svgElement('line', { x1: x(day), x2: x(day), y1: stripTop, y2: bottom, stroke: '#9f3a2b', 'stroke-width': 2, 'stroke-dasharray': '6 4' }),
       svgElement('text', { x: Math.max(left, Math.min(right - 35, x(day) - 17)), y: top - 10, fill: '#9f3a2b', 'font-size': 11 }, 'Today'));
+    const axisLabelY = y(progress.total * 5 / 8); // Between the 50% and 75% ticks, clear of their labels.
+    svg.append(svgElement('text', { x: 15, y: axisLabelY, transform: `rotate(-90 15 ${axisLabelY})`, 'text-anchor': 'middle', fill: '#6f4e37', 'font-size': 11 }, audio ? 'Time' : 'Pages'));
+    svg.append(svgElement('text', { x: 8, y: stripTop - 10, fill: '#b56b3c', 'font-size': 11, class: 'chart-daily-label' }, audio ? 'Time/day' : 'Pages/day'));
     const intervals = Math.min(4, end - start);
     for (let tick = 0; tick <= intervals; tick += 1) {
       const date = start + Math.round((end - start) * tick / intervals);
-      svg.append(svgElement('text', { x: Math.min(x(date) - 17, right - 34), y: bottom + 22, fill: '#6f4e37', 'font-size': 11, class: 'chart-date-label' }, iso(date).slice(5)));
+      svg.append(svgElement('text', { x: x(date), y: bottom + 20, 'text-anchor': tick === 0 ? 'start' : tick === intervals ? 'end' : 'middle',
+        fill: '#6f4e37', 'font-size': 11, class: 'chart-date-label' }, iso(date).slice(5)));
     }
-    for (const [index, [label, color]] of [['Plan', '#6f4e37'], ['Actual', '#3d6b4f'], ['Read / required', '#b56b3c']].entries()) {
-      svg.append(svgElement('text', { x: left + index * 60, y: 18, fill: color, 'font-size': 11 }, label));
-    }
-    const axisLabelY = y(progress.total * 5 / 8); // Between the 50% and 75% ticks, clear of their labels.
-    svg.append(svgElement('text', { x: 15, y: axisLabelY, transform: `rotate(-90 15 ${axisLabelY})`, 'text-anchor': 'middle', fill: '#6f4e37', 'font-size': 11 }, audio ? 'Time' : 'Pages'),
-      svgElement('text', { x: 8, y: stripTop - 10, fill: '#b56b3c', 'font-size': 11, class: 'chart-daily-label' }, audio ? 'Time/day' : 'Pages/day'));
-    figure.append(text('figcaption', `${label}: ${book.title} — ${baseline ? `${baseline.startDate} to ${baseline.deadline}` : 'No baseline calculated'}`));
-    if (start > scheduledStart || end < deadline) figure.append(text('p', 'Chart display is limited to ten years around today.'));
+    svg.append(svgElement('text', { x: (left + right) / 2, y: bottom + 40, 'text-anchor': 'middle', fill: '#6f4e37', 'font-size': 11, class: 'chart-days-label' }, 'Days'));
+    if (start > scheduledStart || end < deadline) scheduleContent.append(' Chart display is limited to ten years around today.');
     return figure;
   };
 
   window.renderCharts = () => {
-    const focusedControl = chartContainer.contains(document.activeElement)
+    const focusedControl = bookControl.contains(document.activeElement)
       ? document.activeElement.getAttribute('role') || document.activeElement.tagName.toLowerCase() : null;
     const bundle = readBundleData();
     const choices = [];
@@ -215,29 +250,35 @@
       }
       selector.value = selectedBook;
       selector.addEventListener('change', () => { selectedBook = selector.value; window.renderCharts(); });
-      const toggle = document.createElement('input');
-      toggle.type = 'checkbox';
-      toggle.checked = showProjection;
-      toggle.addEventListener('change', () => { showProjection = toggle.checked; window.renderCharts(); });
-      const projectionLabel = document.createElement('label');
-      projectionLabel.className = 'chart-projection-toggle';
-      projectionLabel.append(toggle, ' Show projection and estimated finish range');
       const selected = choices.find(({ book }) => book.id === selectedBook);
-      chartContainer.replaceChildren(selector, projectionLabel, chart(selected.book, selected.label, selected.sessions, selected.state, selected.baselines));
+      bookControl.replaceChildren(selector);
+      chartContainer.replaceChildren(chart(selected.book, selected.label, selected.sessions, selected.state, selected.baselines));
+      document.querySelector('#chart-book-summary').textContent = selected.book.title;
       const trigger = window.AndroidControls.select(selector);
       if (focusedControl === 'combobox') trigger.focus({ preventScroll: true });
-      if (focusedControl === 'input') toggle.focus({ preventScroll: true });
-    } else chartContainer.replaceChildren(text('p', bundle ? 'No currently reading books. Turn on All to see all books.' : 'Import a bundle to see charts.'));
+    } else {
+      chartContainer.replaceChildren(text('p', bundle ? 'No currently reading books. Turn on All in the chart menu to see all books.' : 'Import a bundle to see charts.'));
+      bookControl.replaceChildren(text('p', 'No books available in this view.'));
+      document.querySelector('#chart-book-summary').textContent = 'No book selected';
+      forecastContent.replaceChildren();
+      scheduleContent.textContent = '';
+    }
+    document.querySelector('#chart-projection-summary').textContent = showProjection ? 'On' : 'Off';
     if (dialog.open) renderMetrics();
   };
   all.addEventListener('click', () => { all.setAttribute('aria-pressed', String(all.getAttribute('aria-pressed') !== 'true')); window.renderCharts(); });
-  let chartWidth = 0;
-  new ResizeObserver(() => {
-    if (chartContainer.clientWidth > 0 && chartContainer.clientWidth !== chartWidth) {
-      chartWidth = chartContainer.clientWidth;
+  let chartSize = '';
+  const resizeCharts = () => {
+    const size = `${chartContainer.clientWidth}:${chartHeight()}`;
+    if (chartContainer.clientWidth > 0 && size !== chartSize) {
+      chartSize = size;
       window.renderCharts();
     }
-  }).observe(chartContainer);
+  };
+  const chartObserver = new ResizeObserver(resizeCharts);
+  chartObserver.observe(chartContainer);
+  chartObserver.observe(document.querySelector('.tab-bar'));
+  window.addEventListener('resize', resizeCharts);
 
   const table = (name, rows, headers = ['Metric', 'Value']) => {
     const result = document.createElement('table'); result.setAttribute('aria-label', name);
@@ -323,7 +364,8 @@
     }
     content.append(table(detail, rows, ['Area', 'Metric', 'Value', 'Details']));
   };
-  document.querySelector('#metrics-open').addEventListener('click', () => { nextMetrics = false; renderMetrics(''); dialog.showModal(); });
+  document.querySelector('#metrics-open').addEventListener('click', () => { window.closeChartMenu(); nextMetrics = false; renderMetrics(''); dialog.showModal(); });
+  dialog.addEventListener('close', () => menuToggle.focus({ preventScroll: true }));
   close.addEventListener('click', () => dialog.close());
   window.renderCharts();
 })();

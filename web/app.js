@@ -44,10 +44,12 @@ function showScreen(name) {
     if (tab.dataset.screen === name) tab.setAttribute('aria-current', 'page');
     else tab.removeAttribute('aria-current');
   }
-  for (const button of document.querySelectorAll('.header-actions button')) button.setAttribute('aria-expanded', String(name === 'settings'));
+  document.querySelector('#open-settings').setAttribute('aria-expanded', String(name === 'settings'));
+  document.querySelector('#chart-menu-anchor').hidden = name !== 'charts';
+  if (name !== 'charts') window.closeChartMenu?.();
 }
 tabs.forEach((tab) => tab.addEventListener('click', () => showScreen(tab.dataset.screen)));
-for (const button of document.querySelectorAll('.header-actions button')) button.addEventListener('click', () => showScreen('settings'));
+document.querySelector('#open-settings').addEventListener('click', () => showScreen('settings'));
 document.querySelector('#settings-done').addEventListener('click', () => showScreen(previousScreen));
 
 async function showSourceStatus() {
