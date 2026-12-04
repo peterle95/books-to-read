@@ -131,6 +131,9 @@ body:has(#screen-charts:not([hidden])), main:has(#screen-charts:not([hidden])) {
 #charts-all[aria-pressed="false"] { background: #475569; border-color: #334155; color: #fff8f0; }
 #charts-all[aria-pressed="true"] { background: #3b6a50; border-color: #315742; color: #fff8f0; }
 #metrics-open { background: #f7ede2; border-color: #d6baa1; color: #3a241a; }
+.chart-panel-control { cursor: pointer; }
+.chart-panel-control:focus { outline: none; }
+.chart-panel-control:focus-visible { outline: none; stroke: #6f4e37; stroke-width: 2; }
 .chart-projection-toggle { display: flex; align-items: center; gap: .25rem; min-height: 2.75rem; margin: 0; }
 #chart-book-control select, #chart-book-control .android-select-trigger { min-height: 3rem; height: 3rem; margin: 0; }
 #charts figure { margin: 0; }

@@ -46,7 +46,8 @@ function showScreen(name) {
   }
   document.querySelector('#open-settings').setAttribute('aria-expanded', String(name === 'settings'));
   document.querySelector('#chart-menu-anchor').hidden = name !== 'charts';
-  if (name !== 'charts') window.closeChartMenu?.();
+  if (name !== 'charts') { window.closeChartMenu?.(); window.resetChartExpansion?.(); }
+  else window.renderCharts?.();
 }
 tabs.forEach((tab) => tab.addEventListener('click', () => showScreen(tab.dataset.screen)));
 document.querySelector('#open-settings').addEventListener('click', () => showScreen('settings'));

@@ -27,6 +27,11 @@
   handle.addEventListener('pointerup', endDrag);
   handle.addEventListener('pointercancel', endDrag);
   let selectedBook = null;
+  let expandedPlot = null, chartFrame = 0;
+  window.resetChartExpansion = () => {
+    expandedPlot = null;
+    cancelAnimationFrame(chartFrame);
+  };
   let showProjection = true;
   const text = (tag, value) => { const element = document.createElement(tag); element.textContent = value; return element; };
   // Same disclosure and drill-in behavior as FermentStation's BatchMenu.
@@ -83,10 +88,11 @@
   projectionToggle.addEventListener('change', () => { showProjection = projectionToggle.checked; window.renderCharts(); });
   let chartCount = 0;
   // Cap the daily strip near real reading so the no-progress spike cannot squash it.
-  const dailyAxis = (data, day, audio) => {
+  const dailyAxis = (data, day, audio, full = false) => {
     const past = data.filter((item) => item.date < day && item.required >= 0).map((item) => item.required);
     const current = data.find((item) => item.date >= day && item.required >= 0);
-    const reference = Math.max(1, ...past, current ? 2 * current.required : 0);
+    const reference = full ? Math.max(1, ...data.map((item) => item.required))
+      : Math.max(1, ...past, current ? 2 * current.required : 0);
     const steps = audio ? [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600] : [1, 2, 5];
     let step = steps.find((value) => Math.ceil(reference / value) <= 4);
     for (let scale = audio ? 3600 : 10; !step; scale *= 10) step = [1, 2, 5].map((value) => value * scale).find((value) => Math.ceil(reference / value) <= 4);
@@ -160,10 +166,11 @@
     }
     const figure = document.createElement('figure');
     figure.className = 'reading-chart';
-    const width = Math.max(280, chartContainer.clientWidth), left = 54, right = width - 16;
+    const width = Math.max(280, chartContainer.clientWidth), left = 54, right = width - 12;
     const top = 26;
-    const height = chartHeight(), bottom = height - 54;
-    const svg = svgElement('svg', { class: 'reading-chart-plot', viewBox: `0 0 ${width} ${height}`, role: 'img', 'aria-label': `Reading chart for ${book.title}` });
+    // No axis-title row below the dates, so the plot reclaims that space.
+    const height = chartHeight(), bottom = height - 34;
+    const svg = svgElement('svg', { class: 'reading-chart-plot', viewBox: `0 0 ${width} ${height}`, role: 'group', 'aria-label': `Reading chart for ${book.title}` });
     svg.style.cssText = `display:block;width:100%;min-width:0;height:${height}px;`;
     figure.append(svg);
     chartContainer.append(figure);
@@ -172,55 +179,105 @@
     forecastContent.hidden = !showProjection;
     scheduleContent.textContent = `${label}: ${book.title} — ${baseline ? `${baseline.startDate} to ${baseline.deadline}` : 'No baseline calculated'}`;
     const x = (date) => left + (date - start) / (end - start) * (right - left);
-    // Pages/day sits in its own strip below the pages chart so the two scales never overlap.
-    const stripHeight = Math.round(Math.max(64, (bottom - top) * .24)), stripTop = bottom - stripHeight, mainBottom = stripTop - 28;
-    const dailyScale = dailyAxis(data, day, audio);
-    const y = (value) => mainBottom - value / Math.max(1, progress.total) * (mainBottom - top);
-    const yDaily = (value) => bottom - value / dailyScale.max * stripHeight;
-    const formatValue = (value) => audio ? window.formatReadingTime(value) : String(value);
-    for (let step = 0; step <= 4; step += 1) {
-      const value = progress.total * step / 4;
-      svg.append(svgElement('line', { x1: left, x2: right, y1: y(value), y2: y(value), stroke: '#d6baa1' }),
-        svgElement('text', { x: 8, y: y(value) + 4, fill: '#6f4e37', 'font-size': 11, class: 'chart-left-tick' }, formatValue(Math.ceil(value - 1e-9))));
-    }
-    for (const value of dailyScale.ticks) {
-      svg.append(svgElement('line', { x1: left, x2: right, y1: yDaily(value), y2: yDaily(value), stroke: '#d6baa1' }),
-        svgElement('text', { x: 8, y: yDaily(value) + 4, fill: '#b56b3c', 'font-size': 11, class: 'chart-daily-tick' }, formatValue(value)));
-    }
-    const points = (key, values = data, scale = y) => values.filter((item) => item[key] >= 0).map((item) => `${x(item.date)},${scale(item[key])}`).join(' ');
-    const band = data.filter((item) => item.lower >= 0 && item.upper >= 0);
-    if (showProjection && band.length) svg.append(svgElement('polygon', { points: `${points('upper', band)} ${points('lower', [...band].reverse())}`, fill: '#7c3aed', opacity: .19 }));
+    const plot = svgElement('g', { role: 'img', 'aria-label': `Reading chart for ${book.title}` });
+    const description = svg.querySelector('desc');
+    svg.append(plot);
+    const controls = ['main', 'daily'].map((panel, index) => {
+      const control = svgElement('rect', { class: 'chart-panel-control', x: 2, width: width - 4,
+        fill: 'transparent', role: 'button', tabindex: 0,
+        'aria-label': index ? (audio ? 'Time per day chart' : 'Pages per day chart') : (audio ? 'Time chart' : 'Pages chart') });
+      control.append(svgElement('title', {}, 'Click to expand; click again to restore the default view.'));
+      control.addEventListener('click', () => expand(panel));
+      control.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); if (!event.repeat) expand(panel); }
+      });
+      svg.append(control);
+      return control;
+    });
+    const cappedAxis = dailyAxis(data, day, audio), fullAxis = dailyAxis(data, day, audio, true);
+    const defaultHeight = Math.round(Math.max(64, (bottom - top) * .24));
+    const targetHeight = () => expandedPlot ? (bottom - top - 28) * (expandedPlot === 'daily' ? .8 : .2) : defaultHeight;
+    const targetAxis = () => expandedPlot === 'daily' ? fullAxis : cappedAxis;
+    let displayedHeight = targetHeight(), displayedMax = targetAxis().max;
     const clipId = `chart-daily-clip-${++chartCount}`;
-    const clip = svgElement('clipPath', { id: clipId });
-    clip.append(svgElement('rect', { x: left, y: stripTop - 1, width: right - left, height: stripHeight + 1 }));
-    svg.append(clip);
-    for (const [key, color, scale] of [['planned', '#6f4e37'], ['actual', '#3d6b4f'], ['required', '#b56b3c', yDaily], ...(showProjection ? [['projection', '#7c3aed']] : [])]) {
-      svg.append(svgElement('polyline', { points: points(key, data, scale), fill: 'none', stroke: color, 'stroke-width': key === 'planned' ? 3 : 2,
-        ...(key === 'projection' ? { 'stroke-dasharray': '4 4' } : key === 'required' ? { 'stroke-dasharray': '7 5', 'clip-path': `url(#${clipId})` } : {}) }));
-    }
-    for (const [panelTop, panelBottom] of [[top, mainBottom], [stripTop, bottom]]) {
-      svg.append(svgElement('line', { x1: left, x2: left, y1: panelTop, y2: panelBottom, stroke: '#3a241a', 'stroke-width': 2 }),
-        svgElement('line', { x1: left, x2: right, y1: panelBottom, y2: panelBottom, stroke: '#3a241a', 'stroke-width': 2 }));
-    }
-    if (start <= day && day <= end) svg.append(
-      svgElement('line', { x1: x(day), x2: x(day), y1: top, y2: mainBottom, stroke: '#9f3a2b', 'stroke-width': 2, 'stroke-dasharray': '6 4' }),
-      svgElement('line', { x1: x(day), x2: x(day), y1: stripTop, y2: bottom, stroke: '#9f3a2b', 'stroke-width': 2, 'stroke-dasharray': '6 4' }),
-      svgElement('text', { x: Math.max(left, Math.min(right - 35, x(day) - 17)), y: top - 10, fill: '#9f3a2b', 'font-size': 11 }, 'Today'));
-    const axisLabelY = y(progress.total * 5 / 8); // Between the 50% and 75% ticks, clear of their labels.
-    svg.append(svgElement('text', { x: 15, y: axisLabelY, transform: `rotate(-90 15 ${axisLabelY})`, 'text-anchor': 'middle', fill: '#6f4e37', 'font-size': 11 }, audio ? 'Time' : 'Pages'));
-    svg.append(svgElement('text', { x: 8, y: stripTop - 10, fill: '#b56b3c', 'font-size': 11, class: 'chart-daily-label' }, audio ? 'Time/day' : 'Pages/day'));
-    const intervals = Math.min(4, end - start);
-    for (let tick = 0; tick <= intervals; tick += 1) {
-      const date = start + Math.round((end - start) * tick / intervals);
-      svg.append(svgElement('text', { x: x(date), y: bottom + 20, 'text-anchor': tick === 0 ? 'start' : tick === intervals ? 'end' : 'middle',
-        fill: '#6f4e37', 'font-size': 11, class: 'chart-date-label' }, iso(date).slice(5)));
-    }
-    svg.append(svgElement('text', { x: (left + right) / 2, y: bottom + 40, 'text-anchor': 'middle', fill: '#6f4e37', 'font-size': 11, class: 'chart-days-label' }, 'Days'));
+    // Redraw geometry rather than stretching text and stroke widths with the panels.
+    const draw = (stripHeight, max) => {
+      displayedHeight = stripHeight;
+      displayedMax = max;
+      plot.replaceChildren(description);
+      // Pages/day has a separate scale below the pages panel.
+      const stripTop = bottom - stripHeight, mainBottom = stripTop - 28;
+      const axis = targetAxis();
+      const dailyScale = { max, ticks: axis.ticks.map((value) => value / axis.max * max) };
+      controls.forEach((control, index) => {
+        control.setAttribute('y', index ? stripTop - 20 : 2);
+        control.setAttribute('height', index ? bottom + 28 - (stripTop - 20) : mainBottom + 6);
+        control.setAttribute('aria-pressed', String(expandedPlot === (index ? 'daily' : 'main')));
+      });
+      const y = (value) => mainBottom - value / Math.max(1, progress.total) * (mainBottom - top);
+      const yDaily = (value) => bottom - value / dailyScale.max * stripHeight;
+      const formatValue = (value) => audio ? window.formatReadingTime(value) : String(value);
+      for (let step = 0; step <= 4; step += 1) {
+        const value = progress.total * step / 4;
+        plot.append(svgElement('line', { x1: left, x2: right, y1: y(value), y2: y(value), stroke: '#d6baa1' }),
+          svgElement('text', { x: 8, y: y(value) + 4, fill: '#6f4e37', 'font-size': 11, class: 'chart-left-tick' }, formatValue(Math.ceil(value - 1e-9))));
+      }
+      for (const value of dailyScale.ticks) {
+        plot.append(svgElement('line', { x1: left, x2: right, y1: yDaily(value), y2: yDaily(value), stroke: '#d6baa1' }),
+          svgElement('text', { x: 8, y: yDaily(value) + 4, fill: '#b56b3c', 'font-size': 11, class: 'chart-daily-tick' }, formatValue(Math.round(value))));
+      }
+      const points = (key, values = data, scale = y) => values.filter((item) => item[key] >= 0).map((item) => `${x(item.date)},${scale(item[key])}`).join(' ');
+      const band = data.filter((item) => item.lower >= 0 && item.upper >= 0);
+      if (showProjection && band.length) plot.append(svgElement('polygon', { points: `${points('upper', band)} ${points('lower', [...band].reverse())}`, fill: '#7c3aed', opacity: .19 }));
+      const clip = svgElement('clipPath', { id: clipId });
+      clip.append(svgElement('rect', { x: left, y: stripTop - 1, width: right - left, height: stripHeight + 1 }));
+      plot.append(clip);
+      for (const [key, color, scale] of [['planned', '#6f4e37'], ['actual', '#3d6b4f'], ['required', '#b56b3c', yDaily], ...(showProjection ? [['projection', '#7c3aed']] : [])]) {
+        plot.append(svgElement('polyline', { points: points(key, data, scale), fill: 'none', stroke: color, 'stroke-width': key === 'planned' ? 3 : 2,
+          ...(key === 'projection' ? { 'stroke-dasharray': '4 4' } : key === 'required' ? { 'stroke-dasharray': '7 5', 'clip-path': `url(#${clipId})` } : {}) }));
+      }
+      for (const [panelTop, panelBottom] of [[top, mainBottom], [stripTop, bottom]]) {
+        plot.append(svgElement('line', { x1: left, x2: left, y1: panelTop, y2: panelBottom, stroke: '#3a241a', 'stroke-width': 2 }),
+          svgElement('line', { x1: left, x2: right, y1: panelBottom, y2: panelBottom, stroke: '#3a241a', 'stroke-width': 2 }));
+      }
+      if (start <= day && day <= end) plot.append(
+        svgElement('line', { x1: x(day), x2: x(day), y1: top, y2: mainBottom, stroke: '#9f3a2b', 'stroke-width': 2, 'stroke-dasharray': '6 4' }),
+        svgElement('line', { x1: x(day), x2: x(day), y1: stripTop, y2: bottom, stroke: '#9f3a2b', 'stroke-width': 2, 'stroke-dasharray': '6 4' }),
+        svgElement('text', { x: Math.max(left, Math.min(right - 35, x(day) - 17)), y: top - 10, fill: '#9f3a2b', 'font-size': 11 }, 'Today'));
+      const axisLabelY = y(progress.total * 5 / 8); // Between the 50% and 75% ticks, clear of their labels.
+      plot.append(svgElement('text', { ...(mainBottom - top < 160 ? { x: 8, y: top - 10 }
+        : { x: 15, y: axisLabelY, transform: `rotate(-90 15 ${axisLabelY})`, 'text-anchor': 'middle' }),
+        fill: '#6f4e37', 'font-size': 11 }, audio ? 'Time' : 'Pages'));
+      plot.append(svgElement('text', { x: 8, y: stripTop - 10, fill: '#b56b3c', 'font-size': 11, class: 'chart-daily-label' }, audio ? 'Time/day' : 'Pages/day'));
+      const intervals = Math.min(4, end - start);
+      for (let tick = 0; tick <= intervals; tick += 1) {
+        const date = start + Math.round((end - start) * tick / intervals);
+        plot.append(svgElement('text', { x: x(date), y: bottom + 20, 'text-anchor': tick === 0 ? 'start' : tick === intervals ? 'end' : 'middle',
+          fill: '#6f4e37', 'font-size': 11, class: 'chart-date-label' }, iso(date).slice(5)));
+      }
+    };
+    const expand = (panel) => {
+      cancelAnimationFrame(chartFrame);
+      expandedPlot = expandedPlot === panel ? null : panel;
+      const fromHeight = displayedHeight, fromMax = displayedMax;
+      const toHeight = targetHeight(), toMax = targetAxis().max;
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) { draw(toHeight, toMax); return; }
+      const began = performance.now();
+      const frame = (now) => {
+        const progress = Math.min(1, (now - began) / 350);
+        const eased = 1 - (1 - progress) ** 3;
+        draw(fromHeight + (toHeight - fromHeight) * eased, fromMax + (toMax - fromMax) * eased);
+        if (progress < 1) chartFrame = requestAnimationFrame(frame);
+      };
+      chartFrame = requestAnimationFrame(frame);
+    };
+    draw(displayedHeight, displayedMax);
     if (start > scheduledStart || end < deadline) scheduleContent.append(' Chart display is limited to ten years around today.');
     return figure;
   };
 
   window.renderCharts = () => {
+    cancelAnimationFrame(chartFrame);
     const focusedControl = bookControl.contains(document.activeElement)
       ? document.activeElement.getAttribute('role') || document.activeElement.tagName.toLowerCase() : null;
     const bundle = readBundleData();
@@ -238,7 +295,10 @@
         }
       }
     }
-    if (!choices.some(({ book }) => book.id === selectedBook)) selectedBook = choices[0]?.book.id ?? null;
+    if (!choices.some(({ book }) => book.id === selectedBook)) {
+      selectedBook = choices[0]?.book.id ?? null;
+      window.resetChartExpansion();
+    }
     if (choices.length) {
       const selector = document.createElement('select');
       selector.setAttribute('aria-label', 'Book');
@@ -249,7 +309,7 @@
         selector.append(option);
       }
       selector.value = selectedBook;
-      selector.addEventListener('change', () => { selectedBook = selector.value; window.renderCharts(); });
+      selector.addEventListener('change', () => { selectedBook = selector.value; window.resetChartExpansion(); window.renderCharts(); });
       const selected = choices.find(({ book }) => book.id === selectedBook);
       bookControl.replaceChildren(selector);
       chartContainer.replaceChildren(chart(selected.book, selected.label, selected.sessions, selected.state, selected.baselines));

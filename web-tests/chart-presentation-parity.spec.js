@@ -111,10 +111,10 @@ test('charts fill available height with labelled axes while controls stay in the
       top: Number(line.getAttribute('y1')), bottom: Number(line.getAttribute('y2')) })));
     expect(mainToday.top).toBe(26);
     expect(stripToday.top).toBeGreaterThan(mainToday.bottom);
-    expect(stripToday.bottom).toBe(await svg.evaluate((element) => element.viewBox.baseVal.height - 54));
+    expect(stripToday.bottom).toBe(await svg.evaluate((element) => element.viewBox.baseVal.height - 34));
     await expect(svg.locator('.chart-right-tick')).toHaveCount(0);
     await expect(svg.locator('.chart-date-label')).toHaveCount(5);
-    await expect(svg.locator('.chart-days-label')).toHaveText('Days');
+    await expect(svg.locator('text').filter({ hasText: /^Days$/ })).toHaveCount(0);
     await expect(svg.locator('.chart-daily-peak, foreignObject')).toHaveCount(0);
   }
   await openChartPanel(page, 'book');
@@ -129,6 +129,75 @@ test('charts fill available height with labelled axes while controls stay in the
   await expect(svg.locator('foreignObject')).toHaveCount(0);
   await expect(svg.locator('polyline')).toHaveCount(3);
   await expect.poll(async () => svg.evaluate((element) => Math.round(document.querySelector('.tab-bar').getBoundingClientRect().top - element.getBoundingClientRect().bottom))).toBe(8);
+});
+
+test('chart panels expand, reveal full daily range and reset without changing storage', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const before = await importFixture(page);
+  await page.getByRole('button', { name: 'Charts', exact: true }).click();
+  const svg = page.locator('#charts svg');
+  const daily = page.getByRole('button', { name: 'Pages per day chart', exact: true });
+  const main = page.getByRole('button', { name: 'Pages chart', exact: true });
+  const geometry = () => svg.evaluate((element) => {
+    const lines = [...element.querySelectorAll('line[stroke="#9f3a2b"]')];
+    return lines.map((line) => Number(line.getAttribute('y2')) - Number(line.getAttribute('y1')));
+  });
+  const original = await geometry();
+  const ratio = async () => { const [upper, lower] = await geometry(); return lower / (upper + lower); };
+  await daily.click();
+  await expect(daily).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(ratio).toBeCloseTo(.8, 3);
+  await expect(svg.locator('.chart-daily-tick').last()).toHaveText('80');
+  await page.screenshot({ path: testInfo.outputPath('daily-expanded.png') });
+  // Every daily point is now within the clip, including the deadline spike.
+  expect(await svg.evaluate((element) => {
+    const clip = element.querySelector('clipPath rect');
+    const top = Number(clip.getAttribute('y'));
+    const bottom = top + Number(clip.getAttribute('height'));
+    return [...element.querySelector('polyline[stroke="#b56b3c"]').points]
+      .every(({ y }) => y >= top && y <= bottom);
+  })).toBe(true);
+  await main.click();
+  await expect.poll(ratio).toBeCloseTo(.2, 3);
+  await page.screenshot({ path: testInfo.outputPath('pages-expanded.png') });
+  await main.press('Enter');
+  await expect.poll(geometry).toEqual(original);
+  await expect(main).toBeFocused();
+  await daily.press('Space');
+  await expect.poll(ratio).toBeCloseTo(.8, 3);
+  await daily.press('Space');
+  await expect.poll(geometry).toEqual(original);
+
+  // Sample an actual intermediate frame, then reverse during motion.
+  const halfway = await daily.evaluate(async (control) => {
+    control.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const lines = [...control.ownerSVGElement.querySelectorAll('line[stroke="#9f3a2b"]')];
+    const heights = lines.map((line) => Number(line.getAttribute('y2')) - Number(line.getAttribute('y1')));
+    control.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    return heights[1] / (heights[0] + heights[1]);
+  });
+  expect(halfway).toBeGreaterThan(original[1] / (original[0] + original[1]));
+  expect(halfway).toBeLessThan(.8);
+  await expect.poll(geometry).toEqual(original);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await daily.click();
+  expect(await ratio()).toBeCloseTo(.8, 3);
+  await page.getByRole('button', { name: 'Books', exact: true }).click();
+  await page.getByRole('button', { name: 'Charts', exact: true }).click();
+  await expect.poll(geometry).toEqual(original);
+  await daily.click();
+  await openChartPanel(page, 'book');
+  await page.getByRole('combobox', { name: 'Book', exact: true }).click();
+  await page.getByRole('option', { name: 'Audiobooks - 1. Audio', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect.poll(geometry).toEqual(original);
+  await page.getByRole('button', { name: 'Time per day chart', exact: true }).click();
+  expect(await ratio()).toBeCloseTo(.8, 3);
+  await page.setViewportSize({ width: 320, height: 700 });
+  await expect.poll(ratio).toBeCloseTo(.8, 3);
+  expect(await page.evaluate(() => localStorage.getItem('reading-plan-bundle-v1'))).toBe(before);
 });
 
 // Same synthetic four-book/five-session state used by the settled Android/web screenshots.
