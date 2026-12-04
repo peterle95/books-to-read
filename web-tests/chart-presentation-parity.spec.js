@@ -1,6 +1,6 @@
 const { test, expect } = require('@playwright/test');
 const { createHash } = require('node:crypto');
-const { openChartPanel } = require('./chart-menu-helpers');
+const { openChartPanel, chooseChartBook, toggleChartAll } = require('./chart-menu-helpers');
 
 const date = (offset) => {
   const now = new Date();
@@ -45,8 +45,10 @@ test('chart menu matches toggle motion and dismisses one level at a time', async
   await page.screenshot({ path: testInfo.outputPath('charts-clean.png') });
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.getByRole('button', { name: 'All', exact: true })).toBeVisible();
+  // All lives in the Book panel; the main list keeps a single, larger Metrics action.
+  await expect(page.locator('#charts-all')).toBeHidden();
   await expect(page.getByRole('button', { name: 'Metrics', exact: true })).toBeVisible();
+  expect(await page.locator('#metrics-open').evaluate((button) => button.offsetHeight)).toBeGreaterThanOrEqual(56);
   await expect(menu.locator('[data-chart-view="view"]')).toHaveCount(0);
   await expect(toggle).toHaveCSS('background-color', 'rgb(255, 255, 255)');
   await expect(page.locator('.chart-menu-icon')).toHaveCSS('transition-duration', '0.8s');
@@ -60,9 +62,9 @@ test('chart menu matches toggle motion and dismisses one level at a time', async
   expect(rect.y - anchor.y - anchor.height).toBe(8);
   await page.screenshot({ path: testInfo.outputPath('charts-menu.png') });
   await page.locator('[data-chart-view="book"]').click();
-  await page.getByRole('combobox', { name: 'Book', exact: true }).click();
-  await page.keyboard.press('Escape');
   await expect(page.locator('[data-chart-panel="book"]')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Reading Now', exact: true })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('charts-book-list.png') });
   await page.keyboard.press('Escape');
   await expect(page.locator('[data-chart-view="book"]')).toBeFocused();
   await page.keyboard.press('Escape');
@@ -117,10 +119,9 @@ test('charts fill available height with labelled axes while controls stay in the
     await expect(svg.locator('text').filter({ hasText: /^Days$/ })).toHaveCount(0);
     await expect(svg.locator('.chart-daily-peak, foreignObject')).toHaveCount(0);
   }
-  await openChartPanel(page, 'book');
-  await page.getByRole('combobox', { name: 'Book', exact: true }).click();
-  await page.getByRole('option', { name: 'Audiobooks - 1. Audio', exact: true }).click();
-  await expect(page.getByRole('combobox', { name: 'Book', exact: true })).toBeFocused();
+  await chooseChartBook(page, 'Audiobooks', '1. Audio');
+  await expect(page.locator('#chart-menu')).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Chart menu', exact: true })).toBeFocused();
   await expect(svg.locator('text').filter({ hasText: /^Time$/ })).toHaveCount(1);
   await expect(svg.locator('text').filter({ hasText: /^Time\/day$/ })).toHaveCount(1);
   await expect(svg.locator('.chart-left-tick')).toHaveText(['0:00:00', '0:15:01', '0:30:01', '0:45:01', '1:00:01']);
@@ -187,11 +188,7 @@ test('chart panels expand, reveal full daily range and reset without changing st
   await page.getByRole('button', { name: 'Charts', exact: true }).click();
   await expect.poll(geometry).toEqual(original);
   await daily.click();
-  await openChartPanel(page, 'book');
-  await page.getByRole('combobox', { name: 'Book', exact: true }).click();
-  await page.getByRole('option', { name: 'Audiobooks - 1. Audio', exact: true }).click();
-  await page.keyboard.press('Escape');
-  await page.keyboard.press('Escape');
+  await chooseChartBook(page, 'Audiobooks', '1. Audio');
   await expect.poll(geometry).toEqual(original);
   await page.getByRole('button', { name: 'Time per day chart', exact: true }).click();
   expect(await ratio()).toBeCloseTo(.8, 3);
@@ -245,8 +242,7 @@ test('settled screenshot fixture carries Actual through plot end with native pag
   const projection = page.getByRole('checkbox', { name: 'Show projection and estimated finish range' });
   for (const all of [false, true]) {
     if (all) {
-      await openChartPanel(page, 'view');
-      await page.getByRole('button', { name: 'All', exact: true }).click();
+      await toggleChartAll(page);
     }
     await openChartPanel(page, 'projection');
     for (const visible of [true, false]) {
@@ -268,8 +264,7 @@ test('settled screenshot fixture carries Actual through plot end with native pag
     }
   }
   await openChartPanel(page, 'book');
-  await page.getByRole('combobox', { name: 'Book', exact: true }).click();
-  await page.getByRole('option', { name: /Synthetic audio - seconds history/ }).click();
+  await page.locator('#chart-book-control').getByRole('button', { name: /seconds history/ }).click();
   const ends = await svg.locator('polyline').evaluateAll((lines) => lines.slice(0, 2).map((line) => ({
     x: line.points.getItem(line.points.numberOfItems - 1).x, count: line.points.numberOfItems,
   })));
@@ -277,18 +272,14 @@ test('settled screenshot fixture carries Actual through plot end with native pag
   expect(await storage()).toEqual(original);
 });
 
-test('Summary metrics always shows every optional row without rewriting imported false options', async ({ page }) => {
+test('Metrics tabs show every format without rewriting imported false options', async ({ page }) => {
   const original = await importFixture(page);
   await page.getByRole('button', { name: 'Charts', exact: true }).click();
-  await openChartPanel(page, 'view');
-  await page.getByRole('button', { name: 'Metrics', exact: true }).click();
-  await page.getByRole('button', { name: 'Summary metrics', exact: true }).click();
-  const table = page.getByRole('table', { name: 'Summary metrics', exact: true });
-  await expect(table.locator('caption')).toHaveCount(0);
-  await expect(table.locator('tbody tr')).toHaveCount(10);
-  for (const label of ['Physical book count', 'Digital book count', 'Audiobook count', 'Physical page share', 'Digital page share',
-    'Physical average pages/book', 'Digital average pages/book', 'Audiobook average duration', 'Reading period', 'Pace driver']) {
-    await expect(table.getByRole('cell', { name: label, exact: true })).toBeVisible();
+  const panel = page.locator('#metrics-panel');
+  await expect(panel.locator('.metrics-format')).toHaveCount(3);
+  for (const tab of ['Books', 'Timeline', 'Overview']) {
+    await panel.getByRole('tab', { name: tab }).click();
+    await expect(panel.getByRole('tab', { name: tab })).toHaveAttribute('aria-selected', 'true');
   }
   expect(await page.evaluate(() => localStorage.getItem('reading-plan-bundle-v1'))).toBe(original);
 });

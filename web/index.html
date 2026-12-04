@@ -23,13 +23,16 @@
         <div id="chart-menu" role="group" aria-label="Chart controls" hidden>
           <div id="chart-menu-list">
             <h2>Charts</h2>
-            <div class="chart-menu-actions"><button id="charts-all" type="button" aria-pressed="false">All</button><button id="metrics-open" type="button">Metrics</button></div>
+            <div class="chart-menu-actions"><button id="metrics-open" type="button">Metrics</button></div>
             <button type="button" class="chart-menu-row" data-chart-view="book"><span>Book<small id="chart-book-summary">No book selected</small></span><span aria-hidden="true">›</span></button>
             <button type="button" class="chart-menu-row" data-chart-view="projection"><span>Projection and legend<small id="chart-projection-summary">On</small></span><span aria-hidden="true">›</span></button>
           </div>
           <div id="chart-menu-tool" hidden>
             <div class="chart-menu-tool-head"><button id="chart-menu-back" type="button" aria-label="Back to chart menu">← Menu</button><h3 id="chart-menu-title"></h3></div>
-            <div data-chart-panel="book" id="chart-book-control" hidden></div>
+            <div data-chart-panel="book" hidden>
+              <button id="charts-all" type="button" data-show="reading">Reading Now</button>
+              <div id="chart-book-control"></div>
+            </div>
             <div data-chart-panel="projection" hidden>
               <label class="chart-projection-toggle"><input id="chart-projection-toggle" type="checkbox" checked> Show projection and estimated finish range</label>
               <div class="chart-legend"><span>Plan</span><span>Actual</span><span>Read / required</span></div>
@@ -281,8 +284,12 @@
     <section aria-label="Reading charts">
       <div id="charts"></div>
     </section>
+    <aside id="metrics-panel" aria-label="Reading metrics panel">
+      <h2>Metrics</h2>
+      <div id="metrics-panel-content"></div>
+    </aside>
     <dialog id="metrics-dialog" aria-label="Reading metrics">
-      <div class="metrics-heading"><h2>Metrics</h2><button id="metrics-close" type="button">Close</button></div>
+      <div class="metrics-heading"><button id="metrics-close" type="button" aria-label="Back to charts">← Charts</button><h2>Metrics</h2></div>
       <div id="metrics-content"></div>
     </dialog>
     </div>

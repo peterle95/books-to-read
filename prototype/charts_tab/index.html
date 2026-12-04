@@ -1,0 +1,522 @@
+<!doctype html>
+<!-- Throwaway prototype. Question: how should Metrics look, and where should it live next to the charts?
+     Below 700px wide the Metrics button stays in the chart menu; at 700px and up the charts sit on the left
+     and Metrics is a fixed panel on the right. The same markup renders every frame; a container query at
+     700px switches the layout, so the Foldable frame shows the breakpoint for real.
+     Three variants (?variant=A|B|C), frames via ?view=phone|fold|desktop|all. In-memory data, not wired to the app. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Charts metrics prototype</title>
+<style>
+  :root{
+    --bg:#f1e4d4;--surface:#fff8f0;--soft:#f7ecdf;--line:#dcc3aa;--ink:#3a241a;--muted:#7a5d4c;
+    --accent:#b56b3c;--accent-d:#8a4a24;--green:#3d6b4f;--green-s:#e3efe6;--danger:#a3392a;--danger-s:#f8e1dc;
+    --track:#ead6c2;--slate:#475569;--page:#e4ded7;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--page);color:#222;font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  /* ---------- prototype chrome (not part of the design) ---------- */
+  .proto-top{display:flex;flex-wrap:wrap;gap:10px 20px;align-items:center;justify-content:space-between;padding:12px 16px;background:#1f1f1f;color:#eee}
+  .proto-top strong{font-size:15px}
+  .proto-top span{color:#aaa;margin-left:8px}
+  .viewtoggle{display:flex;flex-wrap:wrap;gap:4px;background:#333;border-radius:999px;padding:3px}
+  .viewtoggle button{border:0;background:transparent;color:#ddd;border-radius:999px;padding:6px 14px;font:inherit;cursor:pointer}
+  .viewtoggle [aria-pressed=true]{background:#fff;color:#111}
+  .proto-desc{max-width:1100px;margin:14px auto 0;padding:0 16px;color:#333}
+  .proto-desc b{font-size:15px}
+  .proto-desc ul{margin:6px 0 0;padding-left:18px}
+  #stage{display:flex;flex-wrap:wrap;gap:24px;justify-content:center;align-items:flex-start;padding:18px 16px 110px}
+  .dwrap{display:flex;flex-direction:column;gap:6px;align-items:center}
+  .dlabel{font-size:12px;color:#555;letter-spacing:.04em;text-transform:uppercase}
+  .dbox{position:relative}
+  .device{position:absolute;top:0;left:0;transform-origin:top left;background:#151515;box-shadow:0 14px 40px #0003}
+  .device.phone{width:410px;padding:10px;border-radius:40px}
+  .device.phone .app{border-radius:30px}
+  .device.fold{width:860px;padding:10px;border-radius:26px}
+  .device.fold .app{border-radius:16px}
+  .device.desktop{width:1282px;border-radius:12px;padding:0 1px 1px}
+  .device.desktop .browserbar{height:40px;display:flex;align-items:center;gap:7px;padding:0 14px}
+  .device.desktop .browserbar i{width:11px;height:11px;border-radius:50%;background:#555}
+  .device.desktop .browserbar span{margin-left:16px;flex:1;max-width:460px;background:#2c2c2c;color:#999;border-radius:7px;padding:4px 12px;font-size:12px}
+  .device.desktop .app{border-radius:0 0 11px 11px}
+  .switcher{position:fixed;z-index:100;bottom:max(12px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:6px;padding:5px;background:#111;color:#fff;border-radius:999px;box-shadow:0 8px 24px #0005;max-width:calc(100% - 16px)}
+  .switcher button{border:0;border-radius:999px;background:#333;color:#fff;min-width:42px;height:38px;font:inherit;cursor:pointer;padding:0 12px}
+  .switcher button:hover{background:#4a4a4a}
+  .switcher output{min-width:12rem;text-align:center;font-size:13px}
+
+  /* ---------- app frame (shared chrome of the real app) ---------- */
+  .app{position:relative;width:100%;height:800px;background:var(--bg);color:var(--ink);overflow:hidden;display:flex;flex-direction:column;container:app/inline-size;font:15px/1.4 Roboto,system-ui,sans-serif}
+  .app button{font:inherit;color:inherit;cursor:pointer}
+  .app :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .app-header{display:flex;align-items:center;justify-content:space-between;padding:14px 16px 8px;flex:none}
+  .app-header h1{margin:0;font-size:22px}
+  .hdr-actions{display:flex;gap:8px;align-items:center}
+  .app .tool{width:48px;height:48px;border-radius:12px;border:1px solid var(--accent-d);background:var(--accent);color:#f6d9c2;font-size:20px;display:grid;place-items:center}
+  .menu-anchor{position:relative}
+  .app .menu-toggle{width:48px;height:48px;border-radius:50%;border:0;background:#000;color:#fff;font-size:26px;line-height:1;display:grid;place-items:center}
+  .app .menu-toggle[aria-expanded=true]{background:#fff;color:#000}
+  .cmenu{position:absolute;top:calc(100% + 8px);right:0;z-index:30;width:280px;padding:6px;border-radius:24px;background:#fff;color:#000;box-shadow:0 12px 32px rgb(0 0 0/22%)}
+  .cmenu h2{margin:12px 14px 4px;font-size:18px}
+  .cmenu .row{display:flex;justify-content:space-between;align-items:center;width:100%;padding:12px 14px;border:0;border-radius:16px;background:none;text-align:left}
+  .cmenu .row:hover{background:#f6f8fa}
+  .cmenu .row small{display:block;font-size:12px;color:#59616b}
+  .cmenu .row > span:last-child{font-size:20px;opacity:.55}
+  .cmenu .actions{padding:8px 14px}
+  .cmenu .metrics-btn{width:100%;min-height:56px;border-radius:999px;border:1px solid #d6baa1;background:#f7ede2;color:#3a241a;font-size:17px;font-weight:600}
+  .cmenu .note{margin:4px 14px 10px;font-size:12px;color:#59616b}
+  .layout{flex:1;min-height:0;display:grid;grid-template-columns:1fr;gap:16px;padding:4px 12px 78px}
+  .chart-card{position:relative;min-height:0;background:var(--surface);border-radius:14px;padding:8px 6px 4px;display:flex;flex-direction:column}
+  .chart-cap{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--muted);padding:0 8px 2px}
+  .chart-cap b{color:var(--ink)}
+  .chart-host{flex:1;min-height:0}
+  .chart-host svg{display:block;width:100%;height:100%}
+  .metrics-panel{display:none}
+  .tabbar{position:absolute;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(4,1fr);gap:8px;padding:8px 8px 10px;background:var(--bg);border-top:1px solid var(--line);z-index:5}
+  .tabbar span{display:grid;place-items:center;height:44px;border-radius:12px;border:1px solid var(--line);background:var(--surface);font-size:15px}
+  .tabbar span.on{background:#3a241a;color:#fff;border-color:#3a241a}
+
+  /* ---------- the 700px breakpoint: charts left, metrics right ---------- */
+  @container app (min-width: 700px){
+    .layout{grid-template-columns:minmax(0,1fr) clamp(300px,34cqi,420px)}
+    .metrics-panel{display:flex;flex-direction:column;min-height:0;background:var(--surface);border-radius:14px;overflow:hidden}
+    .metrics-panel > .m-scroll{flex:1;overflow:auto;padding:16px 16px 20px;scrollbar-width:thin}
+    .cmenu .metrics-btn,.phone-only{display:none}
+    .phone-metrics,.scrim{display:none !important}
+  }
+
+  /* ---------- phone presentations of Metrics ---------- */
+  .scrim{position:absolute;inset:0;background:#2a180f66;z-index:15}
+  .phone-metrics{position:absolute;z-index:20;left:0;right:0;bottom:0;display:flex;flex-direction:column;background:var(--surface);color:var(--ink)}
+  .phone-metrics .m-scroll{flex:1;overflow:auto;padding:4px 16px 24px;scrollbar-width:thin}
+  .pm-sheet{height:88%;border-radius:24px 24px 0 0;box-shadow:0 -8px 24px #0002}
+  .pm-half{height:56%;border-radius:24px 24px 0 0;box-shadow:0 -8px 28px #0003;bottom:63px;transition:height .25s}
+  .pm-half.expanded{height:calc(100% - 63px - 72px)}
+  .pm-page{top:0;bottom:0;background:var(--bg)}
+  .pm-page .m-scroll{padding-bottom:90px}
+  .handle{flex:none;display:grid;place-items:center;height:26px;border:0;background:none;width:100%}
+  .handle i{display:block;width:44px;height:5px;border-radius:9px;background:#d6baa1}
+  .pm-bar{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 12px 6px 16px}
+  .pm-bar h2{margin:0;font-size:20px}
+  .pm-page .pm-bar{padding:14px 16px 10px}
+  .btn{min-height:40px;padding:6px 14px;border-radius:999px;border:1px solid var(--line);background:var(--surface)}
+  .btn.icon{width:40px;padding:0;font-size:18px}
+
+  /* ---------- metrics content (shared building blocks) ---------- */
+  .m-head{margin-bottom:12px}
+  .m-head h2{margin:0;font-size:20px}
+  .m-sub{color:var(--muted);font-size:13px}
+  .m h3{margin:18px 0 8px;font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+  .callout{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-radius:12px;font-size:14px;margin-bottom:12px}
+  .callout.bad{background:var(--danger-s);color:#6e2419}
+  .callout.ok{background:var(--green-s);color:#24452f}
+  .callout b{font-weight:600}
+  .bar{display:block;height:6px;border-radius:9px;background:var(--track);overflow:hidden}
+  .bar i{display:block;height:100%;background:var(--green);border-radius:9px}
+  .bar.late i{background:var(--danger)}
+  .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--green);flex:none}
+  .dot.late{background:var(--danger)} .dot.wait{background:#b9a291}
+  .muted{color:var(--muted)}
+  .num{font-variant-numeric:tabular-nums}
+  dl.kv{display:grid;grid-template-columns:1fr auto;gap:6px 12px;margin:8px 0 0;font-size:14px}
+  dl.kv dt{color:var(--muted)} dl.kv dd{margin:0;text-align:right;font-weight:500}
+  details.more{margin-top:16px;border-top:1px solid var(--line);padding-top:6px}
+  details.more summary{cursor:pointer;padding:8px 0;font-weight:600;list-style:none;display:flex;justify-content:space-between}
+  details.more summary::after{content:"＋";color:var(--muted)}
+  details.more[open] summary::after{content:"－"}
+  details.more summary::-webkit-details-marker{display:none}
+
+  /* A · Dashboard */
+  .today-strip{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px;padding:12px 14px;border-radius:14px;background:var(--ink);color:#fff8f0;margin-bottom:12px}
+  .today-strip small{opacity:.7;font-size:12px;text-transform:uppercase;letter-spacing:.06em;width:100%}
+  .today-strip b{font-size:22px}
+  .tiles{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .tile{padding:10px 12px;border-radius:12px;background:var(--soft);border:1px solid #ecd9c5}
+  .tile b{display:block;font-size:20px}
+  .tile span{font-size:12px;color:var(--muted)}
+  .brow{display:grid;grid-template-columns:auto 1fr auto;gap:2px 10px;align-items:center;padding:10px 0;border-bottom:1px solid #ecd9c5}
+  .brow:last-child{border-bottom:0}
+  .brow .t{font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .brow .pace{font-weight:600;text-align:right;white-space:nowrap}
+  .brow .pace small{display:block;font-weight:400;font-size:11px;color:var(--muted)}
+  .brow .meta{grid-column:2/4;font-size:12px;color:var(--muted)}
+  .brow .bar{grid-column:2/4;margin-top:4px}
+  .brow .meta .late{color:var(--danger);font-weight:600}
+
+  /* B · Tabs */
+  .seg{display:grid;grid-template-columns:repeat(3,1fr);gap:3px;padding:3px;background:var(--soft);border:1px solid var(--line);border-radius:999px;margin-bottom:14px}
+  .seg button{border:0;background:transparent;min-height:38px;border-radius:999px;padding:4px 6px}
+  .seg button[aria-selected=true]{background:var(--ink);color:#fff}
+  .big-today{font-size:15px;margin:2px 0 12px}
+  .big-today b{display:block;font-size:26px;line-height:1.15}
+  .stats3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:6px}
+  .stats3 div{padding:8px 10px;border-radius:12px;background:var(--soft)}
+  .stats3 b{display:block;font-size:17px}
+  .stats3 span{font-size:11px;color:var(--muted)}
+  .fpace{display:grid;gap:4px;padding:8px 0}
+  .fpace .top{display:flex;justify-content:space-between;gap:8px}
+  .fpace .bar{height:10px}
+  .fpace .bar i{background:var(--accent)}
+  .fpace small{font-size:12px;color:var(--muted)}
+  .fpace small.late{color:var(--danger);font-weight:600}
+  .bcard{display:grid;grid-template-columns:52px 1fr;gap:4px 12px;align-items:center;padding:12px;border-radius:14px;background:var(--soft);margin-bottom:8px}
+  .ring{width:52px;height:52px;border-radius:50%;display:grid;place-items:center;background:conic-gradient(var(--c,var(--green)) calc(var(--p)*1%),var(--track) 0);grid-row:span 2}
+  .ring span{width:40px;height:40px;border-radius:50%;background:var(--soft);display:grid;place-items:center;font-size:12px;font-weight:600}
+  .bcard .t{font-weight:600}
+  .bcard dl{display:grid;grid-template-columns:repeat(4,auto);justify-content:start;gap:0 14px;margin:0;font-size:12px}
+  .bcard dt{color:var(--muted);grid-row:1} .bcard dd{margin:0;font-weight:600;grid-row:2}
+  .gantt{position:relative;margin-top:4px}
+  .g-axis{position:relative;height:18px;font-size:11px;color:var(--muted);margin-left:96px}
+  .g-axis span{position:absolute;transform:translateX(-50%)}
+  .g-row{display:grid;grid-template-columns:90px 1fr;gap:6px;align-items:center;height:34px}
+  .g-row .lbl{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .g-track{position:relative;height:100%}
+  .g-bar{position:absolute;top:9px;height:16px;border-radius:6px;background:#d9c1a8;overflow:hidden}
+  .g-bar i{display:block;height:100%;background:var(--green)}
+  .g-bar.late{outline:2px solid var(--danger)}
+  .g-lines{position:absolute;top:18px;bottom:0;left:96px;right:0;pointer-events:none}
+  .g-lines .today{position:absolute;top:0;bottom:0;border-left:2px dashed var(--danger)}
+  .g-lines .end{position:absolute;top:0;bottom:0;border-left:2px solid var(--ink)}
+  .g-lines .rest{position:absolute;top:0;bottom:0;background:repeating-linear-gradient(45deg,#0000 0 3px,#3a241a14 3px 6px)}
+  .g-legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--muted);margin-top:10px}
+  .g-legend i{display:inline-block;width:14px;height:0;vertical-align:middle;margin-right:4px}
+
+  /* C · Agenda */
+  .today-list{border-radius:14px;background:var(--soft);padding:4px 12px}
+  .titem{display:grid;grid-template-columns:1fr auto;gap:2px 10px;padding:10px 0;border-bottom:1px solid #ecd9c5}
+  .titem:last-child{border-bottom:0}
+  .titem .amt{font-weight:700;white-space:nowrap}
+  .titem .bar{grid-column:1/3}
+  .titem small{grid-column:1/3;font-size:12px;color:var(--muted)}
+  .agenda{list-style:none;margin:0;padding:0;position:relative}
+  .agenda::before{content:"";position:absolute;left:25px;top:8px;bottom:8px;border-left:2px solid var(--track)}
+  .agenda li{position:relative;display:grid;grid-template-columns:52px 1fr;gap:10px;padding:6px 0}
+  .dbadge{position:relative;z-index:1;width:52px;border-radius:10px;background:var(--surface);border:1px solid var(--line);text-align:center;line-height:1.1;padding:4px 0}
+  .dbadge small{display:block;font-size:10px;text-transform:uppercase;color:var(--muted)}
+  .dbadge b{font-size:17px}
+  .agenda .ev{padding-top:3px}
+  .agenda .ev b{font-weight:600}
+  .agenda .ev div{font-size:12px;color:var(--muted)}
+  .agenda li.end .dbadge{background:var(--ink);color:#fff;border-color:var(--ink)} .agenda li.end .dbadge small{color:#e6d3c2}
+  .agenda li.late .dbadge{border-color:var(--danger);color:var(--danger)}
+  .agenda li.late .ev b{color:var(--danger)}
+  .agenda li.rest .dbadge{background:repeating-linear-gradient(45deg,var(--surface) 0 4px,#efe2d3 4px 8px)}
+  .after-hd{margin:10px 0 2px 62px;font-size:12px;font-weight:600;color:var(--danger);text-transform:uppercase;letter-spacing:.06em}
+  .chips{display:flex;flex-wrap:wrap;gap:6px}
+  .chips span{padding:5px 10px;border-radius:999px;background:var(--soft);border:1px solid #ecd9c5;font-size:13px}
+</style>
+</head>
+<body>
+<div class="proto-top">
+  <div><strong>Charts · Metrics</strong><span>prototype · not wired to the app</span></div>
+  <div class="viewtoggle" role="group" aria-label="Frames">
+    <button data-view="phone">Phone</button><button data-view="fold">Foldable</button><button data-view="desktop">Desktop</button><button data-view="both">Phone + Desktop</button><button data-view="all">All</button>
+  </div>
+</div>
+<div class="proto-desc" id="desc"></div>
+<div id="stage"></div>
+<div class="switcher" role="group" aria-label="Prototype variant">
+  <button id="prev" aria-label="Previous variant">←</button>
+  <output id="vlabel"></output>
+  <button id="next" aria-label="Next variant">→</button>
+</div>
+<script>
+/* =================== data (in memory) =================== */
+const TODAY = '2026-12-04';
+const PLAN = { start: '2026-10-01', end: '2026-12-31', label: 'Quarter end' };
+const REST = ['2026-12-24', '2026-12-25', '2026-12-26'];
+const FMT = { p: 'Physical books', d: 'Digital books', a: 'Audiobooks' };
+// Audiobook totals are minutes.
+const BOOKS = [
+  { id: 'ws', fmt: 'p', n: 1, title: 'Wild swans', total: 538, done: 326, start: '2026-11-02', due: '2026-12-22' },
+  { id: 'fall', fmt: 'p', n: 2, title: 'The fall', total: 120, done: 0, start: '2026-12-23', due: '2026-12-31' },
+  { id: 'ai', fmt: 'd', n: 1, title: 'AI Engineering', total: 530, done: 268, start: '2026-10-06', due: '2027-01-08' },
+  { id: 'tools', fmt: 'a', n: 1, title: 'The tools', total: 690, done: 370, start: '2026-11-10', due: '2026-12-18' },
+  { id: 'dw', fmt: 'a', n: 2, title: 'Deep work', total: 460, done: 0, start: '2026-12-19', due: '2026-12-31' },
+];
+
+/* =================== date + number helpers =================== */
+const DAY = 864e5;
+const D = (s) => Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10));
+const iso = (t) => new Date(t).toISOString().slice(0, 10);
+const add = (s, n) => iso(D(s) + n * DAY);
+const md = (s) => new Date(D(s)).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+const mon = (s) => new Date(D(s)).toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' });
+const wk = (s) => new Date(D(s)).toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' });
+const readDays = (a, b) => { let n = 0; for (let t = D(a); t <= D(b); t += DAY) if (!REST.includes(iso(t))) n++; return n; };
+const sum = (xs) => xs.reduce((a, b) => a + b, 0);
+const one = (v) => (Math.abs(v - Math.round(v)) < 0.05 ? String(Math.round(v)) : v.toFixed(1));
+const mins = (v) => { v = Math.round(v); return v < 60 ? `${v} min` : `${Math.floor(v / 60)}h ${String(v % 60).padStart(2, '0')}m`; };
+const amount = (b, v) => (b.fmt === 'a' ? mins(v) : `${one(v)} pages`);
+const perDay = (b, v) => (b.fmt === 'a' ? `${mins(v)}/day` : `${one(v)} p/day`);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+/* =================== derived metrics (whole plan) =================== */
+const B = BOOKS.map((b) => {
+  const left = b.total - b.done, from = b.start > TODAY ? b.start : TODAY, days = readDays(from, b.due);
+  return { ...b, left, days, daily: days ? left / days : 0, started: b.start <= TODAY, pct: Math.round(b.done / b.total * 100),
+    status: b.due < PLAN.end ? 'before' : b.due === PLAN.end ? 'on' : 'after', late: b.due > PLAN.end };
+});
+const daysLeft = readDays(TODAY, PLAN.end);
+const restLeft = REST.filter((d) => d >= TODAY && d <= PLAN.end).length;
+const pageBooks = B.filter((b) => b.fmt !== 'a'), audioBooks = B.filter((b) => b.fmt === 'a');
+const M = {
+  pagesLeft: sum(pageBooks.map((b) => b.left)),
+  minsLeft: sum(audioBooks.map((b) => b.left)),
+  todayPages: sum(pageBooks.filter((b) => b.started).map((b) => b.daily)),
+  todayMins: sum(audioBooks.filter((b) => b.started).map((b) => b.daily)),
+  period: readDays(PLAN.start, PLAN.end),
+  late: B.filter((b) => b.late),
+};
+M.formats = ['p', 'd', 'a'].map((f) => {
+  const bs = B.filter((b) => b.fmt === f), left = sum(bs.map((b) => b.left));
+  const last = bs.map((b) => b.due).sort().at(-1), diff = Math.round((D(last) - D(PLAN.end)) / DAY);
+  return { f, label: FMT[f], bs, left, pace: left / daysLeft, last, diff,
+    finish: diff === 0 ? 'Finishes on the plan end' : diff < 0 ? `Finishes ${-diff} day${diff === -1 ? '' : 's'} early` : `Finishes ${diff} day${diff === 1 ? '' : 's'} after the plan end` };
+});
+const pagePaces = M.formats.filter((x) => x.f !== 'a');
+M.peak = Math.max(...pagePaces.map((x) => x.pace));
+M.driver = pagePaces.find((x) => x.pace === M.peak).label;
+M.share = Object.fromEntries(pagePaces.map((x) => [x.f, Math.round(x.left / M.pagesLeft * 1000) / 10]));
+
+/* =================== shared metric fragments =================== */
+const head = (extra = '') => `<div class="m-head"><h2>Metrics</h2><div class="m-sub">Current plan · ${md(PLAN.start)} – ${md(PLAN.end)} · ${daysLeft} reading days left</div>${extra}</div>`;
+const statusCallout = () => M.late.length
+  ? `<div class="callout bad" role="status"><span aria-hidden="true">⚠</span><div>${M.late.map((b) => `<b>${esc(b.title)}</b> is due ${md(b.due)}, ${Math.round((D(b.due) - D(PLAN.end)) / DAY)} days after the plan end.`).join(' ')}</div></div>`
+  : `<div class="callout ok" role="status"><span aria-hidden="true">✓</span><div>Every book finishes by ${md(PLAN.end)}.</div></div>`;
+const moreNumbers = (ui) => `<details class="more" ${ui.more ? 'open' : ''} data-act="more"><summary>More numbers</summary><dl class="kv">
+  <dt>Books (physical · digital · audio)</dt><dd class="num">${M.formats.map((x) => x.bs.length).join(' · ')}</dd>
+  <dt>Page share physical · digital</dt><dd class="num">${M.share.p}% · ${M.share.d}%</dd>
+  <dt>Avg. pages left per physical book</dt><dd class="num">${one(M.formats[0].left / M.formats[0].bs.length)}</dd>
+  <dt>Avg. pages left per digital book</dt><dd class="num">${one(M.formats[1].left / M.formats[1].bs.length)}</dd>
+  <dt>Avg. audiobook time left</dt><dd class="num">${mins(M.minsLeft / audioBooks.length)}</dd>
+  <dt>Reading period</dt><dd class="num">${M.period} days</dd>
+  <dt>Pace driver</dt><dd>${M.driver} (${M.peak.toFixed(2)} p/day)</dd></dl></details>`;
+const meta = (b) => b.started
+  ? `${amount(b, b.left)} left · ${b.days} days · <span class="${b.late ? 'late' : ''}">due ${md(b.due)}${b.late ? ' (after plan end)' : ''}</span>`
+  : `Starts ${md(b.start)} · due ${md(b.due)}`;
+
+/* =================== variants =================== */
+const VARIANTS = {
+  A: {
+    name: 'Dashboard',
+    desc: 'Answer "what do I read today, and am I on track?" first, then one short row per book. No tables and no drill-ins; extra numbers fold into one disclosure.',
+    bullets: ['Phone: the Metrics button opens a tall bottom sheet over the chart.', 'Wide screens: the same content scrolls in the right-hand panel.', 'Schedule tables become rows: title, daily pace, progress bar and one line with what\'s left, days and deadline.'],
+    phone: 'sheet',
+    body: (ui) => head() + statusCallout()
+      + `<div class="today-strip"><small>Today</small><b class="num">${one(M.todayPages)} pages</b><span>+</span><b class="num">${mins(M.todayMins)}</b><span>listening</span></div>`
+      + `<div class="tiles">
+          <div class="tile"><b class="num">${M.pagesLeft}</b><span>pages left</span></div>
+          <div class="tile"><b class="num">${mins(M.minsLeft)}</b><span>listening left</span></div>
+          <div class="tile"><b class="num">${daysLeft}</b><span>reading days · ${restLeft} rest</span></div>
+          <div class="tile"><b class="num">${one(M.peak)}</b><span>peak p/day · ${M.driver.split(' ')[0]}</span></div></div>`
+      + M.formats.map((x) => `<h3>${x.label}</h3>` + x.bs.map((b) => `<div class="brow">
+          <span class="dot ${b.late ? 'late' : b.started ? '' : 'wait'}" aria-hidden="true"></span>
+          <span class="t">${b.n}. ${esc(b.title)}</span>
+          <span class="pace num">${b.fmt === 'a' ? mins(b.daily) : one(b.daily)}<small>${b.fmt === 'a' ? 'per day' : 'pages/day'}</small></span>
+          <span class="meta">${meta(b)}</span>
+          <span class="bar ${b.late ? 'late' : ''}"><i style="width:${b.pct}%"></i></span></div>`).join('')).join('')
+      + moreNumbers(ui),
+  },
+  B: {
+    name: 'Tabs',
+    desc: 'Split the metrics into three short views: Overview, Books and Timeline. Each one fits on a screen, and the timeline shows deadlines against the plan end instead of a "Status" column.',
+    bullets: ['Phone: Metrics opens as a full page with "← Charts" (like the Book detail page).', 'Wide screens: the tabs sit at the top of the right-hand panel.', 'Timeline marks today, the plan end and rest days; a book that runs past the end is outlined in red.'],
+    phone: 'page',
+    body: (ui) => {
+      const tabs = ['Overview', 'Books', 'Timeline'];
+      const seg = `<div class="seg" role="tablist" aria-label="Metrics views">${tabs.map((t) => `<button role="tab" aria-selected="${ui.tab === t}" data-act="tab" data-tab="${t}">${t}</button>`).join('')}</div>`;
+      let view = '';
+      if (ui.tab === 'Overview') {
+        view = `<p class="big-today">Today<b class="num">${one(M.todayPages)} pages · ${mins(M.todayMins)}</b><span class="muted">across ${B.filter((b) => b.started).length} books in progress</span></p>` + statusCallout()
+          + `<div class="stats3"><div><b class="num">${M.pagesLeft}</b><span>pages left</span></div><div><b class="num">${mins(M.minsLeft)}</b><span>listening left</span></div><div><b class="num">${daysLeft}</b><span>reading days</span></div></div>`
+          + `<h3>Pace per format</h3>` + M.formats.map((x) => {
+            const ref = x.f === 'a' ? Math.max(...M.formats.filter((y) => y.f === 'a').map((y) => y.pace)) : M.peak;
+            return `<div class="fpace"><div class="top"><span>${x.label}</span><b class="num">${x.f === 'a' ? `${mins(x.pace)}/day` : `${one(x.pace)} p/day`}</b></div>
+              <span class="bar"><i style="width:${x.pace / ref * 100}%"></i></span><small class="${x.diff > 0 ? 'late' : ''}">${x.finish} · ${x.f === 'a' ? mins(x.left) : x.left + ' pages'} left</small></div>`;
+          }).join('');
+      } else if (ui.tab === 'Books') {
+        view = M.formats.map((x) => `<h3>${x.label}</h3>` + x.bs.map((b) => `<div class="bcard">
+          <span class="ring" style="--p:${b.pct};${b.late ? '--c:var(--danger)' : ''}"><span>${b.pct}%</span></span>
+          <span class="t">${b.n}. ${esc(b.title)}</span>
+          <dl><dt>Daily</dt><dd class="num">${b.fmt === 'a' ? mins(b.daily) : one(b.daily) + ' p'}</dd><dt>Left</dt><dd class="num">${b.fmt === 'a' ? mins(b.left) : b.left + ' p'}</dd><dt>Days</dt><dd class="num">${b.days}</dd><dt>Due</dt><dd style="${b.late ? 'color:var(--danger)' : ''}">${md(b.due)}</dd></dl></div>`).join('')).join('');
+      } else {
+        const a = D('2026-10-01'), z = D('2027-01-15'), pos = (s) => ((D(s) - a) / (z - a) * 100).toFixed(2) + '%';
+        const ticks = ['2026-10-01', '2026-11-01', '2026-12-01', '2027-01-01'];
+        view = `<div class="gantt"><div class="g-axis">${ticks.map((t) => `<span style="left:${pos(t)}">${mon(t)}</span>`).join('')}</div>
+          <div class="g-lines"><span class="rest" style="left:${pos(REST[0])};width:calc(${pos(add(REST.at(-1), 1))} - ${pos(REST[0])})"></span><span class="today" style="left:${pos(TODAY)}"></span><span class="end" style="left:${pos(PLAN.end)}"></span></div>
+          ${B.map((b) => `<div class="g-row"><span class="lbl" title="${esc(b.title)}">${esc(b.title)}</span><span class="g-track"><span class="g-bar ${b.late ? 'late' : ''}" style="left:${pos(b.start)};width:calc(${pos(add(b.due, 1))} - ${pos(b.start)})" title="${md(b.start)} – ${md(b.due)}"><i style="width:${b.pct}%"></i></span></span></div>`).join('')}</div>
+          <div class="g-legend"><span><i style="border-top:2px dashed var(--danger)"></i>Today ${md(TODAY)}</span><span><i style="border-top:2px solid var(--ink)"></i>Plan end ${md(PLAN.end)}</span><span><i style="height:8px;background:repeating-linear-gradient(45deg,#0000 0 3px,#3a241a33 3px 6px)"></i>Rest days</span><span><i style="height:8px;background:var(--green)"></i>Done</span></div>`
+          + `<h3>Deadlines</h3><dl class="kv">${[...B].sort((x, y) => x.due.localeCompare(y.due)).map((b) => `<dt>${esc(b.title)}</dt><dd style="${b.late ? 'color:var(--danger)' : ''}">${md(b.due)}${b.late ? ' · late' : ''}</dd>`).join('')}</dl>`;
+      }
+      return head() + seg + `<div role="tabpanel">${view}</div>`;
+    },
+  },
+  C: {
+    name: 'Agenda',
+    desc: 'Lay the plan out in time order: what to read today, then the upcoming starts, deadlines and rest days, ending at the plan end. Totals shrink to a row of chips.',
+    bullets: ['Phone: Metrics opens a half-height sheet, so the chart stays visible above it; tap the handle to expand.', 'Wide screens: the agenda fills the right-hand panel.', 'Anything after the plan end gets its own red group, so a late book stands out without a Status column.'],
+    phone: 'half',
+    body: (ui) => {
+      const ev = [];
+      for (const b of B) {
+        if (!b.started) ev.push({ date: b.start, t: `${esc(b.title)} starts`, s: `${perDay(b, b.daily)} until ${md(b.due)}` });
+        ev.push({ date: b.due, t: `${esc(b.title)} due`, s: `${FMT[b.fmt]} · ${amount(b, b.left)} left`, cls: b.late ? 'late' : '' });
+      }
+      ev.push({ date: REST[0], t: 'Rest days', s: `${md(REST[0])} – ${md(REST.at(-1))} · nothing scheduled`, cls: 'rest' });
+      ev.push({ date: PLAN.end, t: 'Plan ends', s: `${PLAN.label} · ${M.formats.filter((x) => x.diff <= 0).length} of 3 formats finish by then`, cls: 'end' });
+      ev.sort((x, y) => x.date.localeCompare(y.date) || (x.cls === 'end') - (y.cls === 'end'));
+      const li = (e) => `<li class="${e.cls || ''}"><span class="dbadge"><small>${wk(e.date)}</small><b class="num">${+e.date.slice(8)}</b><small>${mon(e.date)}</small></span><div class="ev"><b>${e.t}</b><div>${e.s}</div></div></li>`;
+      const inPlan = ev.filter((e) => e.date <= PLAN.end), after = ev.filter((e) => e.date > PLAN.end);
+      return head()
+        + `<h3>Today · ${one(M.todayPages)} pages, ${mins(M.todayMins)}</h3><div class="today-list">${B.filter((b) => b.started).map((b) => `<div class="titem"><span>${b.n}. ${esc(b.title)}</span><span class="amt num">${b.fmt === 'a' ? 'Listen ' + mins(b.daily) : 'Read ' + one(b.daily) + ' p'}</span><span class="bar ${b.late ? 'late' : ''}"><i style="width:${b.pct}%"></i></span><small>${b.pct}% · ${amount(b, b.left)} left · due ${md(b.due)}</small></div>`).join('')}</div>`
+        + `<h3>Coming up</h3><ol class="agenda">${inPlan.map(li).join('')}</ol>`
+        + (after.length ? `<div class="after-hd">After the plan end</div><ol class="agenda">${after.map(li).join('')}</ol>` : '')
+        + `<h3>Totals</h3><div class="chips"><span class="num">${M.pagesLeft} pages left</span><span class="num">${mins(M.minsLeft)} listening</span><span class="num">${daysLeft} reading days · ${restLeft} rest</span><span class="num">Peak ${one(M.peak)} p/day (${M.driver.split(' ')[0]})</span></div>`
+        + moreNumbers(ui);
+    },
+  },
+};
+
+/* =================== chart (static SVG of the charted book) =================== */
+const CHART = B[0];
+const hist = (() => {
+  const pattern = [12, 8, 0, 14, 10, 9, 11, 13, 0, 7, 12, 10, 15, 9, 0, 11, 12, 8, 10, 14, 9, 0, 13, 11, 10, 12, 9, 8, 0, 14, 11, 10, 12];
+  const scale = CHART.done / sum(pattern);
+  let acc = 0;
+  return pattern.map((v, i) => { const d = v * scale; acc += d; return { date: add(CHART.start, i), daily: d, cum: acc }; });
+})();
+function drawChart(host) {
+  const w = host.clientWidth, h = host.clientHeight;
+  if (!w || !h) return;
+  const L = 34, R = 10, T = 18, gap = 26, mainH = (h - T - 22 - gap) * 0.68, stripH = (h - T - 22 - gap) * 0.32;
+  const x0 = D(CHART.start), x1 = D(PLAN.end), X = (s) => L + (D(s) - x0) / (x1 - x0) * (w - L - R);
+  const Y = (v) => T + mainH - v / CHART.total * mainH;
+  const sT = T + mainH + gap, maxD = 20, SY = (v) => sT + stripH - Math.min(v, maxD) / maxD * stripH;
+  const grid = [0, .25, .5, .75, 1].map((f) => { const v = Math.round(CHART.total * f), y = Y(v); return `<line x1="${L}" x2="${w - R}" y1="${y}" y2="${y}" stroke="#ead6c2"/><text x="${L - 6}" y="${y + 4}" text-anchor="end">${v}</text>`; }).join('');
+  const sgrid = [0, 10, 20].map((v) => `<line x1="${L}" x2="${w - R}" y1="${SY(v)}" y2="${SY(v)}" stroke="#ead6c2"/><text x="${L - 6}" y="${SY(v) + 4}" text-anchor="end">${v}</text>`).join('');
+  const actual = hist.map((p) => `${X(p.date).toFixed(1)},${Y(p.cum).toFixed(1)}`).join(' ');
+  const proj = [], lo = [], hi = [];
+  let c = CHART.done, i = 0;
+  for (let t = D(TODAY); t <= D(CHART.due); t += DAY, i++) {
+    const s = iso(t); if (i && !REST.includes(s)) c += CHART.daily;
+    proj.push(`${X(s).toFixed(1)},${Y(Math.min(c, CHART.total)).toFixed(1)}`);
+    const spread = i * 1.6; hi.push(`${X(s).toFixed(1)},${Y(Math.min(c + spread, CHART.total)).toFixed(1)}`); lo.unshift(`${X(s).toFixed(1)},${Y(c - spread).toFixed(1)}`);
+  }
+  const bars = hist.map((p) => `<rect x="${(X(p.date) - 1.2).toFixed(1)}" y="${SY(p.daily).toFixed(1)}" width="2.4" height="${(sT + stripH - SY(p.daily)).toFixed(1)}" fill="#6f4e37" opacity=".55"/>`).join('');
+  const ticks = []; for (let k = 0; k <= 4; k++) ticks.push(iso(x0 + (x1 - x0) * k / 4));
+  const tx = ticks.map((s, k) => `<text x="${X(s)}" y="${h - 4}" text-anchor="${k === 0 ? 'start' : k === 4 ? 'end' : 'middle'}">${s.slice(5)}</text>`).join('');
+  host.innerHTML = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Reading chart for ${esc(CHART.title)}" font-size="10" fill="#8a5a3c">
+    ${grid}<text x="4" y="${T + mainH / 2}" transform="rotate(-90 8 ${T + mainH / 2})">Pages</text>
+    <line x1="${L}" x2="${L}" y1="${T}" y2="${T + mainH}" stroke="#3a241a"/><line x1="${L}" x2="${w - R}" y1="${T + mainH}" y2="${T + mainH}" stroke="#3a241a"/>
+    <polyline points="${X(CHART.start)},${Y(0)} ${X(CHART.due)},${Y(CHART.total)}" fill="none" stroke="#c9a98c" stroke-width="1.5"/>
+    <polygon points="${hi.join(' ')} ${lo.join(' ')}" fill="#b56b3c" opacity=".14"/>
+    <polyline points="${proj.join(' ')}" fill="none" stroke="#a3392a" stroke-width="2" stroke-dasharray="5 4"/>
+    <polyline points="${actual}" fill="none" stroke="#6f4e37" stroke-width="2.5"/>
+    <text x="${L}" y="${sT - 6}">Pages/day</text>${sgrid}${bars}
+    <line x1="${L}" x2="${L}" y1="${sT}" y2="${sT + stripH}" stroke="#3a241a"/><line x1="${L}" x2="${w - R}" y1="${sT + stripH}" y2="${sT + stripH}" stroke="#3a241a"/>
+    <line x1="${X(TODAY)}" x2="${X(CHART.due)}" y1="${SY(CHART.daily)}" y2="${SY(CHART.daily)}" stroke="#a3392a" stroke-dasharray="4 3" stroke-width="1.5"/>
+    <line x1="${X(TODAY)}" x2="${X(TODAY)}" y1="${T}" y2="${sT + stripH}" stroke="#a3392a" stroke-dasharray="4 3"/><text x="${X(TODAY)}" y="${T - 6}" text-anchor="middle" fill="#a3392a">Today</text>
+    ${tx}</svg>`;
+}
+
+/* =================== app frame =================== */
+const newUI = (kind) => ({ menu: false, metrics: kind === 'phone', tab: 'Overview', expanded: false, more: false });
+function appHTML(fr) {
+  const v = VARIANTS[variant], ui = fr.ui, wide = fr.app.clientWidth >= 700;
+  const metrics = (cls = '') => `<div class="m-scroll m ${cls}">${v.body(ui)}</div>`;
+  const menu = ui.menu ? `<div class="cmenu" role="dialog" aria-label="Chart menu">
+      <h2>Chart</h2>
+      <button class="row" title="Not part of this prototype"><span>Book<small>${esc(CHART.title)}</small></span><span>›</span></button>
+      <button class="row" title="Not part of this prototype"><span>Projection<small>On</small></span><span>›</span></button>
+      <div class="actions"><button class="metrics-btn" data-act="open-metrics">Metrics</button></div>
+      <p class="note wide-only">Metrics stays open in the panel on the right.</p></div>` : '';
+  let phone = '';
+  if (ui.metrics && !wide) {
+    if (v.phone === 'sheet') phone = `<div class="scrim" data-act="close-metrics"></div><section class="phone-metrics pm-sheet" aria-label="Metrics"><div class="handle" aria-hidden="true"><i></i></div><div class="pm-bar"><span></span><button class="btn" data-act="close-metrics">Close</button></div>${metrics()}</section>`;
+    if (v.phone === 'page') phone = `<section class="phone-metrics pm-page" aria-label="Metrics"><div class="pm-bar"><button class="btn" data-act="close-metrics">← Charts</button></div>${metrics()}</section>`;
+    if (v.phone === 'half') phone = `<section class="phone-metrics pm-half ${ui.expanded ? 'expanded' : ''}" aria-label="Metrics"><button class="handle" data-act="expand" aria-label="${ui.expanded ? 'Collapse' : 'Expand'} metrics" aria-expanded="${ui.expanded}"><i></i></button><div class="pm-bar"><span class="m-sub">${ui.expanded ? 'Tap the handle to show the chart' : 'Tap the handle to expand'}</span><button class="btn icon" data-act="close-metrics" aria-label="Close metrics">×</button></div>${metrics()}</section>`;
+  }
+  return `<header class="app-header"><h1>Reading Plan</h1><div class="hdr-actions"><button class="tool" aria-label="Tools" title="Not part of this prototype">🔧</button>
+      <span class="menu-anchor"><button class="menu-toggle" data-act="menu" aria-expanded="${ui.menu}" aria-label="Chart menu">${ui.menu ? '×' : '+'}</button>${menu}</span></div></header>
+    <div class="layout">
+      <section class="chart-card"><div class="chart-cap"><span><b>${esc(CHART.title)}</b> · ${FMT[CHART.fmt]}</span><span>${CHART.pct}% read</span></div><div class="chart-host"></div></section>
+      <aside class="metrics-panel" aria-label="Metrics">${wide ? metrics() : ''}</aside>
+    </div>
+    <nav class="tabbar" aria-label="Tabs"><span>Session</span><span>Plan</span><span>Books</span><span class="on">Charts</span></nav>${phone}`;
+}
+
+/* =================== prototype switcher & frames =================== */
+const KEYS = Object.keys(VARIANTS);
+const params = new URLSearchParams(location.search);
+let variant = KEYS.includes(params.get('variant')) ? params.get('variant') : 'A';
+let view = ['phone', 'fold', 'desktop', 'both', 'all'].includes(params.get('view')) ? params.get('view') : (innerWidth < 900 ? 'phone' : 'both');
+let frames = [];
+const FRAMES = { phone: ['Phone · 390 px', 800], fold: ['Foldable open · 840 px', 800], desktop: ['Desktop · 1280 px', 800] };
+
+function renderFrame(fr) {
+  const scrolls = [...fr.app.querySelectorAll('.m-scroll')].map((el) => el.scrollTop);
+  fr.app.innerHTML = appHTML(fr);
+  fr.app.querySelectorAll('.m-scroll').forEach((el, i) => { el.scrollTop = scrolls[i] || 0; });
+  drawChart(fr.app.querySelector('.chart-host'));
+  const wide = fr.app.clientWidth >= 700;
+  fr.app.querySelectorAll('.wide-only').forEach((el) => { el.hidden = !wide; });
+}
+function render() { frames.forEach(renderFrame); }
+function act(fr, el) {
+  const ui = fr.ui;
+  switch (el.dataset.act) {
+    case 'menu': ui.menu = !ui.menu; break;
+    case 'open-metrics': ui.menu = false; ui.metrics = true; ui.expanded = false; break;
+    case 'close-metrics': ui.metrics = false; break;
+    case 'expand': ui.expanded = !ui.expanded; break;
+    case 'tab': ui.tab = el.dataset.tab; break;
+    case 'more': return;
+    default: return;
+  }
+  renderFrame(fr);
+}
+function build() {
+  const stage = document.getElementById('stage'); stage.innerHTML = ''; frames = [];
+  const kinds = view === 'all' ? ['phone', 'fold', 'desktop'] : view === 'both' ? ['phone', 'desktop'] : [view];
+  for (const kind of kinds) {
+    const wrap = document.createElement('div'); wrap.className = 'dwrap';
+    wrap.innerHTML = `<div class="dlabel">${FRAMES[kind][0]}</div><div class="dbox"><div class="device ${kind}">${kind === 'desktop' ? '<div class="browserbar"><i></i><i></i><i></i><span>reading-plan / charts</span></div>' : ''}<div class="app"></div></div></div>`;
+    stage.append(wrap);
+    const fr = { kind, ui: newUI(kind), box: wrap.querySelector('.dbox'), dev: wrap.querySelector('.device'), app: wrap.querySelector('.app') };
+    fr.app.addEventListener('click', (e) => { const el = e.target.closest('[data-act]'); if (el && el.dataset.act !== 'more') act(fr, el); });
+    fr.app.addEventListener('toggle', (e) => { if (e.target.matches('details.more')) fr.ui.more = e.target.open; }, true);
+    fr.app.addEventListener('keydown', (e) => { if (e.key === 'Escape') { if (fr.ui.menu) fr.ui.menu = false; else fr.ui.metrics = false; renderFrame(fr); } });
+    frames.push(fr);
+  }
+  render(); fit();
+}
+function fit() {
+  const avail = document.getElementById('stage').clientWidth - 32;
+  const nat = frames.map((f) => [f.dev.offsetWidth, f.dev.offsetHeight]);
+  const gaps = 24 * (nat.length - 1) + 2;
+  let s = Math.min(1, (avail - gaps) / sum(nat.map((n) => n[0])));
+  frames.forEach((f, i) => {
+    const fs = s < 0.42 ? Math.min(1, avail / nat[i][0]) : s;
+    f.dev.style.transform = `scale(${fs})`; f.box.style.width = nat[i][0] * fs + 'px'; f.box.style.height = nat[i][1] * fs + 'px';
+  });
+}
+function setURL() { const p = new URLSearchParams(location.search); p.set('variant', variant); p.set('view', view); history.replaceState(null, '', '?' + p); }
+function syncChrome() {
+  const v = VARIANTS[variant];
+  document.getElementById('vlabel').textContent = `${variant} · ${v.name}  (${KEYS.indexOf(variant) + 1}/${KEYS.length})`;
+  document.getElementById('desc').innerHTML = `<b>${variant}. ${v.name}</b>: ${v.desc}<ul>${v.bullets.map((x) => `<li>${x}</li>`).join('')}<li>Breakpoint: below 700 px the Metrics button stays in the chart menu; from 700 px (open foldable, tablet, desktop) charts sit left and Metrics right, and the menu drops the button.</li></ul>`;
+  document.querySelectorAll('.viewtoggle button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === view)));
+  setURL();
+}
+function go(d) { variant = KEYS[(KEYS.indexOf(variant) + d + KEYS.length) % KEYS.length]; frames.forEach((f) => { f.ui = newUI(f.kind); }); syncChrome(); render(); }
+document.getElementById('prev').onclick = () => go(-1);
+document.getElementById('next').onclick = () => go(1);
+document.querySelectorAll('.viewtoggle button').forEach((b) => b.addEventListener('click', () => { view = b.dataset.view; syncChrome(); build(); }));
+addEventListener('keydown', (e) => { if (e.target.closest('.app')) return; if (e.key === 'ArrowLeft') go(-1); if (e.key === 'ArrowRight') go(1); });
+addEventListener('resize', fit);
+syncChrome(); build();
+</script>
+</body>
+</html>

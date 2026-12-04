@@ -48,17 +48,16 @@ const tab = async (page, name) => {
   await page.evaluate(() => window.scrollTo(0, 0));
 };
 
-test('360x732 chart controls, arrange rows and Metrics table viewport retain native geometry', async ({ page }, testInfo) => {
+test('360x732 chart controls, arrange rows and the Metrics page retain native geometry', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 360, height: 732 });
   await populate(page, true);
   const original = await page.evaluate(() => localStorage.getItem(bundleKey));
   await tab(page, 'Charts');
   await openChartPanel(page, 'book');
-  const bookSelector = page.getByRole('combobox', { name: 'Book', exact: true });
-  await expect(bookSelector).toBeVisible();
-  const selector = await bookSelector.boundingBox();
+  const bookRow = page.locator('#chart-book-control .chart-book-option').first();
+  await expect(bookRow).toBeVisible();
   const plot = await page.locator('#charts svg').boundingBox();
-  expect(selector.height).toBe(48); // ReadingPlanUi.spinner minimum height.
+  expect(await bookRow.evaluate((row) => row.offsetHeight)).toBeGreaterThanOrEqual(48); // 48dp row minimum; long titles wrap.
   await openChartPanel(page, 'projection');
   const projectionCheckbox = page.locator('#chart-projection-toggle');
   await projectionCheckbox.focus();
@@ -70,22 +69,14 @@ test('360x732 chart controls, arrange rows and Metrics table viewport retain nat
   await page.screenshot({ path: testInfo.outputPath('charts-control-geometry.png') });
   await openChartPanel(page, 'view');
   await page.locator('#metrics-open').click();
-  const card = page.locator('#metrics-content .metrics-card').first();
-  const table = card.getByRole('table');
-  const cardBox = await card.boundingBox(), tableBox = await table.boundingBox();
-  expect(cardBox.x).toBe(36); // 20dp sheet + 16dp verticalBox padding.
-  expect(Math.abs(cardBox.y - 278)).toBeLessThan(1); // Native first card; sheet viewport rounding is sub-dp.
-  expect(tableBox.x - cardBox.x).toBe(14); // Drawable stroke is inside native padding.
-  expect(cardBox.x + cardBox.width - tableBox.x - tableBox.width).toBe(14);
-  expect(await card.evaluate(node => node.scrollWidth)).toBe(await card.evaluate(node => node.clientWidth));
-  expect(await table.evaluate(node => node.scrollWidth)).toBeGreaterThan(tableBox.width);
-  const titleBefore = await card.getByRole('heading').boundingBox();
-  await table.evaluate(node => { node.scrollLeft = node.scrollWidth; });
-  expect(await table.evaluate(node => node.scrollLeft)).toBeGreaterThan(0);
-  expect(await card.getByRole('heading').boundingBox()).toEqual(titleBefore);
-  expect(await table.boundingBox()).toEqual(tableBox);
-  await table.evaluate(node => { node.scrollLeft = 0; });
-  await page.screenshot({ path: testInfo.outputPath('metrics-inner-viewport.png') });
+  expect(await page.locator('#metrics-dialog').boundingBox()).toEqual({ x: 0, y: 0, width: 360, height: 732 });
+  const metrics = page.locator('#metrics-content');
+  await expect(metrics.getByRole('tablist', { name: 'Metrics views' })).toBeVisible();
+  for (const name of ['Overview', 'Books', 'Timeline']) {
+    await metrics.getByRole('tab', { name }).click();
+    expect(await metrics.evaluate(node => node.scrollWidth)).toBe(await metrics.evaluate(node => node.clientWidth)); // No sideways scroll.
+    await page.screenshot({ path: testInfo.outputPath(`metrics-${name.toLowerCase()}.png`) });
+  }
   await page.locator('#metrics-close').click();
   await tab(page, 'Books');
   const physical = await arrange(page, 'Physical books');

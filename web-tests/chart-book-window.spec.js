@@ -1,6 +1,6 @@
 const { test, expect } = require('@playwright/test');
 const { createHash } = require('node:crypto');
-const { openChartPanel } = require('./chart-menu-helpers');
+const { openChartPanel, chooseChartBook, toggleChartAll } = require('./chart-menu-helpers');
 
 // A book added after the plan was created has no saved baseline yet. Both the chart
 // and the metrics sheet must show that book's own scheduled window, not the plan's.
@@ -35,23 +35,18 @@ test('charts and metrics fall back to the book schedule when no baseline is save
   await expect(page.locator('#source-status')).toHaveText('JSON loaded in this browser. Transfers are manual.');
 
   await page.getByRole('button', { name: 'Charts', exact: true }).click();
-  await openChartPanel(page, 'view');
-  await page.getByRole('button', { name: 'All', exact: true }).click();
+  await toggleChartAll(page);
   const caption = page.locator('#chart-schedule');
   await expect(caption).toHaveText('Physical books: test — 2026-11-16 to 2027-01-06');
-  await openChartPanel(page, 'book');
-  await page.getByRole('combobox', { name: 'Book', exact: true }).click();
-  await page.getByRole('option', { name: 'Physical books - 2. test2', exact: true }).click();
+  await chooseChartBook(page, 'Physical books', '2. test2');
   await expect(caption).toHaveText('Physical books: test2 — 2027-01-07 to 2027-01-31');
 
-  await openChartPanel(page, 'view');
-  await page.getByRole('button', { name: 'Metrics', exact: true }).click();
-  const sheet = page.locator('#metrics-dialog');
-  const card = sheet.locator('.metrics-card').filter({ has: page.getByRole('heading', { name: 'Physical books', exact: true }) });
-  const rows = card.locator('tbody tr');
+  const panel = page.locator('#metrics-panel');
+  await panel.getByRole('tab', { name: 'Timeline' }).click();
+  const rows = panel.locator('.metrics-row');
   await expect(rows).toHaveCount(2);
-  await expect(rows.nth(0).locator('td').nth(4)).toHaveText('2026-11-16');
-  await expect(rows.nth(0).locator('td').nth(5)).toHaveText('2027-01-06');
-  await expect(rows.nth(1).locator('td').nth(4)).toHaveText('2027-01-07');
-  await expect(rows.nth(1).locator('td').nth(5)).toHaveText('2027-01-31');
+  await expect(rows.nth(0).locator('.label')).toHaveText('test');
+  await expect(rows.nth(0).locator('.metrics-span')).toHaveAttribute('title', 'Nov 16 – Jan 6, 2027');
+  await expect(rows.nth(1).locator('.label')).toHaveText('test2');
+  await expect(rows.nth(1).locator('.metrics-span')).toHaveAttribute('title', 'Jan 7, 2027 – Jan 31, 2027');
 });
