@@ -39,7 +39,7 @@ test('metrics open as a tabbed page on phones and sit beside the charts on wider
     'books.json': { schema_version: 2, sections: [section('Physical books', [book('paper', 'Paper')]),
       section('Digital books', [book('digital', 'Digital')]), section('Audiobooks', [{ id: 'audio', title: 'Audio',
         start_time_seconds: 0, end_time_seconds: 3600, current_time_seconds: 600, baseline_schedule }])] },
-    // Yesterday: 30 pages and 600 s, so the 14-day pace is about 2.1 pages and 43 s per reading day.
+    // Yesterday: 30 pages and 600 s, so the weighted recent pace is about 3 pages and 1 min per reading day.
     'sessions.json': { schema_version: 2, sessions: { paper: [{ id: 's-paper', date: yesterday, pages_read: 30, current_page: 30 }], digital: [],
       audio: [{ id: 's-audio', date: yesterday, time_listened_seconds: 600, current_time_seconds: 600 }] } },
   }, today);
@@ -61,19 +61,47 @@ test('metrics open as a tabbed page on phones and sit beside the charts on wider
 
   await sheet.getByRole('tab', { name: 'Forecast' }).click();
   await expect(sheet.getByRole('tab', { name: 'Forecast' })).toHaveAttribute('aria-selected', 'true');
-  const rows = sheet.locator('.metrics-forecast');
-  await expect(rows.locator('.name')).toHaveText(['Physical books', 'Digital books', 'Audiobooks']);
-  await expect(rows.locator('.metrics-badge')).toHaveText(['28 d early', 'No pace', '9 d late']);
-  await expect(rows.nth(0)).toContainText('you do 2.1 p/day');
-  await expect(rows.nth(2)).toContainText('you do 0:00:43/day');
-  await expect(sheet.locator('.metrics-callout')).toContainText("Digital books won't finish");
-  await expect(sheet.locator('.metrics-fix')).toContainText('Read 1.1 more digital pages a day.');
-  await expect(sheet.getByRole('img', { name: 'Pages left against the plan' })).toBeVisible();
-  await sheet.getByRole('button', { name: '7 d', exact: true }).click();
-  await expect(sheet.getByRole('button', { name: '7 d', exact: true })).toBeFocused();
-  await expect(rows.locator('.metrics-badge').first()).toHaveText('44 d early');
-  await sheet.getByRole('button', { name: 'Listening', exact: true }).click();
-  await expect(sheet.getByRole('img', { name: 'Listening left against the plan' })).toBeVisible();
+  // Weighted recent pace: paper about 3 p and audio about 1 min a reading day; digital has no reading, so it never finishes.
+  const cards = sheet.locator('.forecast-card');
+  await expect(cards.locator('h4')).toHaveText(['Physical books', 'Digital books', 'Audiobooks']);
+  await expect(cards.locator('header .forecast-badge')).toHaveText(['Probably on time', 'Late', 'Probably on time']);
+  await expect(sheet.getByRole('img', { name: '2 of 3 books on time' })).toBeVisible();
+  await expect(sheet.locator('.forecast-gauge')).toContainText("Digital books won't finish");
+  await expect(sheet.locator('.forecast-gauge .sub')).toHaveText('Late: Digital (Never)');
+  await expect(sheet.getByRole('slider', { name: 'Physical books daily pace' })).toHaveAttribute('aria-valuetext', '3 p');
+  await expect(sheet.getByRole('slider', { name: 'Audiobooks daily pace' })).toHaveAttribute('aria-valuetext', '1 min');
+  await expect(cards.nth(0).locator('.forecast-result')).toContainText('every deadline met');
+  await expect(cards.nth(1).locator('.forecast-result')).toContainText('1 book late');
+
+  // Dragging a slider updates the verdict in place without rebuilding the slider.
+  const digital = sheet.getByRole('slider', { name: 'Digital books daily pace' });
+  await digital.evaluate((input) => { input.dataset.kept = 'yes'; });
+  await digital.fill('2');
+  await expect(digital).toHaveAttribute('data-kept', 'yes');
+  await expect(digital).toHaveAttribute('aria-valuetext', '2 p');
+  await expect(cards.nth(1).locator('header .forecast-badge')).toHaveText('On track');
+  await expect(cards.nth(1).locator('.forecast-result')).toContainText('if you keep exactly this pace');
+  await expect(sheet.getByRole('img', { name: '3 of 3 books on time' })).toBeVisible();
+  await expect(sheet.locator('.forecast-gauge .sub')).toHaveText('Every book meets its deadline');
+  await sheet.getByRole('button', { name: 'Reset to my real pace' }).click();
+  await expect(sheet.getByRole('button', { name: 'Reset to my real pace' })).toBeFocused();
+  await expect(sheet.getByRole('img', { name: '2 of 3 books on time' })).toBeVisible();
+
+  // Drill into one format: its books by deadline, each with its own slider.
+  await sheet.locator('.forecast-drill').nth(1).click();
+  await expect(sheet.getByRole('button', { name: '← All formats' })).toBeFocused();
+  await expect(sheet.getByRole('group', { name: 'Formats' }).getByRole('button', { name: 'Digital books' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(sheet.locator('.forecast-row .title')).toHaveText(['Digital']);
+  await expect(sheet.locator('.forecast-row .forecast-badge')).toHaveText(['Never']);
+  await expect(sheet.locator('.forecast-row .meta')).toContainText('likely never');
+  await sheet.getByRole('slider', { name: 'Digital daily pace' }).fill('3');
+  await expect(sheet.locator('.forecast-row .forecast-badge')).toHaveText(/^\d+ d early$/);
+  await sheet.getByRole('group', { name: 'Formats' }).getByRole('button', { name: 'Audiobooks' }).click();
+  await expect(sheet.getByRole('button', { name: 'Audiobooks', pressed: true })).toBeFocused();
+  await expect(sheet.locator('.forecast-row .title')).toHaveText(['Audio']);
+  await sheet.getByRole('button', { name: '← All formats' }).click();
+  await expect(sheet.locator('.forecast-drill').nth(2)).toBeFocused();
+  await expect(sheet.locator('.forecast-card')).toHaveCount(3);
 
   await sheet.getByRole('tab', { name: 'Forecast' }).press('ArrowRight');
   await expect(sheet.getByRole('tab', { name: 'Timeline' })).toBeFocused();
