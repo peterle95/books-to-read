@@ -229,23 +229,28 @@ dialog:not(#entries-dialog):not(#metrics-dialog) h2 { font-size: 1.25rem; font-w
 /* The global SVG minimum is for charts, not the card's icons or artwork. */
 #books-today svg { min-width: 0; }
 #books-today {
-  --pad: clamp(8px, 3cqi, 32px); --inset: clamp(8px, 2.8cqi, 30px);
-  --gutter: clamp(6px, 2.5cqi, 28px); --gap: clamp(4px, 1.15cqi, 13px);
-  --ring-size: clamp(27px, 7.4cqi, 79px);
-  position: relative; isolation: isolate; overflow: hidden; max-width: 1080px; margin: 0 auto .75rem;
+  position: relative; isolation: isolate; overflow: hidden; container-type: inline-size;
+  max-width: 880px; margin: 0 auto .75rem;
   color: #fff5e7; font: 14px/1.4 system-ui, sans-serif;
-  padding: var(--pad); border: 1px solid #966b58; border-radius: clamp(12px, 4.5cqi, 46px);
+  border: 1px solid #966b58; border-radius: clamp(12px, 4.5cqi, 37px);
   background: radial-gradient(ellipse at 14% -16%, #8a4d32, transparent 55%), linear-gradient(128deg, #4a291c, #2b1914 56%, #201715);
   box-shadow: inset 0 2px 2px #ffd4ab55, inset 0 0 0 3px #ffbe9a19, 0 16px 42px #54281344;
 }
+/* Size the card's contents from its own width so the desktop sidebar stays proportional. */
+.books-today-body {
+  --pad: clamp(8px, 3cqi, 26px); --inset: clamp(8px, 2.8cqi, 24px);
+  --gutter: clamp(6px, 2.5cqi, 23px); --gap: clamp(4px, 1.15cqi, 11px);
+  --ring-size: clamp(27px, 7.4cqi, 64px);
+  padding: var(--pad);
+}
 .books-today-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--gap); margin-bottom: var(--gutter); }
 .books-today-head h3 {
-  display: flex; align-items: center; gap: clamp(6px, 2.5cqi, 25px); margin: 0; color: inherit;
-  font: 700 clamp(24px, 5.4cqi, 58px)/1 Georgia, serif; letter-spacing: -.035em;
+  display: flex; align-items: center; gap: clamp(6px, 2.5cqi, 20px); margin: 0; color: inherit;
+  font: 700 clamp(24px, 5.4cqi, 47px)/1 Georgia, serif; letter-spacing: -.035em;
 }
 .today-mark {
-  display: grid; place-items: center; width: clamp(28px, 6.3cqi, 65px); aspect-ratio: 1;
-  border: 1px solid #f7bd7a7a; border-radius: clamp(7px, 1.8cqi, 19px); color: #fff1d7;
+  display: grid; place-items: center; width: clamp(28px, 6.3cqi, 53px); aspect-ratio: 1;
+  border: 1px solid #f7bd7a7a; border-radius: clamp(7px, 1.8cqi, 15px); color: #fff1d7;
   background: radial-gradient(ellipse at 44% 75%, #bb763b, #65391f 65%, #492918);
   box-shadow: inset 0 1px 1px #ffe2b492, inset 0 -10px 21px #f4a85645, 0 4px 14px #21100e44;
 }
@@ -253,17 +258,17 @@ dialog:not(#entries-dialog):not(#metrics-dialog) h2 { font-size: 1.25rem; font-w
 .today-mark .today-icon { width: 63%; filter: drop-shadow(0 0 4px #ffd69c9c); }
 #books-today-summary {
   white-space: nowrap; padding: .42em .9em; border: 1px solid transparent; border-radius: 99px;
-  background: #eab39113; color: #e9d6c3; font-size: clamp(11px, 2.1cqi, 23px); font-variant-numeric: tabular-nums;
+  background: #eab39113; color: #e9d6c3; font-size: clamp(11px, 2.1cqi, 19px); font-variant-numeric: tabular-nums;
 }
 #books-today-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gutter); }
 #books-today .books-tile {
   --accent: #ffaaa6; --muted: #f1ccc5; --ribbon-hue: -34deg;
   --rim: #e18c875c; --top: #703b3c; --bottom: #382124; --bloom: #f8586248; --pill: #e66a6733;
-  display: grid; gap: var(--gap); min-width: 0; min-height: clamp(108px, 21.6cqi, 230px);
+  display: grid; gap: var(--gap); min-width: 0; min-height: clamp(108px, 21.6cqi, 188px);
   grid-template: "pages ring" auto "format ring" auto "title title" 1fr / minmax(0, 1fr) var(--ring-size);
   position: relative; isolation: isolate; overflow: hidden; padding: var(--inset);
   color: #fff7eb; font: inherit; text-align: left;
-  border: 1px solid var(--rim); border-radius: clamp(9px, 3.1cqi, 33px);
+  border: 1px solid var(--rim); border-radius: clamp(9px, 3.1cqi, 27px);
   background: radial-gradient(ellipse at 94% 102%, var(--bloom), transparent 58%), linear-gradient(148deg, var(--top), var(--bottom) 74%);
   box-shadow: inset 0 1px 2px #ffe1bf33, inset 0 0 0 2px #fff1dc0d, 0 8px 22px #180e0c48;
 }
@@ -281,19 +286,19 @@ dialog:not(#entries-dialog):not(#metrics-dialog) h2 { font-size: 1.25rem; font-w
 .today-ring { grid-area: ring; place-self: start end; width: var(--ring-size); height: var(--ring-size); color: var(--accent); }
 .today-pages {
   grid-area: pages; display: flex; flex-wrap: wrap; align-items: baseline;
-  gap: 2px clamp(3px, 1cqi, 10px); color: var(--muted); line-height: 1;
-  font-size: clamp(11px, 2.65cqi, 28px); font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+  gap: 2px clamp(3px, 1cqi, 8px); color: var(--muted); line-height: 1;
+  font-size: clamp(11px, 2.65cqi, 23px); font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
 }
-.today-pages strong { color: #fff7eb; font-size: clamp(22px, 4.45cqi, 48px); font-weight: 760; }
-.today-audio .today-pages strong { font-size: clamp(15px, 3.7cqi, 40px); }
+.today-pages strong { color: #fff7eb; font-size: clamp(22px, 4.45cqi, 39px); font-weight: 760; }
+.today-audio .today-pages strong { font-size: clamp(15px, 3.7cqi, 33px); }
 .today-format {
   grid-area: format; display: flex; align-items: center; gap: .42em; justify-self: start; align-self: start; max-width: 100%;
-  font-size: clamp(11px, 2.35cqi, 24px); font-weight: 550; line-height: 1.15;
+  font-size: clamp(11px, 2.35cqi, 20px); font-weight: 550; line-height: 1.15;
   border: 1px solid var(--rim); border-radius: 99px; padding: .36em .68em; background: var(--pill);
 }
 .today-format .today-icon { color: var(--accent); filter: drop-shadow(0 0 4px var(--accent)); }
 .books-tile .t {
-  grid-area: title; align-self: end; font-size: clamp(14px, 3.6cqi, 38px); line-height: 1.08;
+  grid-area: title; align-self: end; font-size: clamp(14px, 3.6cqi, 31px); line-height: 1.08;
   font-weight: 730; letter-spacing: -.025em; overflow-wrap: anywhere; text-shadow: 0 1px 8px #211512aa;
 }
 #books-today .books-tile:focus-visible { outline: 2px solid #ffc686; outline-offset: -3px; }
@@ -348,10 +353,26 @@ dialog:not(#entries-dialog):not(#metrics-dialog) h2 { font-size: 1.25rem; font-w
 .books-move { width: 2.75rem; min-height: 2.75rem; padding: 0; font-size: 1.125rem; color: #3a241a; background: #f7ede2; border-color: #d6baa1; }
 .books-between { --g: #d6baa1; display: flex; flex-wrap: wrap; justify-content: center; gap: .375rem; padding: .3125rem 0; }
 .books-between .books-link[aria-pressed="true"] { color: #fff8f0; background: var(--g); border: 1px solid var(--g); }
-@media (min-width: 900px) {
+/* Tablet and desktop: equal fixed-height lanes on the left, Today on the right. Only each lane's list scrolls. */
+@media (min-width: 700px) {
   #books-formats { display: none; }
-  #books-board { grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; }
-  .books-lane:not(.current) { display: block; }
+  #books-content {
+    display: grid; grid-template-columns: minmax(0, 1fr) clamp(280px, 30vw, 430px);
+    grid-template-areas: "board today"; gap: 1rem; align-items: start;
+  }
+  #books-board {
+    grid-area: board; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: minmax(0, 1fr); align-content: stretch; align-items: stretch; gap: .75rem;
+    height: calc(100dvh - 10.5rem); min-height: 22rem; overflow: hidden;
+  }
+  #books-board .books-lane:nth-child(3) { grid-column: 1 / -1; }
+  #books-today { grid-area: today; max-width: none; margin: 0; }
+  .books-lane:not(.current) { display: flex; }
+  .books-lane { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+  .books-lane > header, .books-lane > .books-lane-error { flex: none; }
+  .books-lane-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  #screen-books .books-add { flex: none; }
+  body:has(#screen-books:not([hidden])) { padding-bottom: 0; }
 }
 
 /* Book detail: a full page on phones, a centred sheet on desktop. */

@@ -366,7 +366,7 @@ const renderTimeline = (section, label, groups, targets) => {
   }));
   const add = element('button', { type: 'button', class: 'books-add', 'aria-label': `Add book to ${label}` }, '+ Add book');
   add.addEventListener('click', () => openBookDetail({ label }, add));
-  const parts = [active.length ? list : element('p', { class: 'books-lane-empty' }, section.books.length ? 'Every book is finished.' : 'No books in this format yet.'), add];
+  const parts = [active.length ? list : element('p', { class: 'books-lane-empty' }, section.books.length ? 'Every book is finished.' : 'No books in this format yet.')];
   const finished = section.books.filter((book) => !bookProgress(book, label).units.remaining);
   if (finished.length) {
     const open = openFinished.has(label);
@@ -383,7 +383,7 @@ const renderTimeline = (section, label, groups, targets) => {
     }))] : [];
     parts.push(element('div', { class: 'books-finished' }, toggle, ...items));
   }
-  return parts;
+  return { add, body: parts };
 };
 
 const renderArrange = (section, label, groups) => {
@@ -421,7 +421,7 @@ const renderArrange = (section, label, groups) => {
     }
   });
   rows.push(element('li', { class: 'books-between' }, insert('+ Add at the end', null)));
-  return [element('div', { class: 'books-arrange-tools' }, clear), element('ol', { class: 'books-arrange' }, ...rows)];
+  return { body: [element('div', { class: 'books-arrange-tools' }, clear), element('ol', { class: 'books-arrange' }, ...rows)] };
 };
 
 const renderBooks = (current) => {
@@ -449,10 +449,12 @@ const renderBooks = (current) => {
       renderBooks(readBundleFiles());
       booksBoard.querySelector(`[data-focus-key="toggle:${label}"]`)?.focus();
     });
+    const content = arrangingLane ? renderArrange(section, label, groups) : renderTimeline(section, label, groups, targets);
     lanes.push(element('section', { class: `books-lane${booksFormat === label ? ' current' : ''}`, 'data-format': label, 'aria-label': label },
       element('header', {}, element('h3', {}, label), toggle),
       ...(error ? [element('p', { class: 'books-lane-error' }, error)] : []),
-      ...(arrangingLane ? renderArrange(section, label, groups) : renderTimeline(section, label, groups, targets))));
+      element('div', { class: 'books-lane-scroll' }, ...content.body),
+      ...(content.add ? [content.add] : [])));
   }
   formats.replaceChildren(...buttons);
   booksBoard.replaceChildren(...lanes);
