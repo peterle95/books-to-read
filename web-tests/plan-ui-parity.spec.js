@@ -43,6 +43,7 @@ test('active plan actions expose next quarter and rest edits rebuild the baselin
   await expect(page.getByRole('heading', { name: 'Plan', exact: true })).toBeVisible();
   await expect(page.locator('#plan-rest')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Recalculate current plan' })).toBeHidden();
+  await page.getByRole('button', { name: 'Session', exact: true }).click();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByLabel('Bundle files').setInputFiles(fixture());
   page.once('dialog', (dialog) => dialog.accept());

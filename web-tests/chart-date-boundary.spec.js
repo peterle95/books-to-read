@@ -72,6 +72,7 @@ for (const [today, paceLabels, quietLabels] of [
     expect(errors).toEqual([]);
     if (today === '9999-12-31') {
       await page.clock.setFixedTime(new Date('2026-10-01T12:00:00Z'));
+      await page.getByRole('button', { name: 'Session', exact: true }).click();
       await page.getByRole('button', { name: 'Settings', exact: true }).click();
       await page.getByLabel('Bundle files').setInputFiles(fixture('2026-10-01'));
       page.once('dialog', (dialog) => dialog.accept());

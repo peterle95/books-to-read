@@ -64,17 +64,27 @@ for (const width of [320, 1440]) {
     await expect(plan).toHaveAttribute('aria-pressed', 'true');
     await expect(page.locator('#plan-projections')).toBeHidden();
     await schedule.click();
+    await expect(page.locator('#plan-schedule')).toBeVisible();
+    // Settings is only offered on the Session tab.
+    await main.getByRole('button', { name: 'Books' }).click();
+    await expect(page.locator('.app-header')).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Settings', exact: true })).toBeHidden();
+    await main.getByRole('button', { name: 'Session' }).click();
+    await expect(page.locator('.app-header')).toBeVisible();
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await expect(page.locator('#screen-settings')).toBeVisible();
     await page.getByRole('button', { name: 'Done', exact: true }).click();
-    await expect(plan).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.locator('#plan-schedule')).toBeHidden();
+    await expect(page.locator('#screen-session')).toBeVisible();
   });
 }
 
-test('settings remain accessible by keyboard and return to the previous tab', async ({ page }) => {
+test('settings open by keyboard from Session and are absent from other tabs', async ({ page }) => {
   await page.goto('./');
   const tabs = page.getByRole('navigation', { name: 'Main navigation' });
   await tabs.getByRole('button', { name: 'Books' }).click();
+  await expect(page.locator('.app-header')).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Settings', exact: true })).toBeHidden();
+  await tabs.getByRole('button', { name: 'Session' }).click();
   await page.getByRole('button', { name: 'Settings', exact: true }).focus();
   await page.keyboard.press('Enter');
   await expect(page.locator('#screen-settings')).toBeVisible();
@@ -83,6 +93,6 @@ test('settings remain accessible by keyboard and return to the previous tab', as
   await expect(page.locator('#screen-books')).toBeHidden();
   await page.keyboard.press('Tab');
   await page.getByRole('button', { name: 'Done', exact: true }).click();
-  await expect(page.locator('#screen-books')).toBeVisible();
-  await expect(tabs.getByRole('button', { name: 'Books' })).toHaveAttribute('aria-current', 'page');
+  await expect(page.locator('#screen-session')).toBeVisible();
+  await expect(tabs.getByRole('button', { name: 'Session' })).toHaveAttribute('aria-current', 'page');
 });

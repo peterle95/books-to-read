@@ -13,6 +13,7 @@ for (const [name, viewport] of Object.entries({
 
     for (const screen of screens) {
       if (screen === 'settings') {
+        await nav.getByRole('button', { name: 'Session', exact: true }).click();
         await page.getByRole('button', { name: 'Settings', exact: true }).click();
       } else if (screen !== 'session') {
         await nav.getByRole('button', { name: screen[0].toUpperCase() + screen.slice(1), exact: true }).click();

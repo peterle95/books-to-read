@@ -27,12 +27,12 @@ const stored = (page) => page.evaluate(() => localStorage.getItem('reading-plan-
 const near = (actual, expected) => expect(Math.abs(actual - expected)).toBeLessThan(1 / 3);
 const capture = (page, info, name) => page.screenshot({ path: info.outputPath(`${name}.png`) });
 
-test('Charts book list renders inside the drill-in with 48dp rows', async ({ page }) => {
+test('Charts book list renders inside the book popover with 48dp rows', async ({ page }) => {
   const before = await stored(page);
   // Accepted native-control crop: 360x732 CSS px, 48dp rows.
   await tab(page, 'Charts');
   await openChartPanel(page, 'book');
-  const list = page.locator('#chart-menu #chart-book-control');
+  const list = page.locator('#chart-book-menu #chart-book-control');
   const rows = await list.getByRole('button').all();
   expect(rows.length).toBeGreaterThan(0);
   for (const row of rows) {
@@ -43,7 +43,7 @@ test('Charts book list renders inside the drill-in with 48dp rows', async ({ pag
   }
   await expect(list.locator('[aria-current="true"]')).toHaveCount(1);
   await page.keyboard.press('Escape');
-  await expect(page.locator('[data-chart-view="book"]')).toBeFocused();
+  await expect(page.locator('#chart-book-toggle')).toBeFocused();
   expect(await stored(page)).toBe(before);
 });
 

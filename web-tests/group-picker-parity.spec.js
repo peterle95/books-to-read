@@ -20,6 +20,7 @@ write_json_bundle(sys.argv[1], sections, date(2030,1,1), date(2030,3,31), 'Quart
 `, directory]);
     await page.goto('./');
     const importFiles = async () => {
+      await page.getByRole('button', { name: 'Session', exact: true }).click();
       await page.getByRole('button', { name: 'Settings', exact: true }).click();
       await page.getByLabel('Bundle files').setInputFiles(names.map((name) => path.join(directory, name)));
       page.once('dialog', (dialog) => dialog.accept());
@@ -89,6 +90,7 @@ write_json_bundle(sys.argv[1], sections, date(2030,1,1), date(2030,3,31), 'Quart
     await expect(physical.locator('.books-node.multi .books-together')).toHaveText('Read together');
     await expect(digital.locator('.books-node.multi .books-card .t')).toHaveText(['Digital A', 'Digital B']);
     const final = await snapshot();
+    await page.getByRole('button', { name: 'Session', exact: true }).click();
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     const downloading = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Export bundle ZIP', exact: true }).click();

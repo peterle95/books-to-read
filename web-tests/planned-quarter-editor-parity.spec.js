@@ -103,6 +103,7 @@ test('one validated Save preserves other file bytes, stable IDs, positions and g
   expect(planned.sections[2].books[0]).not.toHaveProperty('start_page');
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'planned-editor-'));
   try {
+    await page.getByRole('button', { name: 'Session', exact: true }).click();
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     const download = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Export bundle ZIP' }).click();
@@ -133,6 +134,7 @@ test('removing a grouped book retains consecutive survivors and renumbers them',
 
 for (const group of [[3, 2, 1], ['Third', 'Second', 'First']]) {
   test(`reversed ${typeof group[0]} groups retain survivors and unrelated stable IDs after cross-format Save`, async ({ page }) => {
+    await page.getByRole('button', { name: 'Session', exact: true }).click();
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByLabel('Bundle files').setInputFiles(fixture(group, (sections) => {
       sections[0].books.push(book('Fourth', 4), book('Fifth', 5));
@@ -165,6 +167,7 @@ for (const group of [[3, 2, 1], ['Third', 'Second', 'First']]) {
 
   test(`overlapping reversed ${typeof group[0]} planned groups are rejected without replacing storage`, async ({ page }) => {
     const original = await raw(page);
+    await page.getByRole('button', { name: 'Session', exact: true }).click();
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByLabel('Bundle files').setInputFiles(fixture(group, (sections) => {
       sections[0].simultaneous_groups.push(typeof group[0] === 'number' ? [3, 2] : ['Third', 'Second']);
@@ -176,6 +179,7 @@ for (const group of [[3, 2, 1], ['Third', 'Second', 'First']]) {
 
   for (const action of ['save', 'rename', 'remove']) {
     test(`reversed ${typeof group[0]} groups survive planned ${action}`, async ({ page }) => {
+      await page.getByRole('button', { name: 'Session', exact: true }).click();
       await page.getByRole('button', { name: 'Settings', exact: true }).click();
       await page.getByLabel('Bundle files').setInputFiles(fixture(group));
       page.once('dialog', (dialog) => dialog.accept());
@@ -288,6 +292,7 @@ test('planned Add and Update follow Android: blank start default, page zero, nat
   expect(planned.sections[2].books[0]).toMatchObject({ title: 'Audio', start_time_seconds: 3900, end_time_seconds: 5400, duration_seconds: 1500 });
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'planned-validation-'));
   try {
+    await page.getByRole('button', { name: 'Session', exact: true }).click();
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     const download = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Export bundle ZIP' }).click();

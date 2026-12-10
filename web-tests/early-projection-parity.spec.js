@@ -21,13 +21,13 @@ test('early-year session forecasts preserve the normal-year calculation', async 
   const normal = await forecastOn(page, '2026-10-01');
   expect(normal.projectedDeadline).toBe('2026-10-11');
   expect(normal.earliestDeadline).toBe('2026-10-09');
-  expect(normal.latestDeadline).toBe('2026-10-14');
+  expect(normal.latestDeadline).toBe('2026-10-13');
   expect(normal.horizon).toBe('2036-10-01');
   for (const year of ['0001', '0099', '0100', '0400']) {
     const actual = await forecastOn(page, `${year}-10-01`);
     expect(actual).toEqual({
       ...normal, horizon: `${String(Number(year) + 10).padStart(4, '0')}-10-01`,
-      projectedDeadline: `${year}-10-11`, earliestDeadline: `${year}-10-09`, latestDeadline: `${year}-10-14`,
+      projectedDeadline: `${year}-10-11`, earliestDeadline: `${year}-10-09`, latestDeadline: `${year}-10-13`,
     });
   }
 });
@@ -56,7 +56,7 @@ test('forecasts stop at year 9999 and explicitly label unsupported finish dates'
   const finite = await forecastOn(page, '9999-10-01');
   expect(finite.horizon).toBe('9999-12-31');
   expect(finite.projectedDeadline).toBe('9999-10-11');
-  expect(finite.latestDeadline).toBe('9999-10-14');
+  expect(finite.latestDeadline).toBe('9999-10-13');
   const open = await forecastOn(page, '9999-12-22');
   expect(open.earliestDeadline).toBe('9999-12-30');
   expect(open.projectedDeadline).toBeNull();

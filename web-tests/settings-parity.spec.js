@@ -27,24 +27,36 @@ const importFiles = async (page, files) => {
 };
 
 for (const width of [390, 1440]) {
-  test(`the Settings button opens idempotently and Done returns to each tab at ${width}px`, async ({ page }) => {
+  test(`the Settings button opens only from Session and Done returns there at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     await page.goto('./');
+    const nav = page.getByRole('navigation', { name: 'Main navigation' });
     for (const tab of ['Session', 'Plan', 'Books', 'Charts']) {
-      await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: tab, exact: true }).click();
+      await nav.getByRole('button', { name: tab, exact: true }).click();
       const settings = page.getByRole('button', { name: 'Settings', exact: true });
+      if (tab !== 'Session') {
+        // Only Charts keeps a header, and only for its menu button.
+        if (tab === 'Charts') await expect(page.locator('.app-header')).toBeVisible();
+        else await expect(page.locator('.app-header')).toBeHidden();
+        await expect(page.locator('.app-header h1')).toBeHidden();
+        await expect(settings).toBeHidden();
+        continue;
+      }
       await settings.press('Enter');
-      await settings.click();
       await expect(page.locator('#screen-settings')).toBeVisible();
-      await expect(settings).toHaveAttribute('aria-expanded', 'true');
+      await expect(page.locator('#open-settings')).toHaveAttribute('aria-expanded', 'true');
       await expect(page.locator('main > .screen:not([hidden])')).toHaveCount(1);
+      await expect(page.locator('.app-header')).toBeHidden();
       const box = await page.locator('.header-actions').boundingBox();
-      expect(box.x + box.width).toBeLessThanOrEqual(width);
+      expect(box).toBeNull();
       await page.getByRole('button', { name: 'Done', exact: true }).click();
-      await expect(page.locator(`#screen-${tab.toLowerCase()}`)).toBeVisible();
-      await expect(page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: tab, exact: true })).toHaveAttribute('aria-current', 'page');
-      await expect(settings).toHaveAttribute('aria-expanded', 'false');
+      await expect(page.locator('#screen-session')).toBeVisible();
+      await expect(nav.getByRole('button', { name: 'Session', exact: true })).toHaveAttribute('aria-current', 'page');
+      await expect(page.locator('#open-settings')).toHaveAttribute('aria-expanded', 'false');
+      const actions = await page.locator('.header-actions').boundingBox();
+      expect(actions.x + actions.width).toBeLessThanOrEqual(width);
     }
+    await nav.getByRole('button', { name: 'Session', exact: true }).click();
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     expect(await page.locator('#screen-settings').evaluate((screen) => {
       const before = (left, right) => !!(screen.querySelector(left).compareDocumentPosition(screen.querySelector(right)) & Node.DOCUMENT_POSITION_FOLLOWING);
@@ -95,6 +107,7 @@ test('imported summary options survive book edits and manual ZIP round-trip with
     await page.getByRole('button', { name: 'Books', exact: true }).click();
     await addBook(page, 'Physical books', { title: 'Preserve options', from: '1', to: '20' });
     expect(await page.evaluate(() => readBundleFiles().plan.stats_options)).toEqual(options);
+    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Session', exact: true }).click();
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     const download = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Export bundle ZIP' }).click();

@@ -31,6 +31,7 @@ write_json_bundle(sys.argv[1], [BookSection(label, [], []) for label in ['Physic
 }
 
 async function checkExport(page, directory, assertions) {
+  await page.getByRole('button', { name: 'Session', exact: true }).click();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export bundle ZIP' }).click();
@@ -301,6 +302,7 @@ test('clock input, start-date overrides, preserved summary settings and planned-
     await editBook(page, 'Clock audio');
     await chooseDate(page, page.getByLabel('Start date override', { exact: true }), '2026-11-10');
     await saveDetail(page);
+    await page.getByRole('button', { name: 'Session', exact: true }).click();
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Save summary settings' })).toHaveCount(0);
     await tab(page, 'Plan');

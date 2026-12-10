@@ -64,7 +64,7 @@ test('metrics open as a tabbed page on phones and sit beside the charts on wider
   // Weighted recent pace: paper about 3 p and audio about 1 min a reading day; digital has no reading, so it never finishes.
   const cards = sheet.locator('.forecast-card');
   await expect(cards.locator('h4')).toHaveText(['Physical books', 'Digital books', 'Audiobooks']);
-  await expect(cards.locator('header .forecast-badge')).toHaveText(['Probably on time', 'Late', 'Probably on time']);
+  await expect(cards.locator('header .forecast-badge')).toHaveText(['On track', 'Late', 'Probably on time']);
   await expect(sheet.getByRole('img', { name: '2 of 3 books on time' })).toBeVisible();
   await expect(sheet.locator('.forecast-gauge')).toContainText("Digital books won't finish");
   await expect(sheet.locator('.forecast-gauge .sub')).toHaveText('Late: Digital (Never)');
@@ -119,6 +119,40 @@ test('metrics open as a tabbed page on phones and sit beside the charts on wider
   expect(side.x).toBeGreaterThanOrEqual(charts.x + charts.width);
   await openChartPanel(page, 'view');
   await expect(page.locator('#metrics-open')).toBeHidden();
+});
+
+test('a late forecast that lands on the deadline is on track in the format and book views', async ({ page }) => {
+  const today = '2026-12-10';
+  const deadline = '2026-12-31';
+  await page.clock.setFixedTime(new Date(`${today}T12:00:00`));
+  await importBundle(page, {
+    'plan.json': { schema_version: 2, start_date: '2026-12-01', end_date: '2027-01-31', end_label: 'Quarter end' },
+    'books.json': { schema_version: 2, sections: [
+      { label: 'Physical books', books: [{ id: 'paper', title: 'Paper', start_page: 1, end_page: 60, current_page: 30,
+        baseline_schedule: { start_date: '2026-12-01', deadline, daily_target: 2 } }], simultaneous_groups: [] },
+      { label: 'Digital books', books: [], simultaneous_groups: [] },
+      { label: 'Audiobooks', books: [], simultaneous_groups: [] },
+    ] },
+    'sessions.json': { schema_version: 2, sessions: { paper: [{ id: 's-paper', date: '2026-12-09', pages_read: 30, current_page: 30 }] } },
+  }, today);
+
+  const sheet = await openMetricsPage(page);
+  await sheet.getByRole('tab', { name: 'Forecast' }).click();
+  // The previous slow pace (1 page/day) would finish Jan 8; the new slow pace finishes on Dec 31.
+  const card = sheet.locator('.forecast-card');
+  await expect(card.locator('header .forecast-badge')).toHaveText('On track');
+  await expect(card.locator('.forecast-result b')).toHaveText('Dec 20');
+  await expect(card.locator('.forecast-result small')).toContainText('range Dec 16–31');
+  await expect(sheet.locator('.forecast-gauge .seg')).toHaveClass('seg st-safe');
+
+  await card.locator('.forecast-drill').click();
+  await expect(sheet.locator('.forecast-dhead .forecast-badge')).toHaveText('On track');
+  const row = sheet.locator('.forecast-row');
+  await expect(row.locator('.meta')).toHaveText('due Dec 31 · likely Dec 20 (Dec 16–31)');
+  await expect(row.locator('.forecast-badge')).toHaveClass('forecast-badge st-safe');
+  await sheet.getByRole('slider', { name: 'Paper daily pace' }).fill('2');
+  await expect(row.locator('.meta')).toHaveText('due Dec 31 · likely Dec 24');
+  await expect(row.locator('.forecast-badge')).toHaveText('7 d early');
 });
 
 test('current daily pace uses remaining work and saved windows without changing baselines or bundle bytes', async ({ page }) => {

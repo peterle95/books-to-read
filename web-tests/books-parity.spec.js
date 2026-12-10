@@ -64,6 +64,7 @@ write_json_bundle(sys.argv[1], sections, today, today + timedelta(days=3), 'Quar
     await fillBook(page, { title: 'First', from: '1', to: '5' });
     await saveDetail(page);
     expect((await order()).slice(1)).toEqual(['a', 'b', 'c']);
+    await page.getByRole('button', { name: 'Session', exact: true }).click();
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     const downloadPromise = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Export bundle ZIP' }).click();

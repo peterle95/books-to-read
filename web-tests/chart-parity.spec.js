@@ -59,8 +59,8 @@ test('charts select one eligible book across formats; All and projection toggle 
   await expect(page.locator('#chart-forecast')).toContainText('Estimated finish range:');
 
   await chartBookOption(page, 'Digital books', '1. Digital').click();
-  await expect(page.locator('#chart-menu')).toBeHidden();
-  await expect(page.getByRole('button', { name: 'Chart menu', exact: true })).toBeFocused();
+  await expect(page.locator('#chart-book-menu')).toBeHidden();
+  await expect(page.locator('#chart-book-toggle')).toBeFocused();
   await expect(page.getByRole('img', { name: 'Reading chart for Digital' })).toBeVisible();
   await openChartPanel(page, 'projection');
   await toggle.uncheck();
@@ -71,7 +71,7 @@ test('charts select one eligible book across formats; All and projection toggle 
   await openChartPanel(page, 'book');
   await chartBookOption(page, 'Audiobooks', '1. Audio').focus();
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('button', { name: 'Chart menu', exact: true })).toBeFocused();
+  await expect(page.locator('#chart-book-toggle')).toBeFocused();
   await expect(page.locator('#chart-book-summary')).toHaveText('Audio');
   await expect(page.getByRole('img', { name: 'Reading chart for Audio' })).toBeVisible();
   await expect(page.locator('#charts svg')).toContainText('Time (top); time/day (bottom strip)');
@@ -81,7 +81,7 @@ test('charts select one eligible book across formats; All and projection toggle 
   await expect(page.locator('#charts polyline')).toHaveCount(4);
 
   await toggleChartAll(page);
-  await expect(page.locator('[data-chart-panel="book"]')).toBeVisible();
+  await expect(page.locator('#chart-book-menu')).toBeVisible();
   expect(await chartBookEntries(page)).toEqual({
     entries: ['Physical books - 1. Paper', 'Physical books - 1. Finished', 'Digital books - 1. Digital',
       'Digital books - 1. Unstarted', 'Audiobooks - 1. Audio'],

@@ -36,17 +36,27 @@ const importFixture = async (page, fixture) => {
   return page.evaluate(() => localStorage.getItem('reading-plan-bundle-v1'));
 };
 
-test('chart menu matches toggle motion and dismisses one level at a time', async ({ page }, testInfo) => {
+test('chart menu and book picker match toggle motion and dismiss one level at a time', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 320, height: 700 });
   await importFixture(page);
   await page.getByRole('button', { name: 'Charts', exact: true }).click();
   const toggle = page.getByRole('button', { name: 'Chart menu', exact: true });
   const menu = page.locator('#chart-menu');
+  const bookToggle = page.locator('#chart-book-toggle');
+  const bookMenu = page.locator('#chart-book-menu');
+  // The Book control shares the header row with the chart menu button, above the plot.
+  await expect(bookToggle).toContainText('Book');
+  await expect(page.locator('#chart-book-summary')).toHaveText('Paper');
+  const plot = await page.locator('#charts svg').boundingBox(), pill = await bookToggle.boundingBox();
+  const menuButton = await toggle.boundingBox();
+  expect(pill.y + pill.height / 2).toBeCloseTo(menuButton.y + menuButton.height / 2, 0);
+  expect(pill.y + pill.height).toBeLessThanOrEqual(plot.y);
   await page.screenshot({ path: testInfo.outputPath('charts-clean.png') });
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-  // All lives in the Book panel; the main list keeps a single, larger Metrics action.
+  // All lives in the Book picker; the main list keeps a single, larger Metrics action.
   await expect(page.locator('#charts-all')).toBeHidden();
+  await expect(page.locator('[data-chart-view="book"]')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Metrics', exact: true })).toBeVisible();
   expect(await page.locator('#metrics-open').evaluate((button) => button.offsetHeight)).toBeGreaterThanOrEqual(56);
   await expect(menu.locator('[data-chart-view="view"]')).toHaveCount(0);
@@ -61,29 +71,39 @@ test('chart menu matches toggle motion and dismisses one level at a time', async
   expect(rect.x + rect.width).toBeCloseTo(anchor.x + anchor.width);
   expect(rect.y - anchor.y - anchor.height).toBe(8);
   await page.screenshot({ path: testInfo.outputPath('charts-menu.png') });
-  await page.locator('[data-chart-view="book"]').click();
-  await expect(page.locator('[data-chart-panel="book"]')).toBeVisible();
+  await toggle.click();
+  await bookToggle.click();
+  await expect(bookToggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(bookMenu).toBeVisible();
   await expect(page.getByRole('button', { name: 'Reading Now', exact: true })).toBeVisible();
+  await bookMenu.evaluate(async (element) => { await Promise.all(element.getAnimations().map((animation) => animation.finished)); });
+  const sheet = await bookMenu.boundingBox(), button = await bookToggle.boundingBox();
+  expect(sheet.x).toBeCloseTo(button.x);
+  expect(sheet.y - button.y - button.height).toBe(8);
+  expect(sheet.width).toBe(280);
   await page.screenshot({ path: testInfo.outputPath('charts-book-list.png') });
   await page.keyboard.press('Escape');
-  await expect(page.locator('[data-chart-view="book"]')).toBeFocused();
-  await page.keyboard.press('Escape');
-  await expect(menu).toBeHidden();
-  await expect(toggle).toBeFocused();
+  await expect(bookMenu).toBeHidden();
+  await expect(bookToggle).toBeFocused();
   await expect(page.locator('.chart-menu-icon')).toHaveCSS('transition-duration', '0.35s');
   await expect(page.locator('.chart-menu-icon')).toHaveCSS('transition-timing-function', 'cubic-bezier(0.65, 0, 0.35, 1)');
   await page.locator('.chart-menu-icon').evaluate(async (icon) => { await Promise.all(icon.getAnimations().map((animation) => animation.finished)); });
   await expect(page.locator('.chart-menu-icon')).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 0)');
   await toggle.click();
-  await page.locator('h1').click();
+  await page.locator('.app-header').click({ position: { x: 2, y: 2 } });
   await expect(menu).toBeHidden();
-  await toggle.click();
+  await bookToggle.click();
+  await expect(bookMenu).toBeVisible();
   await page.getByRole('button', { name: 'Plan', exact: true }).click();
-  await expect(toggle).toBeHidden();
+  await expect(bookToggle).toBeHidden();
   await page.getByRole('button', { name: 'Charts', exact: true }).click();
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(bookMenu).toBeHidden();
+  await expect(bookToggle).toHaveAttribute('aria-expanded', 'false');
   await expect(page.locator('.tab-bar button')).toHaveText(['Session', 'Plan', 'Books', 'Charts']);
   await page.emulateMedia({ reducedMotion: 'reduce' });
+  await bookToggle.click();
+  await expect(bookMenu).toHaveCSS('animation-name', 'none');
+  await page.keyboard.press('Escape');
   await toggle.click();
   await expect(page.locator('.chart-menu-icon')).toHaveCSS('transition-duration', '0s');
   await expect(menu).toHaveCSS('animation-name', 'none');
@@ -120,8 +140,8 @@ test('charts fill available height with labelled axes while controls stay in the
     await expect(svg.locator('.chart-daily-peak, foreignObject')).toHaveCount(0);
   }
   await chooseChartBook(page, 'Audiobooks', '1. Audio');
-  await expect(page.locator('#chart-menu')).toBeHidden();
-  await expect(page.getByRole('button', { name: 'Chart menu', exact: true })).toBeFocused();
+  await expect(page.locator('#chart-book-menu')).toBeHidden();
+  await expect(page.locator('#chart-book-toggle')).toBeFocused();
   await expect(svg.locator('text').filter({ hasText: /^Time$/ })).toHaveCount(1);
   await expect(svg.locator('text').filter({ hasText: /^Time\/day$/ })).toHaveCount(1);
   await expect(svg.locator('.chart-left-tick')).toHaveText(['0:00:00', '0:15:01', '0:30:01', '0:45:01', '1:00:01']);
@@ -195,6 +215,45 @@ test('chart panels expand, reveal full daily range and reset without changing st
   await page.setViewportSize({ width: 320, height: 700 });
   await expect.poll(ratio).toBeCloseTo(.8, 3);
   expect(await page.evaluate(() => localStorage.getItem('reading-plan-bundle-v1'))).toBe(before);
+});
+
+test('expanded charts add gridlines, dates and a tap-a-day readout, then restore the compact view', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await importFixture(page);
+  await page.getByRole('button', { name: 'Charts', exact: true }).click();
+  const svg = page.locator('#charts svg');
+  const daily = page.getByRole('button', { name: 'Pages per day chart', exact: true });
+  const main = page.getByRole('button', { name: 'Pages chart', exact: true });
+  const compactDates = await svg.locator('.chart-date-label').count();
+  const compactDaily = await svg.locator('.chart-daily-tick').allTextContents();
+  const compactLeft = await svg.locator('.chart-left-tick').count();
+  expect(compactDates).toBe(5);
+
+  await daily.click();
+  await expect.poll(() => svg.locator('.chart-daily-tick').count()).toBeGreaterThan(compactDaily.length);
+  await expect.poll(() => svg.locator('.chart-date-label').count()).toBeGreaterThan(compactDates);
+
+  await main.click();
+  await expect.poll(() => svg.locator('.chart-left-tick').count()).toBeGreaterThan(compactLeft);
+  await expect(svg.locator('.chart-left-tick').last()).toHaveText('100');
+  await page.screenshot({ path: testInfo.outputPath('expanded-detail.png') });
+
+  // A tap reads the nearest day; the same tap clears the readout again.
+  const box = await svg.boundingBox();
+  await page.mouse.click(box.x + box.width * .62, box.y + box.height * .4);
+  const readout = svg.locator('.chart-day-readout');
+  await expect(readout).toBeVisible();
+  await expect(readout).toContainText('Plan');
+  await expect(svg.locator('circle')).not.toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath('day-readout.png') });
+  await page.mouse.click(box.x + box.width * .62, box.y + box.height * .4);
+  await expect(readout).toHaveCount(0);
+
+  // Collapsing returns to the sparse default view.
+  await main.click();
+  await expect.poll(() => svg.locator('.chart-left-tick').count()).toBe(compactLeft);
+  await expect(svg.locator('.chart-daily-tick')).toHaveText(compactDaily);
+  await expect(svg.locator('.chart-date-label')).toHaveCount(compactDates);
 });
 
 // Same synthetic four-book/five-session state used by the settled Android/web screenshots.

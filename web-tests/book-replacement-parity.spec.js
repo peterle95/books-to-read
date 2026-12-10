@@ -82,6 +82,7 @@ write_json_bundle(sys.argv[1], sections, today, today + timedelta(days=10), 'Qua
         for (const other of before.books.sections.filter((entry) => entry.label !== label)) {
           expect(after.sessions.sessions[other.books[0].id]).toEqual(before.sessions.sessions[other.books[0].id]);
         }
+        await page.getByRole('button', { name: 'Session', exact: true }).click();
         await page.getByRole('button', { name: 'Settings', exact: true }).click();
         const downloadPromise = page.waitForEvent('download');
         await page.getByRole('button', { name: 'Export bundle ZIP' }).click();

@@ -57,6 +57,7 @@ async function newPlan(page, title) {
   await page.locator('#create-plan-dialog').getByLabel('End page', { exact: true }).fill('200');
   await button(page, 'Create plan').click();
   await expect(page.locator('#create-plan-dialog')).not.toBeVisible();
+  await button(page, 'Session').click();
   await button(page, 'Settings').click();
 }
 async function accept(page, name) {
@@ -84,6 +85,7 @@ test('sign-in alone never publishes or replaces; Windows previews and adopts the
     await expect(pc.locator('#sync-preview')).toContainText('Galaxy paperback');
     await button(pc, 'Books').click();
     await expect(pc.locator('#screen-books')).toContainText('Windows draft');
+    await button(pc, 'Session').click();
     await button(pc, 'Settings').click();
     await accept(pc, 'Adopt published plan');
     await expect(pc.locator('#sync-status')).toHaveText('Synced');
@@ -125,6 +127,7 @@ async function log(page, position, date) {
 async function rename(page, old, title) {
   await button(page, 'Books').click(); await openBook(page, old);
   await page.locator('#book-title').fill(title); await saveDetail(page);
+  await button(page, 'Session').click();
   await button(page, 'Settings').click();
 }
 test('an idle PC receives the published title on its timer after the Galaxy closes', async ({ browser, baseURL }) => {
@@ -421,6 +424,7 @@ test('book deletion versus new reading proposes keeping the book and its session
     await pc.context().setOffline(true); await log(pc,33,'2026-11-05');
     await button(phone,'Books').click(); await openBook(phone,'Test paperback');
     await phone.locator('#delete-book').click(); await phone.locator('#confirm-delete-book').click();
+    await button(phone,'Session').click();
     await button(phone,'Settings').click(); await expect(phone.locator('#sync-status')).toHaveText('Synced');
     await pc.context().setOffline(false);
     await expect(pc.locator('#sync-preview select')).toHaveValue('device');
@@ -435,16 +439,17 @@ test('reviewing incompatible grouping and order keeps unrelated reading history'
   await linked(browser, baseURL, async (phone, pc, cloud) => {
     await button(phone,'Books').click();
     for (const title of ['Second','Third']) await addBook(phone,'Physical books',{ title, from: '1', to: '200' });
+    await button(phone,'Session').click();
     await button(phone,'Settings').click(); await expect(phone.locator('#sync-status')).toHaveText('Synced');
     await open(pc); await expect(pc.locator('#sync-status')).toHaveText('Synced');
     await pc.context().setOffline(true);
     await log(pc,26,'2026-11-03');
     await button(pc,'Books').click();
     await (await arrange(pc,'Physical books')).getByRole('button',{ name: 'Move Second down', exact: true }).click();
-    await settle(pc); await button(pc,'Settings').click();
+    await settle(pc); await button(pc,'Session').click(); await button(pc,'Settings').click();
     await button(phone,'Books').click();
     await (await arrange(phone,'Physical books')).getByRole('button',{ name: 'Read Test paperback and Second together', exact: true }).click();
-    await settle(phone); await button(phone,'Settings').click();
+    await settle(phone); await button(phone,'Session').click(); await button(phone,'Settings').click();
     await expect(phone.locator('#sync-status')).toHaveText('Synced');
     const revision = cloud.row.revision;
     await pc.context().setOffline(false);
@@ -469,6 +474,7 @@ test('choosing a shorter range over incompatible history preserves the independe
     await log(pc,95,'2026-11-04');
     await button(phone,'Books').click(); await openBook(phone,'Test paperback');
     await phone.locator('#book-to').fill('60'); await saveDetail(phone);
+    await button(phone,'Session').click();
     await button(phone,'Settings').click(); await expect(phone.locator('#sync-status')).toHaveText('Synced');
     const baseline = await phone.evaluate(() => readBundleFiles().books.sections[0].books[0].baseline_schedule);
     expect(baseline).not.toBeNull();
@@ -503,6 +509,7 @@ test('individually valid plans with a shared active and planned book ID require 
     await button(pc,'Books').click();
     await addBook(pc,'Physical books',{ title: 'Local addition', from: '1', to: '100' });
     const id = await pc.locator('#books-board [data-book-id]').filter({ hasText: 'Local addition' }).getAttribute('data-book-id');
+    await button(pc,'Session').click();
     await button(pc,'Settings').click();
 
     // Both bundles are valid on their own; only combining them reuses the active book's ID.
