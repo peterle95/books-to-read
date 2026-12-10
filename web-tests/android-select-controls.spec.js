@@ -67,6 +67,7 @@ test('all screens and selection dialogs expose no visible native select', async 
   // Wide screens show Metrics beside the charts instead of in a page.
   await expect(page.locator('#metrics-panel')).toBeVisible();
   await noNativeSelect();
+  await page.getByRole('button', { name: 'Session', exact: true }).click();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await noNativeSelect();
   await page.getByRole('button', { name: 'Done', exact: true }).click();

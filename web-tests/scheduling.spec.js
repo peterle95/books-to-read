@@ -173,6 +173,7 @@ write_json_bundle(sys.argv[1], [
     const row = (title) => page.locator('#schedule-rows tr').filter({ has: page.getByRole('cell', { name: title, exact: true }) });
 
     await page.goto('./');
+    await page.getByRole('button', { name: 'Session', exact: true }).click();
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByLabel('Bundle files').setInputFiles(files);
     page.once('dialog', (dialog) => dialog.accept());
@@ -221,6 +222,7 @@ write_json_bundle(sys.argv[1], [
     const manifest = JSON.parse(files[3].buffer.toString());
     const cleared = Buffer.from(JSON.stringify(books));
     manifest.files['books.json'] = createHash('sha256').update(cleared).digest('hex');
+    await page.getByRole('button', { name: 'Session', exact: true }).click();
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByLabel('Bundle files').setInputFiles([
       files[0],
@@ -374,6 +376,7 @@ write_json_bundle(sys.argv[1], [
     };
 
     await page.goto('./');
+    await page.getByRole('button', { name: 'Session', exact: true }).click();
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByLabel('Bundle files').setInputFiles(files);
     page.once('dialog', (dialog) => dialog.accept());

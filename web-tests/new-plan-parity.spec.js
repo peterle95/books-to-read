@@ -78,6 +78,7 @@ test('New plan cancellation preserves the bundle; confirmed replacement clears o
     expect(data.books.planned_quarter ?? null).toBeNull();
     expect(data.sessions.sessions).toEqual({});
 
+    await page.getByRole('button', { name: 'Session', exact: true }).click();
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     const downloadPromise = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Export bundle ZIP' }).click();

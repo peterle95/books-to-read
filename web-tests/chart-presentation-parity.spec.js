@@ -75,7 +75,7 @@ test('chart menu matches toggle motion and dismisses one level at a time', async
   await page.locator('.chart-menu-icon').evaluate(async (icon) => { await Promise.all(icon.getAnimations().map((animation) => animation.finished)); });
   await expect(page.locator('.chart-menu-icon')).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 0)');
   await toggle.click();
-  await page.locator('h1').click();
+  await page.locator('.app-header').click({ position: { x: 2, y: 2 } });
   await expect(menu).toBeHidden();
   await toggle.click();
   await page.getByRole('button', { name: 'Plan', exact: true }).click();

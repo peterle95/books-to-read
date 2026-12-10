@@ -301,6 +301,7 @@ test('readers see projections for an imported bundle without changing its schedu
   await page.getByRole('button', { name: 'Plan', exact: true }).click();
   await page.getByRole('button', { name: 'Reading projections', exact: true }).click();
   await expect(page.getByTestId('projection-empty')).toBeVisible();
+  await page.getByRole('button', { name: 'Session', exact: true }).click();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByLabel('Bundle files').setInputFiles(files);
   page.once('dialog', (dialog) => dialog.accept());

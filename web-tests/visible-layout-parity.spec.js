@@ -41,6 +41,7 @@ async function populate(page, withBaselines = false) {
   page.once('dialog', (dialog) => dialog.accept());
   await page.getByRole('button', { name: 'Import bundle', exact: true }).click();
   await expect(page.locator('#source-status')).toHaveText('JSON loaded in this browser. Transfers are manual.');
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
 }
 
 const tab = async (page, name) => {
@@ -282,12 +283,13 @@ test('360x732 populated sheets preserve native hierarchy, density and pinned chr
   await page.keyboard.press('Escape');
   await expect(bookDetail).toBeHidden();
   await page.locator('.books-lane[data-format="Physical books"]').scrollIntoViewIfNeeded();
-  expect((await page.locator('.app-header').boundingBox()).y).toBe(0);
+  // Books has no header, so its content begins at the top of the page.
+  await expect(page.locator('.app-header')).toBeHidden();
   // Today's tiles scroll sideways inside their strip instead of widening the page.
   await expect(page.locator('#books-today-tiles')).toHaveCSS('overflow-x', 'auto');
   await expect(page.locator('#books-today-tiles')).toHaveCSS('flex-wrap', 'nowrap');
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
-  await page.screenshot({ path: testInfo.outputPath('books-pinned-header.png') });
+  await page.screenshot({ path: testInfo.outputPath('books-no-header.png') });
   expect(await page.evaluate(() => localStorage.getItem(bundleKey))).toBe(original);
 });
 const { openChartPanel } = require('./chart-menu-helpers');
