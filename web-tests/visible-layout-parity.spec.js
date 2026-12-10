@@ -66,7 +66,9 @@ test('360x732 chart controls, arrange rows and the Metrics page retain native ge
   await expect(projectionCheckbox).not.toBeChecked();
   await page.keyboard.press('Space');
   await expect(projectionCheckbox).toBeChecked();
-  expect(plot.y).toBeLessThan(110); // Controls no longer push the plots down.
+  const bookPill = await page.locator('#chart-book-toggle').boundingBox();
+  expect(bookPill.y + bookPill.height).toBeLessThanOrEqual(plot.y); // The Book control sits above the plot.
+  expect(plot.y).toBeLessThan(200); // Only the compact Book pill sits between the header and the chart.
   await page.screenshot({ path: testInfo.outputPath('charts-control-geometry.png') });
   await openChartPanel(page, 'view');
   await page.locator('#metrics-open').click();

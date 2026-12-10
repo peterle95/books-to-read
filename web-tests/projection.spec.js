@@ -13,7 +13,7 @@ const labelOn = (offset) => {
   return year === new Date().getFullYear() ? text : `${text}/${year}`;
 };
 
-test('browser projections follow the Android forecast checks', async ({ page }) => {
+test('browser projections preserve central and early estimates with a narrower late bound', async ({ page }) => {
   await page.goto('./');
   const results = await page.evaluate(() => {
     const { forecast } = window.ReadingProjection;
@@ -108,6 +108,12 @@ test('browser projections follow the Android forecast checks', async ({ page }) 
       reference: report(pageBook()),
       repeated: report(pageBook()),
       fractional: report(history({ total: 17, initial: 15, amounts: [1, 0, 0, 0, 0, 0, 0] })),
+      asymmetric: report({
+        ...history({ total: 90, initial: 20, amounts: [2, 2, 9, 5, 9, 4, 6, 0, 5], day: '2026-12-10' }),
+        day: '2026-12-10',
+        restDays: ['2026-12-11', '2026-12-19', '2026-12-22'].map((date) => ({ start: date, end: date })),
+      }),
+      newlyFinite: report(history({ total: 28, initial: 15, amounts: [10, 2, 0, 0, 0, 0, 0] })),
       split: report(splitBook),
       future: report(futureBook),
       highInitial: report(history({ total: 10000, initial: 200, amounts: [4, 8, 4, 8, 4, 8, 6], todayAmount: 100 })),
@@ -146,7 +152,7 @@ test('browser projections follow the Android forecast checks', async ({ page }) 
   });
 
   const {
-    reference, repeated, fractional, split, future, highInitial, restDays, todayRest, offset, restingHistory,
+    reference, repeated, fractional, asymmetric, newlyFinite, split, future, highInitial, restDays, todayRest, offset, restingHistory,
     audio, shortHistory, longHistory, irregular, constant, sporadic, sparse,
     unknown, todayOnly, deletedOnly, firstDayOnly, finished, remote, nextYear, isolated,
   } = results;
@@ -161,8 +167,8 @@ test('browser projections follow the Android forecast checks', async ({ page }) 
   expect(reference.projectionLabel).toBe('Projection · est. end date: 11/10');
   expect(reference.projectedDeadline).toBe('2026-10-11');
   expect(reference.earliestDeadline).toBe('2026-10-09');
-  expect(reference.latestDeadline).toBe('2026-10-14');
-  expect(reference.rangeLabel).toBe('Estimated finish range: 09/10–14/10');
+  expect(reference.latestDeadline).toBe('2026-10-13');
+  expect(reference.rangeLabel).toBe('Estimated finish range: 09/10–13/10');
   expect(reference.centralFinish).toBe(reference.projectedDeadline);
   expect(reference.earliestFinish).toBe(reference.earliestDeadline);
   expect(reference.latestFinish).toBe(reference.latestDeadline);
@@ -170,6 +176,16 @@ test('browser projections follow the Android forecast checks', async ({ page }) 
   expect(reference.lower1).toBeLessThanOrEqual(reference.central1);
   expect(reference.lower1).toBeGreaterThanOrEqual(reference.completed);
   expect(reference.upper1).toBeLessThanOrEqual(reference.total);
+
+  expect(asymmetric.completed).toBe(62);
+  expect(asymmetric.observationDays).toBe(9); // The non-rest day without a log still counts.
+  expect(asymmetric.earliestDeadline).toBe('2026-12-15');
+  expect(asymmetric.projectedDeadline).toBe('2026-12-17');
+  expect(asymmetric.latestDeadline).toBe('2026-12-23');
+  expect(asymmetric.latestFinish).toBe(asymmetric.latestDeadline);
+  // The P85 lower curve has a positive long-run rate here; the P90 lower curve did not.
+  expect(newlyFinite.latestDeadline).toBe('2026-11-26');
+  expect(newlyFinite.latestFinish).toBe(newlyFinite.latestDeadline);
 
   // Identical input produces identical output.
   expect(repeated.central1).toBe(reference.central1);
@@ -196,7 +212,7 @@ test('browser projections follow the Android forecast checks', async ({ page }) 
   // Rest days move the finish later and repeat the plotted point without changing observations.
   expect(restDays.projectedDeadline).toBe('2026-10-13');
   expect(restDays.earliestDeadline).toBe('2026-10-11');
-  expect(restDays.latestDeadline).toBe('2026-10-16');
+  expect(restDays.latestDeadline).toBe('2026-10-15');
   expect(restDays.projectionLabel).toBe('Projection · est. end date: 13/10');
   expect(restDays.series[0]).toBe(restDays.series[1]);
   expect(restDays.series[1]).toBe(restDays.series[2]);
@@ -213,7 +229,7 @@ test('browser projections follow the Android forecast checks', async ({ page }) 
   expect(audio.completed).toBe(630);
   expect(audio.pace).toBeCloseTo(60, 10);
   expect(audio.projectedDeadline).toBe('2026-10-13');
-  expect(audio.latestDeadline).toBe('2026-10-16');
+  expect(audio.latestDeadline).toBe('2026-10-15');
 
   // Uncertainty learning.
   expect(longHistory.band5).toBeLessThan(shortHistory.band5);
@@ -250,7 +266,7 @@ test('browser projections follow the Android forecast checks', async ({ page }) 
 
   // Dates outside the current year include it.
   expect(nextYear.projectionLabel).toBe('Projection · est. end date: 07/01/2027');
-  expect(nextYear.rangeLabel).toBe('Estimated finish range: 05/01/2027–10/01/2027');
+  expect(nextYear.rangeLabel).toBe('Estimated finish range: 05/01/2027–09/01/2027');
 
   // Forecasts are read-only.
   expect(isolated.unchanged).toBe(true);
@@ -315,7 +331,7 @@ test('readers see projections for an imported bundle without changing its schedu
   await expect(rows.nth(0)).toHaveText('Digital books · pages');
   await expect(rows.nth(1).locator('td').nth(0)).toHaveText('Projection example');
   await expect(rows.nth(1).locator('td').nth(1)).toHaveText(`Projection · est. end date: ${labelOn(10)}`);
-  await expect(rows.nth(1).locator('td').nth(2)).toHaveText(`Estimated finish range: ${labelOn(8)}–${labelOn(13)}`);
+  await expect(rows.nth(1).locator('td').nth(2)).toHaveText(`Estimated finish range: ${labelOn(8)}–${labelOn(12)}`);
   await expect(page.getByText('it is not a guarantee')).toHaveCount(0);
 
   // A range day count that is visible to readers does not change the stored bundle or draft.

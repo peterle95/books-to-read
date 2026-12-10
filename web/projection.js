@@ -1,4 +1,4 @@
-// History-based reading projections for the web app, mirroring the Android forecast.
+// History-based reading projections shared by the web chart and projections table.
 // See docs/reading-projections.md for assumptions and limits.
 (() => {
   const DAY_MS = 86400000;
@@ -25,9 +25,8 @@
     return date.getUTCFullYear() === todayYear ? text : `${text}/${date.getUTCFullYear()}`;
   };
 
-  const studentT80 = (degreesOfFreedom) => {
-    // Cornish-Fisher approximation to t(0.90), used only with >= 6 degrees of freedom.
-    const z = 1.2815515655446004;
+  const studentT = (z, degreesOfFreedom) => {
+    // Cornish-Fisher approximation from a normal quantile, used only with >= 6 degrees of freedom.
     const z2 = z * z;
     const df = degreesOfFreedom;
     return z + z * (z2 + 1) / (4 * df)
@@ -100,27 +99,28 @@
     const pace = mean;
     const variance = count < 2 ? 0 : Math.max(0, squaredDifferences / (count - 1));
     const rangeAvailable = completed < total && pace > 0 && count >= MIN_OBSERVATION_DAYS;
-    const criticalValue = rangeAvailable ? studentT80(count - 1) : 0;
+    const lowerCriticalValue = rangeAvailable ? studentT(1.0364333894937898, count - 1) : 0; // P85
+    const upperCriticalValue = rangeAvailable ? studentT(1.2815515655446004, count - 1) : 0; // P90
 
-    const progressAt = (readingDays, direction) => {
+    const progressAt = (readingDays, criticalValue) => {
       // Predict future daily variation AND uncertainty about the learned mean, not just a confidence interval for pace.
       const width = criticalValue * Math.sqrt(
         variance * (readingDays + (readingDays * readingDays) / Math.max(1, observationDays)),
       );
-      const value = Math.max(completed, Math.min(total, completed + pace * readingDays + direction * width));
+      const value = Math.max(completed, Math.min(total, completed + pace * readingDays + width));
       if (value >= total - 1e-9) return total;
       // Integer display rounding must not claim completion before the underlying forecast does.
-      return Math.min(total - 1, direction > 0 ? Math.ceil(value - 1e-9) : Math.floor(value + 1e-9));
+      return Math.min(total - 1, criticalValue > 0 ? Math.ceil(value - 1e-9) : Math.floor(value + 1e-9));
     };
     const centralAt = (readingDays) => (pace > 0 || completed >= total ? progressAt(readingDays, 0) : -1);
-    const lowerAt = (readingDays) => (rangeAvailable ? progressAt(readingDays, -1) : -1);
-    const upperAt = (readingDays) => (rangeAvailable ? progressAt(readingDays, 1) : -1);
+    const lowerAt = (readingDays) => (rangeAvailable ? progressAt(readingDays, -lowerCriticalValue) : -1);
+    const upperAt = (readingDays) => (rangeAvailable ? progressAt(readingDays, upperCriticalValue) : -1);
 
     // Bound remote forecasts to ten years and the supported calendar range.
     const todayYear = new Date(todayDay * DAY_MS).getUTCFullYear();
     const horizonLimited = todayYear + HORIZON_YEARS > 9999;
     const horizon = addYears(todayDay, HORIZON_YEARS);
-    const finiteLatest = rangeAvailable && pace > criticalValue * Math.sqrt(variance / observationDays);
+    const finiteLatest = rangeAvailable && pace > lowerCriticalValue * Math.sqrt(variance / observationDays);
     let central = completed >= total ? todayDay : null;
     let earliest = null;
     let latest = null;

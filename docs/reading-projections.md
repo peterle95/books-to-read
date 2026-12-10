@@ -1,11 +1,10 @@
 # Reading projections
 
 Charts show a central reading projection and, when supported by the book's
-history, one translucent approximate 80% prediction range. The legend retains
+history, an asymmetric prediction range for progress. The legend retains
 **Projection · est. end date** and adds **Estimated finish range**. The existing
 projection toggle controls the line, shading, and both labels together.
 
-The percentage is an internal model target, not part of the finish-range label.
 The chart uses the space of the removed explanatory footer for a taller plot;
 only compact schedule/pace details remain beneath it.
 
@@ -43,8 +42,9 @@ completed work `c`, and `h` future reading days:
 
 ```text
 central progress = c + m × h
-half-width       = t(0.90, n − 1) × s × sqrt(h + h² / n)
-lower / upper    = central progress ± half-width
+scale            = s × sqrt(h + h² / n)
+lower progress   = central progress − t(0.85, n − 1) × scale
+upper progress   = central progress + t(0.90, n − 1) × scale
 ```
 
 The Student-t critical value uses a Cornish–Fisher approximation, only with at
@@ -57,8 +57,9 @@ range at a fixed forecast horizon, but new irregular behavior can widen it.
 Future variation does not disappear merely because more history exists.
 
 This is an **approximate pointwise prediction range**, assuming independent daily
-amounts with sufficiently stable, roughly normal behavior. Daily amounts can be
-skewed or correlated, so 80% is a model target, not measured or guaranteed coverage.
+amounts with sufficiently stable, roughly normal behavior. The lower and upper
+curves use different one-sided quantiles. Daily amounts can be skewed or
+correlated, so coverage is not measured or guaranteed.
 The model cannot anticipate a changed reading habit. If recorded daily amounts
 are identical, the measured variance is zero and the band collapses; that is not
 a guarantee that future behavior will remain identical.
@@ -68,16 +69,14 @@ a guarantee that future behavior will remain identical.
 - Start all forecast curves at today's recorded progress. Add forecast work only
   on subsequent non-rest days; future rest days produce flat segments.
 - Clip to current progress through the book's total work: no projected loss of
-  progress, negative pages, or reading beyond completion. Clipping can make the
-  area asymmetric around its central line.
+  progress, negative pages, or reading beyond completion.
 - Display integer units with the central/lower curve rounded down and the upper
   curve rounded up, without claiming full completion before the underlying
   curve reaches the total.
 - The central finish date is the first date the central curve reaches completion.
   The earliest/latest dates are the first completion dates of the upper/lower
   curves respectively. Thus the displayed dates agree with the plotted curves.
-  This inverted window is an estimated finish range, not a separately validated
-  80% completion-date interval.
+  The progress quantiles do not specify coverage for the resulting finish dates.
 - If the lower curve cannot reach completion at a positive long-run rate, show
   the earliest date and **latest finish uncertain** rather than invent a deadline.
 - Bound calculation and drawing to a ten-year future horizon. Explicitly label
@@ -89,6 +88,14 @@ a guarantee that future behavior will remain identical.
   state at today, and label the book finished rather than drawing a range.
 - Include the year when a projected date falls outside the current year. Wrap
   both legend labels on narrow phones; expose both to accessibility services.
+
+## Metrics forecast
+
+Metrics uses a separate pace heuristic by format. It takes the highest of the
+7-, 14- and 30-day averages and the weighted recent pace for the early scenario,
+and the weighted pace for the likely scenario. The late scenario uses the
+lowest of those paces plus 20% of the gap to the weighted pace. An explicit
+pace override still uses that pace for all three scenarios in its scope.
 
 ## Daily reading and required pace (right axis)
 

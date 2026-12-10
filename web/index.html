@@ -16,6 +16,15 @@
 <body>
   <header class="app-header">
     <h1>Reading Plan</h1>
+    <div class="chart-book-bar">
+      <div id="chart-book-anchor">
+        <button id="chart-book-toggle" type="button" aria-controls="chart-book-menu" aria-expanded="false"><span>Book<small id="chart-book-summary">No book selected</small></span><span class="chart-book-chevron" aria-hidden="true">›</span></button>
+        <div id="chart-book-menu" role="group" aria-label="Choose chart book" hidden>
+          <button id="charts-all" type="button" data-show="reading">Reading Now</button>
+          <div id="chart-book-control"></div>
+        </div>
+      </div>
+    </div>
     <div class="header-actions">
       <button id="open-settings" type="button" aria-label="Settings" aria-controls="screen-settings" aria-expanded="false"><span class="native-settings-icon" aria-hidden="true"></span></button>
       <div id="chart-menu-anchor" hidden>
@@ -24,15 +33,10 @@
           <div id="chart-menu-list">
             <h2>Charts</h2>
             <div class="chart-menu-actions"><button id="metrics-open" type="button">Metrics</button></div>
-            <button type="button" class="chart-menu-row" data-chart-view="book"><span>Book<small id="chart-book-summary">No book selected</small></span><span aria-hidden="true">›</span></button>
             <button type="button" class="chart-menu-row" data-chart-view="projection"><span>Projection and legend<small id="chart-projection-summary">On</small></span><span aria-hidden="true">›</span></button>
           </div>
           <div id="chart-menu-tool" hidden>
             <div class="chart-menu-tool-head"><button id="chart-menu-back" type="button" aria-label="Back to chart menu">← Menu</button><h3 id="chart-menu-title"></h3></div>
-            <div data-chart-panel="book" hidden>
-              <button id="charts-all" type="button" data-show="reading">Reading Now</button>
-              <div id="chart-book-control"></div>
-            </div>
             <div data-chart-panel="projection" hidden>
               <label class="chart-projection-toggle"><input id="chart-projection-toggle" type="checkbox" checked> Show projection and estimated finish range</label>
               <div class="chart-legend"><span>Plan</span><span>Actual</span><span>Read / required</span></div>

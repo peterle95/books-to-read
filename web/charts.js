@@ -22,6 +22,8 @@
   // Same disclosure and drill-in behavior as FermentStation's BatchMenu.
   const menu = document.querySelector('#chart-menu');
   const menuToggle = document.querySelector('#chart-menu-toggle');
+  const bookToggle = document.querySelector('#chart-book-toggle');
+  const bookMenu = document.querySelector('#chart-book-menu');
   const menuList = document.querySelector('#chart-menu-list');
   const menuTool = document.querySelector('#chart-menu-tool');
   const menuBack = document.querySelector('#chart-menu-back');
@@ -39,7 +41,7 @@
     menuList.hidden = !!view;
     menuTool.hidden = !view;
     for (const panel of menu.querySelectorAll('[data-chart-panel]')) panel.hidden = panel.dataset.chartPanel !== view;
-    document.querySelector('#chart-menu-title').textContent = { book: 'Book', projection: 'Projection and legend' }[view] || '';
+    document.querySelector('#chart-menu-title').textContent = { projection: 'Projection and legend' }[view] || '';
     if (focus) (view ? menuBack : menu.querySelector(`[data-chart-view="${lastView}"]`))?.focus({ preventScroll: true });
     const to = menu.offsetHeight;
     if (from && to && from !== to && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -47,25 +49,46 @@
         { duration: 300, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' });
     }
   };
+  const closeBookMenu = (focus = false) => {
+    bookMenu.hidden = true;
+    bookToggle.setAttribute('aria-expanded', 'false');
+    if (focus) bookToggle.focus({ preventScroll: true });
+  };
   window.closeChartMenu = () => {
+    closeBookMenu();
     menu.hidden = true;
     menuToggle.setAttribute('aria-expanded', 'false');
     showMenuView(null, false);
   };
   menuToggle.addEventListener('click', () => {
+    closeBookMenu();
     if (!menu.hidden) { window.closeChartMenu(); menuToggle.focus(); return; }
     menu.hidden = false;
     menuToggle.setAttribute('aria-expanded', 'true');
     menuList.querySelector('button').focus({ preventScroll: true });
   });
+  bookToggle.addEventListener('click', () => {
+    if (!bookMenu.hidden) { closeBookMenu(); bookToggle.focus(); return; }
+    window.closeChartMenu();
+    bookMenu.hidden = false;
+    bookToggle.setAttribute('aria-expanded', 'true');
+    (bookMenu.querySelector('.chart-book-option[aria-current="true"]') || all).focus({ preventScroll: true });
+  });
   menu.querySelectorAll('[data-chart-view]').forEach((row) => row.addEventListener('click', () => showMenuView(row.dataset.chartView)));
   menuBack.addEventListener('click', () => showMenuView(null));
   document.addEventListener('pointerdown', (event) => {
-    if (!menu.hidden && !menu.contains(event.target) && !menuToggle.contains(event.target)
-      && !event.target.closest('#android-select-options')) window.closeChartMenu();
+    if (event.target.closest('#android-select-options')) return;
+    if (!menu.hidden && !menu.contains(event.target) && !menuToggle.contains(event.target)) window.closeChartMenu();
+    if (!bookMenu.hidden && !bookMenu.contains(event.target) && !bookToggle.contains(event.target)) closeBookMenu();
   });
   document.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape' || menu.hidden || dialog.open || !document.querySelector('#android-select-options').hidden) return;
+    if (event.key !== 'Escape' || dialog.open || !document.querySelector('#android-select-options').hidden) return;
+    if (!bookMenu.hidden) {
+      event.preventDefault();
+      closeBookMenu(true);
+      return;
+    }
+    if (menu.hidden) return;
     event.preventDefault();
     if (menuView) showMenuView(null);
     else { window.closeChartMenu(); menuToggle.focus({ preventScroll: true }); }
@@ -83,6 +106,19 @@
     for (let scale = audio ? 3600 : 10; !step; scale *= 10) step = [1, 2, 5].map((value) => value * scale).find((value) => Math.ceil(reference / value) <= 4);
     const max = Math.ceil(reference / step - 1e-9) * step;
     return { max, ticks: Array.from({ length: max / step + 1 }, (_, index) => index * step) };
+  };
+  // Quarter gridlines on the compact chart; a denser round-number ladder (at most
+  // `limit` intervals) once a panel is expanded, so a line can be matched to its value.
+  const axisTicks = (max, limit) => {
+    if (!limit) return Array.from({ length: 5 }, (_, index) => max * index / 4);
+    const raw = Math.max(1, max) / limit, magnitude = 10 ** Math.floor(Math.log10(raw));
+    const step = [1, 1.5, 2, 2.5, 5, 10].map((factor) => factor * magnitude)
+      .find((value) => max / value <= limit + 1e-9) ?? 10 * magnitude;
+    const values = [];
+    for (let value = 0; value <= max + 1e-9; value += step) values.push(Math.round(value * 1e6) / 1e6);
+    // Label the total as well when it is far enough from the last round line to stay legible.
+    if (max - values.at(-1) >= max * .08) values.push(max);
+    return values;
   };
   const svgElement = (tag, attributes = {}, value = '') => {
     const element = document.createElementNS('http://www.w3.org/2000/svg', tag);
@@ -159,7 +195,7 @@
     svg.style.cssText = `display:block;width:100%;min-width:0;height:${height}px;`;
     figure.append(svg);
     chartContainer.append(figure);
-    svg.append(svgElement('desc', {}, `${audio ? 'Time (top); time/day (bottom strip)' : 'Pages (top); pages/day (bottom strip)'}. Daily strip: actual daily reading before today; required pace from today, assuming no further progress, through the deadline.${showProjection ? ` ${forecast.projectionLabel}. ${forecast.rangeLabel}.` : ''}`));
+    svg.append(svgElement('desc', {}, `${audio ? 'Time (top); time/day (bottom strip)' : 'Pages (top); pages/day (bottom strip)'}. Daily strip: actual daily reading before today; required pace from today, assuming no further progress, through the deadline. Tap a day to read its planned, read and daily amounts.${showProjection ? ` ${forecast.projectionLabel}. ${forecast.rangeLabel}.` : ''}`));
     forecastContent.replaceChildren(text('p', forecast.projectionLabel), text('p', forecast.rangeLabel));
     forecastContent.hidden = !showProjection;
     scheduleContent.textContent = `${label}: ${book.title} — ${baseline ? `${baseline.startDate} to ${baseline.deadline}` : 'No baseline calculated'}`;
@@ -167,12 +203,15 @@
     const plot = svgElement('g', { role: 'img', 'aria-label': `Reading chart for ${book.title}` });
     const description = svg.querySelector('desc');
     svg.append(plot);
+    // Expansion lives in a corner control so a tap anywhere else can inspect a day.
     const controls = ['main', 'daily'].map((panel, index) => {
-      const control = svgElement('rect', { class: 'chart-panel-control', x: 2, width: width - 4,
-        fill: 'transparent', role: 'button', tabindex: 0,
+      const control = svgElement('g', { class: 'chart-panel-control', role: 'button', tabindex: 0,
         'aria-label': index ? (audio ? 'Time per day chart' : 'Pages per day chart') : (audio ? 'Time chart' : 'Pages chart') });
-      control.append(svgElement('title', {}, 'Click to expand; click again to restore the default view.'));
-      control.addEventListener('click', () => expand(panel));
+      control.append(svgElement('title', {}, 'Expand chart; activate again to restore the default view.'),
+        svgElement('rect', { width: 38, height: 38, rx: 11, fill: '#fff8f0', 'fill-opacity': .9, stroke: '#d6baa1' }),
+        svgElement('path', { d: 'M12 26 L26 12 M18 12 H26 V20', fill: 'none', stroke: '#6f4e37', 'stroke-width': 1.8,
+          'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
+      control.addEventListener('click', (event) => { event.stopPropagation(); expand(panel); });
       control.addEventListener('keydown', (event) => {
         if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); if (!event.repeat) expand(panel); }
       });
@@ -181,6 +220,8 @@
     });
     const cappedAxis = dailyAxis(data, day, audio), fullAxis = dailyAxis(data, day, audio, true);
     const defaultHeight = Math.round(Math.max(64, (bottom - top) * .24));
+    const mainTickLimit = Math.max(4, Math.min(9, Math.floor((bottom - top - 28) * .8 / 26)));
+    let inspected = null;
     const targetHeight = () => expandedPlot ? (bottom - top - 28) * (expandedPlot === 'daily' ? .8 : .2) : defaultHeight;
     const targetAxis = () => expandedPlot === 'daily' ? fullAxis : cappedAxis;
     let displayedHeight = targetHeight(), displayedMax = targetAxis().max;
@@ -193,17 +234,21 @@
       // Pages/day has a separate scale below the pages panel.
       const stripTop = bottom - stripHeight, mainBottom = stripTop - 28;
       const axis = targetAxis();
-      const dailyScale = { max, ticks: axis.ticks.map((value) => value / axis.max * max) };
+      // The expanded strip splits its axis into more, still round-numbered, gridlines.
+      const dailyTicks = expandedPlot === 'daily' ? axisTicks(axis.max, 8) : axis.ticks;
+      const dailyScale = { max, ticks: dailyTicks.map((value) => value / axis.max * max) };
       controls.forEach((control, index) => {
-        control.setAttribute('y', index ? stripTop - 20 : 2);
-        control.setAttribute('height', index ? bottom + 28 - (stripTop - 20) : mainBottom + 6);
-        control.setAttribute('aria-pressed', String(expandedPlot === (index ? 'daily' : 'main')));
+        const pressed = expandedPlot === (index ? 'daily' : 'main');
+        const panelTop = index ? stripTop : top, panelBottom = index ? bottom : mainBottom;
+        control.setAttribute('transform', `translate(${right - 40} ${Math.max(panelTop + 2, Math.min(panelBottom - 40, panelTop + 8))})`);
+        control.setAttribute('aria-pressed', String(pressed));
+        control.lastChild.setAttribute('transform', pressed ? 'rotate(180 19 19)' : '');
       });
       const y = (value) => mainBottom - value / Math.max(1, progress.total) * (mainBottom - top);
       const yDaily = (value) => bottom - value / dailyScale.max * stripHeight;
       const formatValue = (value) => audio ? window.formatReadingTime(value) : String(value);
-      for (let step = 0; step <= 4; step += 1) {
-        const value = progress.total * step / 4;
+      const mainTicks = axisTicks(progress.total, expandedPlot === 'main' ? mainTickLimit : 0);
+      for (const value of mainTicks) {
         plot.append(svgElement('line', { x1: left, x2: right, y1: y(value), y2: y(value), stroke: '#d6baa1' }),
           svgElement('text', { x: 8, y: y(value) + 4, fill: '#6f4e37', 'font-size': 11, class: 'chart-left-tick' }, formatValue(Math.ceil(value - 1e-9))));
       }
@@ -229,18 +274,64 @@
         svgElement('line', { x1: x(day), x2: x(day), y1: top, y2: mainBottom, stroke: '#9f3a2b', 'stroke-width': 2, 'stroke-dasharray': '6 4' }),
         svgElement('line', { x1: x(day), x2: x(day), y1: stripTop, y2: bottom, stroke: '#9f3a2b', 'stroke-width': 2, 'stroke-dasharray': '6 4' }),
         svgElement('text', { x: Math.max(left, Math.min(right - 35, x(day) - 17)), y: top - 10, fill: '#9f3a2b', 'font-size': 11 }, 'Today'));
-      const axisLabelY = y(progress.total * 5 / 8); // Between the 50% and 75% ticks, clear of their labels.
-      plot.append(svgElement('text', { ...(mainBottom - top < 160 ? { x: 8, y: top - 10 }
+      // Dense ticks leave no clear column beside the numbers, so the rotated title
+      // only appears on the roomy compact chart; otherwise it sits above the plot.
+      const axisLabelY = y(progress.total * 5 / 8);
+      const upright = expandedPlot || mainBottom - top < 160;
+      plot.append(svgElement('text', { ...(upright ? { x: 8, y: top - 10 }
         : { x: 15, y: axisLabelY, transform: `rotate(-90 15 ${axisLabelY})`, 'text-anchor': 'middle' }),
         fill: '#6f4e37', 'font-size': 11 }, audio ? 'Time' : 'Pages'));
       plot.append(svgElement('text', { x: 8, y: stripTop - 10, fill: '#b56b3c', 'font-size': 11, class: 'chart-daily-label' }, audio ? 'Time/day' : 'Pages/day'));
-      const intervals = Math.min(4, end - start);
+      // An expanded chart labels more days along the bottom, within the available width.
+      const intervals = Math.max(1, Math.min(expandedPlot ? 8 : 4, Math.floor((right - left) / 44), end - start));
       for (let tick = 0; tick <= intervals; tick += 1) {
         const date = start + Math.round((end - start) * tick / intervals);
         plot.append(svgElement('text', { x: x(date), y: bottom + 20, 'text-anchor': tick === 0 ? 'start' : tick === intervals ? 'end' : 'middle',
           fill: '#6f4e37', 'font-size': 11, class: 'chart-date-label' }, iso(date).slice(5)));
       }
+      // A tapped day gets a guide, dots on each series and a small readout card.
+      const chosen = inspected === null ? null : data.find((item) => item.date === inspected);
+      if (chosen) {
+        const px = x(chosen.date);
+        for (const [panelTop, panelBottom] of [[top, mainBottom], [stripTop, bottom]]) plot.append(svgElement('line', {
+          x1: px, x2: px, y1: panelTop, y2: panelBottom, stroke: '#3a241a', 'stroke-width': 1, 'stroke-dasharray': '2 3', opacity: .5 }));
+        for (const [key, color, scale, panelTop, panelBottom] of [['planned', '#6f4e37', y, top, mainBottom],
+          ['actual', '#3d6b4f', y, top, mainBottom], ...(showProjection ? [['projection', '#7c3aed', y, top, mainBottom]] : []),
+          ['required', '#b56b3c', yDaily, stripTop, bottom]]) {
+          const cy = scale(chosen[key]);
+          if (chosen[key] >= 0 && cy >= panelTop - 1 && cy <= panelBottom + 1) plot.append(svgElement('circle', {
+            cx: px, cy, r: 3.2, fill: color, stroke: '#fff8f0', 'stroke-width': 1.2 }));
+        }
+        const cardX = left + 8, cardTop = (expandedPlot === 'daily' ? stripTop : top) + 8;
+        const cardWidth = Math.min(236, Math.max(160, right - left - 20));
+        const amount = (value) => formatValue(Math.round(value));
+        const totals = [`Plan ${amount(chosen.planned)}`];
+        if (chosen.date <= day) totals.push(`Read ${amount(chosen.actual)}`);
+        else if (showProjection && chosen.projection >= 0) totals.push(`Projected ${amount(chosen.projection)}`);
+        const lines = [dateLabel(iso(chosen.date)), totals.join(' · '), ...(chosen.required < 0 ? [] : [chosen.date < day
+          ? `${audio ? 'Time' : 'Pages'}/day ${amount(chosen.required)}` : `Need ${amount(chosen.required)}/day`])];
+        const card = svgElement('g', { class: 'chart-day-readout' });
+        card.append(svgElement('rect', { x: cardX, y: cardTop, width: cardWidth, height: 14 + lines.length * 14, rx: 9,
+          fill: '#fff8f0', 'fill-opacity': .96, stroke: '#d6baa1' }));
+        lines.forEach((line, index) => card.append(svgElement('text', { x: cardX + 10, y: cardTop + 18 + index * 14,
+          fill: index ? '#4a3328' : '#3a241a', 'font-size': index ? 10 : 11, 'font-weight': index ? 400 : 600 }, line)));
+        plot.append(card);
+      }
     };
+    // Tapping the plot reads the nearest day; tapping it again clears the readout.
+    svg.addEventListener('click', (event) => {
+      if (event.target.closest?.('.chart-panel-control')) return;
+      const box = svg.getBoundingClientRect();
+      const vx = (event.clientX - box.left) / box.width * width, vy = (event.clientY - box.top) / box.height * height;
+      const stripTop = bottom - displayedHeight, mainBottom = stripTop - 28;
+      const inside = vx >= left - 8 && vx <= right + 8
+        && ((vy >= top - 8 && vy <= mainBottom + 8) || (vy >= stripTop - 8 && vy <= bottom + 8));
+      const date = inside ? Math.max(start, Math.min(end, Math.round(start + (vx - left) / (right - left) * (end - start)))) : null;
+      const next = date !== null && date === inspected ? null : date;
+      if (next === inspected) return;
+      inspected = next;
+      draw(displayedHeight, displayedMax);
+    });
     const expand = (panel) => {
       cancelAnimationFrame(chartFrame);
       expandedPlot = expandedPlot === panel ? null : panel;
@@ -303,8 +394,8 @@
           if (book.id === selectedBook) button.setAttribute('aria-current', 'true');
           button.addEventListener('click', () => {
             if (selectedBook !== book.id) { selectedBook = book.id; window.resetChartExpansion(); }
-            window.closeChartMenu();
-            menuToggle.focus({ preventScroll: true });
+            closeBookMenu();
+            bookToggle.focus({ preventScroll: true });
             window.renderCharts();
           });
           return button;
@@ -480,7 +571,7 @@
   };
   const RANK = { done: 0, safe: 1, tight: 2, risk: 3, late: 4 };
   const STATUS = { done: 'Done', safe: 'On track', tight: 'Probably on time', risk: 'At risk', late: 'Late' };
-  // safe: even the slowest recent pace makes it · tight: the likely pace does · risk: only the fastest does · late: none do.
+  // safe: the slow scenario makes it · tight: the likely pace does · risk: only the fastest does · late: none do.
   const statusOf = (due, fin) => (fin.late !== null && fin.late <= due ? 'safe' : fin.likely !== null && fin.likely <= due ? 'tight'
     : fin.early !== null && fin.early <= due ? 'risk' : 'late');
   const worst = (list) => list.reduce((status, item) => (RANK[item.status] > RANK[status] ? item.status : status), 'done');
@@ -530,7 +621,8 @@
       const from = Math.max(planStart, readToday ? today + 1 : today);
       const paces = pacesOf(log);
       const all = [paces.p7, paces.p14, paces.p30, paces.w];
-      const natural = { low: Math.min(...all), likely: paces.w, high: Math.max(...all) };
+      const min = Math.min(...all);
+      const natural = { low: min + 0.20 * (paces.w - min), likely: paces.w, high: Math.max(...all) };
       const formatPace = forecastOverrides[section.label] ?? null;
       const groupOf = new Map();
       for (const group of window.ReadingSchedule.activeGroups(section)) for (const number of group) groupOf.set(number, group);
@@ -753,7 +845,7 @@
     const reset = button('forecast-reset', 'reset', 'Reset to my real pace', () => rerender(() => { forecastOverrides = {}; }, 'reset'));
     const how = node('details', 'forecast-how', node('summary', '', 'How is this worked out?'), node('ul', '',
       node('li', '', node('b', '', 'Pace'), ' is your daily average for a format over the last 30 days, weighted toward the last week: a day a week ago counts half as much as yesterday.'),
-      node('li', '', node('b', '', 'The range'), ' runs from the slowest to the fastest of your 7, 14 and 30-day averages and the weighted pace.'),
+      node('li', '', node('b', '', 'The range'), ' uses your 7, 14 and 30-day averages and the weighted pace. The slow scenario is one fifth of the way from the slowest pace toward the weighted pace; the fast scenario uses the fastest pace.'),
       node('li', '', 'Books follow the plan: each format reads its books one after another in plan order, and each book is checked against its own deadline. A ',
         node('b', '', 'simultaneous group'), ' is read as one stream with one shared deadline.'),
       node('li', '', 'A format\'s slider sets the daily pace for all of its books. A book\'s slider changes the pace for that book only.'),

@@ -97,8 +97,8 @@ body:has(#screen-charts:not([hidden])) .header-actions { margin-left: auto; }
 .tab-bar button { flex: 1; margin: 0; min-width: 0; min-height: 2.875rem; padding: .65rem .15rem; box-shadow: 0 2px 3px #3a241a26; }
 .tab-bar button[aria-current="page"] { background: #3a241a; border-color: #3a241a; color: #fff8f0; }
 body:has(#screen-charts:not([hidden])), main:has(#screen-charts:not([hidden])) { padding-bottom: 0; }
-#screen-charts > section { background: transparent; border: 0; box-shadow: none; padding: 0; margin-bottom: 0; }
-#screen-charts figure { margin: .75rem 0; padding: 0; background: #fff8f0; overflow-x: auto; }
+#screen-charts > section { background: transparent; border: 0; box-shadow: none; padding: 0; margin-bottom: 0; overflow: visible; }
+#screen-charts figure { margin: .5rem 0; padding: 0; background: #fff8f0; overflow-x: auto; }
 #screen-charts svg { min-width: 0; }
 #chart-menu-anchor { position: relative; display: inline-flex; }
 #chart-menu-toggle { display: grid; place-items: center; width: 48px; height: 48px; padding: 0; border: 0; border-radius: 50%; background: #000; color: #fff; }
@@ -118,6 +118,18 @@ body:has(#screen-charts:not([hidden])), main:has(#screen-charts:not([hidden])) {
 .chart-menu-row > span:first-child { flex: 1; min-width: 0; }
 .chart-menu-row small { display: block; margin-top: 2px; font-size: .75rem; line-height: 1.35; color: #59616b; overflow-wrap: anywhere; }
 .chart-menu-row > span:last-child { font-size: 1.25rem; opacity: .55; }
+/* The Book control shares the charts header row with the chart menu button. */
+.chart-book-bar { display: none; min-width: 0; margin: 0 0 0 .25rem; }
+body:has(#screen-charts:not([hidden])) .chart-book-bar { display: flex; }
+body:has(#screen-charts:not([hidden])) main { padding-top: 0; }
+#chart-book-anchor { position: relative; display: inline-flex; min-width: 0; max-width: 100%; }
+#chart-book-toggle { box-sizing: border-box; display: flex; align-items: center; gap: .75rem; max-width: 100%; height: 3.5rem; margin: 0; padding: .5rem 1rem; border-radius: 1.25rem; background: #fff8f0; border: 1px solid #d6baa1; color: #3a241a; text-align: left; box-shadow: 0 2px 5px #3a241a12; }
+#chart-book-toggle > span:first-child { min-width: 0; font-weight: 600; line-height: 1.2; }
+#chart-book-toggle small { display: block; margin-top: 2px; font-size: .75rem; line-height: 1.35; font-weight: 400; color: #59616b; overflow-wrap: anywhere; }
+#chart-book-toggle[aria-expanded="true"] { background: #fff; }
+.chart-book-chevron { font-size: 1.25rem; line-height: 1; opacity: .55; transition: transform 200ms ease; }
+#chart-book-toggle[aria-expanded="true"] .chart-book-chevron { transform: rotate(90deg); }
+#chart-book-menu { position: absolute; top: calc(100% + 8px); left: 0; z-index: 30; box-sizing: border-box; width: min(280px, calc(100vw - 32px)); max-height: min(70dvh, 560px); overflow-y: auto; overscroll-behavior: contain; padding: 8px 8px 10px; border-radius: 24px; background: #fff; color: #000; box-shadow: 0 12px 32px rgb(0 0 0 / 22%); text-align: left; transform-origin: top left; animation: chart-menu-scale 350ms cubic-bezier(0.16, 1, 0.3, 1), chart-menu-fade 200ms; }
 #chart-menu-tool { padding: 8px 8px 10px; }
 #chart-menu { box-sizing: border-box; }
 #chart-menu .chart-projection-toggle { font-size: .875rem; font-weight: 400; }
@@ -133,7 +145,7 @@ body:has(#screen-charts:not([hidden])), main:has(#screen-charts:not([hidden])) {
 #chart-forecast { color: #7c3aed; font-size: .875rem; margin-top: 12px; }
 #chart-schedule { font-size: .75rem; color: #59616b; }
 @media (prefers-reduced-motion: reduce) {
-  #chart-menu { animation: none; }
+  #chart-menu, #chart-book-menu { animation: none; }
   #chart-menu-toggle[aria-expanded] .chart-menu-icon { transition: none; }
 }
 #charts-all[data-show="reading"] { background: #475569; border-color: #334155; color: #fff8f0; }
@@ -145,11 +157,11 @@ body:has(#screen-charts:not([hidden])), main:has(#screen-charts:not([hidden])) {
 .chart-panel-control:focus-visible { outline: none; stroke: #6f4e37; stroke-width: 2; }
 .chart-projection-toggle { display: flex; align-items: center; gap: .25rem; min-height: 2.75rem; margin: 0; }
 .chart-book-group h4 { margin: 12px 14px 4px; font-size: .75rem; letter-spacing: .06em; text-transform: uppercase; color: #59616b; }
-#chart-menu .chart-book-option { display: block; width: 100%; min-height: 48px; margin: 0; padding: 12px 14px 12px 36px; border: 0; border-radius: 16px; background: none; color: inherit; text-align: left; position: relative; }
-#chart-menu .chart-book-option:is(:hover, :focus-visible) { background: #f6f8fa; }
-#chart-menu .chart-book-option[aria-current="true"] { background: #f7ede2; font-weight: 600; }
-#chart-menu .chart-book-option[aria-current="true"]::before { content: "✓"; position: absolute; left: 14px; }
-#chart-menu .chart-book-option:active { transform: none; }
+:is(#chart-menu, #chart-book-menu) .chart-book-option { display: block; width: 100%; min-height: 48px; margin: 0; padding: 12px 14px 12px 36px; border: 0; border-radius: 16px; background: none; color: inherit; text-align: left; position: relative; }
+:is(#chart-menu, #chart-book-menu) .chart-book-option:is(:hover, :focus-visible) { background: #f6f8fa; }
+:is(#chart-menu, #chart-book-menu) .chart-book-option[aria-current="true"] { background: #f7ede2; font-weight: 600; }
+:is(#chart-menu, #chart-book-menu) .chart-book-option[aria-current="true"]::before { content: "✓"; position: absolute; left: 14px; }
+:is(#chart-menu, #chart-book-menu) .chart-book-option:active { transform: none; }
 #chart-book-control > p { margin: 8px 14px; }
 #charts figure { margin: 0; }
 #screen-settings > .note { padding: 0 .875rem; }
