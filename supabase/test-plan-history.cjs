@@ -1,4 +1,5 @@
 // Runs against fresh, in-memory PostgreSQL instances only; no connection URL.
+const assert = require('node:assert/strict');
 const { PGlite } = require('@electric-sql/pglite');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
@@ -157,6 +158,9 @@ async function verify(populated) {
     if (populated) {
       await db.exec(read('reading-plan-offline.sql'));
       const offline = '30000000-0000-4000-8000-000000000004';
+      const offered = '30000000-0000-4000-8000-000000000005';
+      const recover = '30000000-0000-4000-8000-000000000006';
+      const kept = '30000000-0000-4000-8000-000000000007';
       await db.exec(`
         set role authenticated;
         set request.jwt.claim.sub = '${owner}';
@@ -192,6 +196,70 @@ async function verify(populated) {
             raise exception 'Archive retry did not confirm the exact immutable snapshot';
           end if;
         end $$;
+        do $$
+        declare
+          prior jsonb := public.read_plan();
+          expected uuid := (prior->>'revision')::uuid;
+          candidate jsonb := '${snapshot(offered, 2)}';
+          newer uuid;
+          selected uuid;
+          kept_revision uuid;
+          edited_archive jsonb := '${snapshot(offline, 3)}';
+          kept_candidate jsonb := '${snapshot(kept)}';
+        begin
+          if (public.offer_offline_reading_plan('${offered}', candidate, false)->>'id')::uuid
+             is distinct from '${offered}'::uuid
+             or public.read_plan() is distinct from prior
+             or public.read_saved_reading_plan('${offered}') is not null then
+            raise exception 'Offer was not held separately from current and archived plans';
+          end if;
+          if public.read_offline_reading_plan(null)->'snapshot' is distinct from candidate
+             or public.offer_offline_reading_plan('${offered}', candidate, false)->'snapshot' is distinct from candidate
+             or public.offer_offline_reading_plan('${offered}', '${snapshot(offered)}', false) is not null
+             or public.archive_offline_reading_plan(expected, candidate) is not null then
+            raise exception 'Latest offer was missing or an inexact retry replaced it';
+          end if;
+          begin
+            perform public.start_reading_plan(expected, candidate);
+            raise exception 'Pending offer could become current without resolving';
+          exception when invalid_parameter_value then null;
+          end;
+          newer := public.save_plan(expected, prior->'snapshot');
+          if public.resolve_offline_reading_plan('${offered}', expected, true) is not null
+             or public.resolve_offline_reading_plan('${offered}', expected, false) is not null then
+            raise exception 'Stale choice succeeded';
+          end if;
+          selected := public.resolve_offline_reading_plan('${offered}', newer, true);
+          if selected is null or public.read_plan()->'snapshot' is distinct from candidate
+             or public.read_offline_reading_plan(null) is not null
+             or public.resolve_offline_reading_plan('${offered}', newer, true) is distinct from selected
+             or public.resolve_offline_reading_plan('${offered}', newer, false) is not null then
+            raise exception 'Selecting the offered plan was not durable and idempotent';
+          end if;
+          if public.offer_offline_reading_plan('${recover}', edited_archive, false) is not null
+             or (public.offer_offline_reading_plan('${recover}', edited_archive, true)->>'recovery')::boolean is distinct from true then
+            raise exception 'Archived edits did not require a separate recovery offer';
+          end if;
+          if public.resolve_offline_reading_plan('${recover}', selected, true) is not null
+             or public.resolve_offline_reading_plan('${recover}', selected, false) is distinct from selected
+             or public.read_plan()->'snapshot' is distinct from candidate
+             or public.read_saved_reading_plan('${offline}') is distinct from '${snapshot(offline)}'::jsonb
+             or public.read_offline_reading_plan('${recover}')->'snapshot' is distinct from edited_archive then
+            raise exception 'Recovery reactivated, changed or lost an archived plan';
+          end if;
+          perform public.offer_offline_reading_plan('${kept}', kept_candidate, false);
+          kept_revision := public.resolve_offline_reading_plan('${kept}', selected, false);
+          if kept_revision is distinct from selected
+             or public.read_saved_reading_plan('${kept}') is distinct from kept_candidate
+             or public.read_plan()->>'revision' is distinct from selected::text then
+            raise exception 'Keeping current did not archive the offered snapshot atomically';
+          end if;
+          newer := public.save_plan(selected, candidate);
+          if public.resolve_offline_reading_plan('${kept}', selected, false) is distinct from selected
+             or public.read_plan()->>'revision' is distinct from newer::text then
+            raise exception 'Retrying the keep choice moved current';
+          end if;
+        end $$;
         set request.jwt.claim.sub = '${third}';
         do $$ begin
           perform public.archive_offline_reading_plan(null, null);
@@ -207,6 +275,19 @@ async function verify(populated) {
         end $$;
         reset role;
       `);
+      for (const [role, uid] of [['authenticated', third], ['anon', owner]]) {
+        await db.exec(`set role ${role}; set request.jwt.claim.sub = '${uid}'`);
+        for (const query of [
+          'select * from reading_sync.offline_offer',
+          `select public.offer_offline_reading_plan('${offered}', null, false)`,
+          'select public.read_offline_reading_plan(null)',
+          `select public.read_offline_reading_plan('${recover}')`,
+          `select public.resolve_offline_reading_plan('${offered}', '${revision}', false)`,
+        ]) {
+          await assert.rejects(db.query(query), { code: '42501' });
+        }
+        await db.exec('reset role');
+      }
     }
   } finally { await db.close(); }
 }

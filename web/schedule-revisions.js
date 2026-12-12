@@ -1,7 +1,7 @@
 // Schedule history travels with the plan, including offline edits and rollover.
 window.ReadingScheduleRevisions = (() => {
-  const enabled = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
-    && new URLSearchParams(location.search).get('test-plan-history') === '1';
+  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+  const enabled = loopback && new URLSearchParams(location.search).get('test-plan-history') === '1';
   const kinds = {
     initial: 'Initial schedule',
     baseline: 'Baseline recalculation',
@@ -68,5 +68,5 @@ window.ReadingScheduleRevisions = (() => {
     if (!items.length) items.push(element('p', 'No baseline schedule was saved.'));
     if (items.length !== list.children.length || items.some((item, index) => item !== list.children[index])) list.replaceChildren(...items);
   }
-  return { enabled, entries, record, display };
+  return { loopback, enabled, entries, record, display };
 })();

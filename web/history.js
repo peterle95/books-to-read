@@ -98,10 +98,9 @@ window.readingSessionRows = (book, sessions, label) => {
   }));
 };
 
-window.forecastReadingSessions = bundle => {
-  const retained = window.ReadingPlanHistory?.retainedSessions?.();
-  if (!bundle.lineage || !retained) return null;
-  const rows = new Map(retained.map(row => [row.id, row]));
+// Follow the server's upsert precedence: a tombstone wins, only the origin
+// can update a position, and copies cannot claim another book's session ID.
+window.overlayReadingSessionRows = (rows, bundle) => {
   const overlay = row => {
     const saved = rows.get(row.id);
     if (saved?.deleted || (saved && saved.book_id !== row.book_id)) return;
@@ -112,6 +111,13 @@ window.forecastReadingSessions = bundle => {
   for (const section of bundle.books.sections) for (const book of section.books || []) {
     for (const row of window.readingSessionRows(book, bundle.sessions[book.id.trim()] || [], section.label)) overlay(row);
   }
+  return rows;
+};
+
+window.forecastReadingSessions = bundle => {
+  const retained = window.ReadingPlanHistory?.retainedSessions?.(bundle.lineage);
+  if (!bundle.lineage || !retained) return null;
+  const rows = window.overlayReadingSessionRows(new Map(retained.map(row => [row.id, row])), bundle);
   const positions = new Map();
   return [...rows.values()].filter(row => !row.deleted).sort((a, b) =>
     window.compareReadingSessions(a, b, a.position, b.position)).map(row => {
