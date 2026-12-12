@@ -21,6 +21,79 @@ create table reading_sync.saved_plan (
 alter table reading_sync.saved_plan enable row level security;
 revoke all on reading_sync.saved_plan from public, anon, authenticated;
 
+-- Check the bundle envelope and minimum data shapes here. The browser still
+-- validates dates, books, schedules and the semantics of the reading history.
+create function reading_sync.validate_replacement(snapshot jsonb) returns void
+language plpgsql set search_path = '' as $$
+declare
+  names text[] := array['plan.json','books.json','sessions.json','manifest.json'];
+  name text;
+  bytes bytea;
+  body text;
+  doc json;
+  parsed jsonb := '{}'::jsonb;
+  hashes jsonb := '{}'::jsonb;
+  manifest jsonb;
+  expected jsonb;
+begin
+  if not snapshot ?& (names || array['lineage'])
+     or snapshot - (names || array['lineage']) <> '{}'::jsonb then
+    raise invalid_parameter_value;
+  end if;
+  foreach name in array names loop
+    if jsonb_typeof(snapshot->name) is distinct from 'string' then
+      raise invalid_parameter_value;
+    end if;
+    bytes := decode(snapshot->>name, 'base64');
+    body := convert_from(bytes, 'UTF8');
+    if left(body, 1) = chr(65279) then body := substr(body, 2); end if;
+    doc := body::json;
+    if json_typeof(doc) is distinct from 'object'
+       or (doc->'schema_version')::text is distinct from '2' then
+      raise invalid_parameter_value;
+    end if;
+    parsed := parsed || jsonb_build_object(name, doc::jsonb);
+    if name = 'manifest.json' then
+      if coalesce((doc->'revision')::text, '') !~ '^(0|[1-9][0-9]{0,15})$'
+         or (doc->>'revision')::numeric > 9007199254740991 then
+        raise invalid_parameter_value;
+      end if;
+    else
+      hashes := hashes || jsonb_build_object(name, encode(sha256(bytes), 'hex'));
+    end if;
+  end loop;
+
+  manifest := parsed->'manifest.json';
+  if jsonb_typeof(manifest->'last_modified') is distinct from 'string' or manifest->>'last_modified' = ''
+     or jsonb_typeof(manifest->'modified_by') is distinct from 'string' or manifest->>'modified_by' = ''
+     or jsonb_typeof(manifest->'files') is distinct from 'object' then
+    raise invalid_parameter_value;
+  end if;
+  select coalesce(jsonb_object_agg(key, lower(value #>> '{}')), '{}'::jsonb) into expected
+    from jsonb_each(manifest->'files') where jsonb_typeof(value) = 'string';
+  if expected <> hashes or (manifest->'files') - names[1:3] <> '{}'::jsonb then
+    raise invalid_parameter_value;
+  end if;
+
+  if jsonb_typeof(parsed->'plan.json'->'start_date') is distinct from 'string'
+     or jsonb_typeof(parsed->'plan.json'->'end_date') is distinct from 'string'
+     or jsonb_typeof(parsed->'plan.json'->'end_label') is distinct from 'string'
+     or jsonb_typeof(parsed->'books.json'->'sections') is distinct from 'array'
+     or jsonb_typeof(parsed->'sessions.json'->'sessions') is distinct from 'object' then
+    raise invalid_parameter_value;
+  end if;
+  if exists (select from jsonb_array_elements(parsed->'books.json'->'sections') section
+              where jsonb_typeof(section->'label') is distinct from 'string'
+                 or (section ? 'books' and jsonb_typeof(section->'books') <> 'array'))
+     or exists (select from jsonb_each(parsed->'sessions.json'->'sessions')
+                where jsonb_typeof(value) <> 'array') then
+    raise invalid_parameter_value;
+  end if;
+exception when data_exception then
+  raise invalid_parameter_value using message = 'Invalid replacement bundle';
+end $$;
+revoke all on function reading_sync.validate_replacement(jsonb) from public, anon, authenticated;
+
 create function reading_sync.archive_replaced_plan() returns trigger
 language plpgsql set search_path = '' as $$
 begin
@@ -29,6 +102,7 @@ begin
     raise invalid_parameter_value using message = 'A saved plan cannot become current';
   end if;
   if tg_op = 'UPDATE' then
+    perform reading_sync.validate_replacement(new.snapshot);
     insert into reading_sync.saved_plan (id, snapshot, revision, successor, successor_revision, successor_digest)
     values (old.plan_id, old.snapshot, old.revision, new.plan_id, new.revision,
             sha256(convert_to(new.snapshot::text, 'UTF8')));

@@ -103,16 +103,10 @@
       for (const book of section.books || []) {
         const row = document.createElement('li'), entries = document.createElement('ul');
         row.textContent = `${book.title} (${section.label})`;
-        const log = sessions[book.id.trim()];
-        const deleted = new Set(log.filter(entry => entry.deleted).map(entry => entry.id.trim()));
-        for (const entry of log) {
-          const id = entry.id.trim();
-          if (deleted.has(id)) continue;
-          deleted.add(id); // Ignore duplicate legacy copies of the same session.
+        for (const { session, position } of window.visibleReadingSessions(book, sessions[book.id.trim()], section.label)) {
           const item = document.createElement('li');
-          const position = entry.current_page != null ? ` — Read to page ${entry.current_page}`
-            : entry.current_time_seconds != null ? ` — Listened to ${window.formatReadingTime(entry.current_time_seconds)}` : '';
-          item.textContent = `${entry.date}${position}`;
+          const progress = section.label.trim() === 'Audiobooks' ? `Listened to ${window.formatReadingTime(position)}` : `Read to page ${position}`;
+          item.textContent = Number.isFinite(position) ? `${session.date} — ${progress}` : session.date;
           entries.append(item);
         }
         if (entries.childElementCount) row.append(entries);
@@ -172,17 +166,50 @@
     showExports(); renderSchedule(); renderQuarter();
     return next;
   }
-  function stage(from, candidate, next) {
-    if (raw() !== from || bundleWritePending) throw Error('Local plan changed. Checking again.');
+  function stage(from, candidate, next, { rollover = false, inWriter = false } = {}) {
+    if (raw() !== from || (bundleWritePending && !inWriter)) throw Error('Local plan changed. Checking again.');
     if (same(JSON.parse(from), candidate)) { store(next); return; }
-    const state = { ...next, apply: { from, to: JSON.stringify(candidate) } };
+    const state = { ...next, apply: { from, to: JSON.stringify(candidate), ...(rollover && { verifyCurrent: true }) } };
     store(state); finish(state);
+  }
+  async function sendRollover(state, active, inWriter = false) {
+    const { source, candidate, expected } = state.rollover;
+    const unconfirmed = 'Could not confirm the new plan. Check sync before trying again.';
+    const unchanged = () => raw() === source && (!bundleWritePending || inWriter) && !localStorage.getItem(scheduleKey);
+    let revision, row;
+    try {
+      active();
+      if (!unchanged()) return 'changed';
+      revision = await service.rpc('start_reading_plan', { expected, snapshot: candidate });
+      active();
+      if (revision !== null) {
+        if (!uuid(revision) || revision === expected) throw Error(unconfirmed);
+        // A receipt still works after later edits or rollovers. Only install it
+        // if it describes the current server row, not just a past success.
+        row = await service.rpc('read_plan');
+      }
+    } catch (error) {
+      throw Object.assign(Error(unconfirmed), { status: error.status });
+    }
+    active();
+    if (revision === null) return 'stale';
+    if (row?.revision !== revision || !same(row.snapshot, candidate) || !unchanged()) return 'changed';
+    stage(source, candidate, { scope: state.scope, base: row }, { rollover: true, inWriter });
+    history.open = false;
+    clearHistory();
+    clear(); text('Synced');
+  }
+  function rolloverActive(state, epoch) {
+    const latest = readState();
+    if (epoch !== generation || signedInScope(service.load()) !== state.scope || latest.scope !== state.scope
+        || latest.base?.revision !== state.base?.revision
+        || JSON.stringify(latest.rollover) !== JSON.stringify(state.rollover) || latest.paused) throw Error('The local sync state or connection changed.');
   }
   async function startPlan(source, encoded) {
     if (busy) throw Error('Sync is checking the current plan. Try again when it finishes.');
-    const scope = signedInScope(service.load()), state = readState(), base = state.base;
+    const scope = signedInScope(service.load()), state = readState(), base = state.base, epoch = generation;
     if (!navigator.onLine || !scope || state.scope !== scope || state.paused || state.review
-        || state.attempt || state.rebase || state.recovery || state.apply || !uuid(base?.revision)
+        || state.attempt || state.rebase || state.recovery || state.apply || state.rollover || !uuid(base?.revision)
         || !same(JSON.parse(source), base.snapshot) || localStorage.getItem(scheduleKey)) {
       throw Error('Sign in and sync the current plan before starting a new one.');
     }
@@ -190,20 +217,18 @@
     try {
       const candidate = { ...encoded, lineage: crypto.randomUUID() };
       await validate(candidate);
-      if (raw() !== source || scope !== signedInScope(service.load())) throw Error('The local plan or connection changed.');
-      let revision;
-      try { revision = await service.rpc('start_reading_plan', { expected: base.revision, snapshot: candidate }); }
-      catch { throw Error('Could not confirm the new plan. Check sync before trying again.'); }
-      if (revision === null) throw Error('The published plan changed. Check sync before starting a new plan.');
-      if (!uuid(revision) || revision === base.revision) throw Error('Could not confirm the new plan. Check sync before trying again.');
-      if (raw() !== source || scope !== signedInScope(service.load())) {
-        throw Error('The new plan was published, but the local plan or connection changed. Check sync before continuing.');
+      if (raw() !== source || localStorage.getItem(scheduleKey) || epoch !== generation || scope !== signedInScope(service.load())
+          || JSON.stringify(readState()) !== JSON.stringify(state)) throw Error('The local plan or connection changed.');
+      const pending = { ...state, rollover: { source, candidate, expected: base.revision } };
+      store(pending);
+      const result = await sendRollover(pending, () => rolloverActive(pending, epoch), true);
+      if (result === 'stale') {
+        store(state);
+        throw Error('The published plan changed. Check sync before starting a new plan.');
       }
-      const next = { scope, base: { revision, snapshot: candidate }, apply: { from: source, to: JSON.stringify(candidate) } };
-      store(next); finish(next);
-      history.open = false;
-      clearHistory();
-      clear(); text('Synced');
+      if (result === 'changed') {
+        throw Error('The local plan or published copy changed during rollover. Check sync before continuing.');
+      }
     } finally {
       busy = false;
       if (queued) { queued = false; schedule(0); }
@@ -260,11 +285,11 @@
     const c = connection();
     if (!c?.refresh) { clear(); text('Saved on this device. Sign in to sync.'); return; }
     const bound = service.scope(c);
-    const active = () => { if (epoch !== generation || !service.load()?.refresh) throw Error('Connection changed.'); };
+    const active = () => { if (epoch !== generation || bound !== signedInScope(service.load())) throw Error('Connection changed.'); };
     let state;
     try { state = readState(); } catch { state = { recovery: true }; }
     if (state.scope !== bound) state = { scope: bound, recovery: !!(state.scope || state.recovery) };
-    if (state.apply) {
+    if (state.apply && !state.apply.verifyCurrent) {
       let trustworthy = raw() === state.apply.from || raw() === state.apply.to;
       try {
         await validate(JSON.parse(state.apply.to));
@@ -295,6 +320,19 @@
       }
       delete state.paused; store(state); command = null;
     }
+    if (state.apply?.verifyCurrent) {
+      let candidate;
+      try {
+        candidate = JSON.parse(state.apply.to);
+        await validate(candidate);
+      } catch { candidate = null; }
+      current();
+      if (row && row.revision === state.base?.revision && same(row.snapshot, state.base.snapshot)
+          && (source === state.apply.from || source === state.apply.to) && same(row.snapshot, candidate)) {
+        finish(state); clear(); text('Synced'); return;
+      }
+      state = scoped(bound); store(state);
+    }
     let base = state.base;
     try {
       if (state.attempt) {
@@ -314,6 +352,30 @@
         await validate(base.snapshot);
         if (base.revision === row?.revision && !same(base.snapshot, row.snapshot)) throw Error();
       } catch { state = scoped(bound); store(state); base = null; }
+    }
+    if (state.rollover) {
+      if (!historyEnabled) throw Error('Reopen the plan history test page to check the pending rollover.');
+      const { source: captured, candidate, expected } = state.rollover;
+      const eligible = source === captured && base && base.revision === expected && same(base.snapshot, localSnapshot)
+        && candidate?.lineage !== localSnapshot.lineage;
+      // Automatic replay can only confirm the matching successor. If the
+      // original CAS can still write, leave that decision to the owner.
+      if (eligible && row?.revision === expected && command?.kind !== 'retry-rollover' && command?.kind !== 'cancel-rollover') {
+        current();
+        clear(); text('The new plan has not been confirmed. Retry the pending rollover or review the current plan.');
+        action('Retry pending rollover', () => run({ kind: 'retry-rollover', token }));
+        action('Review current plan', () => run({ kind: 'cancel-rollover', token }));
+        return;
+      }
+      if (eligible && row && command?.kind !== 'cancel-rollover' && (row.revision === expected || same(row.snapshot, candidate))) {
+        await validate(candidate);
+        current();
+        if (!await sendRollover(state, () => rolloverActive(state, epoch))) return;
+      }
+      current();
+      rolloverActive(state, epoch);
+      state = { ...scoped(bound), recoveryReason: 'The new plan was not installed.' };
+      store(state); base = null;
     }
     async function send(candidate, expected, review) {
       candidate = await validate(candidate,true,true);
