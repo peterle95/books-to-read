@@ -671,6 +671,34 @@ test('a saved plan shows same-day sessions by position, not file or ID order', a
   ]);
 });
 
+test('after reconnect, a device without a deletion marker hides tombstoned sessions in saved plans', async ({ page, context }) => {
+  const cloud = await setup({ page, context });
+  const files = fixtureBundle('reversed-history');
+  const lineage = randomUUID();
+  cloud.saved.set(lineage, { lineage, ...Object.fromEntries(
+    Object.entries(files).map(([name, bytes]) => [name, bytes.toString('base64')])
+  ) });
+  const history = page.locator('#saved-plans');
+  const view = async () => {
+    await page.getByText('Past reading plans', { exact: true }).press('Enter');
+    await history.getByRole('button', { name: /^View plan saved/ }).click();
+  };
+  await view();
+  await expect(history.getByText(/Read to page/)).toHaveCount(2);
+  await page.getByText('Past reading plans', { exact: true }).press('Enter');
+  // Another device erased the book; only the server's tombstones arrive here.
+  const sessions = JSON.parse(files['sessions.json']).sessions.ordered;
+  cloud.retained = sessions.map(({ id, date }) => ({ id, plan_id: lineage, book_id: 'ordered',
+    format: 'Physical books', date, position: 0, start_position: 0, deleted: true }));
+  await context.setOffline(true);
+  await context.setOffline(false);
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('reading-plan-erased-books-v1')))).toBeNull();
+  await expect.poll(() => page.evaluate(() => window.ReadingPlanHistory.retainedSessions()?.length)).toBe(2);
+  await view();
+  await expect(history.getByText('Ordered', { exact: false }).first()).toBeVisible();
+  await expect(history.getByText(/Read to page/)).toHaveCount(0);
+});
+
 test('explicit schedule revisions retain the targets before progress, rest days and a deadline override', async ({ page, context }) => {
   const created = new Date('2026-11-25T12:00:00');
   await page.clock.setFixedTime(created);
