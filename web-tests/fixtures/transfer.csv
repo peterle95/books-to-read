@@ -1,0 +1,38 @@
+Reading plan
+Start date,2026-10-01
+Quarter end,2026-12-31
+Rest days,2026-11-10/2026-11-11
+Total remaining pages,170
+Physical remaining pages,150
+Digital remaining pages,20
+Audiobook remaining time,2:00:30
+Highest daily pace,1.66666666666667 pages/day
+Audiobook daily time,0:01:20/day
+Status,achievable
+Physical book count,2
+Digital book count,1
+Audiobook count,1
+Physical page share,88.2%
+Digital page share,11.8%
+Physical average pages/book,75.0
+Digital average pages/book,20.0
+Audiobook average duration,2:00:30
+Reading period,90 days
+Pace driver,Physical books (1.67 pages/day)
+
+Physical books
+Daily pace,1.66666666666667 pages/day
+Simultaneous groups,"1,2"
+Book,Title,Start page,End page,Current page,Pages,Read pages,Remaining pages,Daily pages,Cumulative remaining pages,Start date,Deadline,Days allocated,Status
+1,"Quoted, ""title""",5,104,20,100,16,84,1.11111111111111,100,2026-10-01,2026-12-31,90,on end date
+2,Companion,1,50,,50,0,50,0.555555555555556,150,2026-10-01,2026-12-31,90,on end date
+
+Digital books
+Daily pace,0.222222222222222 pages/day
+Book,Title,Start page,End page,Current page,Pages,Read pages,Remaining pages,Daily pages,Cumulative remaining pages,Start date,Deadline,Days allocated,Status
+1,Digital,1,20,,20,0,20,0.222222222222222,20,2026-10-01,2026-12-31,90,on end date
+
+Audiobooks
+Daily pace,0:01:20/day
+Book,Title,Start time,End time,Remaining time,Duration,Daily time,Cumulative remaining time,Start date,Deadline,Days allocated,Status
+1,Audio,0:00,2:00:30,1:50:30,2:00:30,0:01:20,2:00:30,2026-10-01,2026-12-31,90,on end date

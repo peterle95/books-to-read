@@ -1,9 +1,15 @@
 const { test, expect } = require('@playwright/test');
 const { createHash } = require('node:crypto');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const { readBackup } = require('./backup-helper');
+
+async function exportPlannedQuarter(page) {
+  await page.getByRole('button', { name: 'Session', exact: true }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export bundle ZIP' }).click();
+  const files = readBackup(await (await download).path());
+  return JSON.parse(Buffer.from(files['books.json'])).planned_quarter;
+}
 
 const key = 'reading-plan-bundle-v1';
 const labels = ['Physical books', 'Digital books', 'Audiobooks'];
@@ -101,24 +107,7 @@ test('one validated Save preserves other file bytes, stable IDs, positions and g
   expect(planned.sections[2].books.map((book) => [book.id, book.number])).toEqual([['First', 1], ['Third', 2]]);
   expect(planned.sections[2].books[0]).toMatchObject({ start_time_seconds: 0, end_time_seconds: 5400, current_time_seconds: null, time_listened_seconds: 0 });
   expect(planned.sections[2].books[0]).not.toHaveProperty('start_page');
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'planned-editor-'));
-  try {
-    await page.getByRole('button', { name: 'Session', exact: true }).click();
-    await page.getByRole('button', { name: 'Settings', exact: true }).click();
-    const download = page.waitForEvent('download');
-    await page.getByRole('button', { name: 'Export bundle ZIP' }).click();
-    const zip = path.join(directory, 'bundle.zip');
-    await (await download).saveAs(zip);
-    execFileSync('python', ['-c', `
-import sys, zipfile
-from reading_plan import load_json_bundle
-with zipfile.ZipFile(sys.argv[2]) as archive: archive.extractall(sys.argv[1])
-*_, planned = load_json_bundle(sys.argv[1], include_planned=True)
-assert planned.start_date.isoformat() == '2030-04-01'
-assert [book.id for book in planned.sections[2].books] == ['First', 'Third']
-assert planned.sections[2].books[0].end_page == 5400
-`, directory, zip]);
-  } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+  expect(await exportPlannedQuarter(page)).toEqual(planned);
 });
 
 test('removing a grouped book retains consecutive survivors and renumbers them', async ({ page }) => {
@@ -290,25 +279,7 @@ test('planned Add and Update follow Android: blank start default, page zero, nat
   expect(planned.sections[1].books.map((book) => [book.title, book.start_page, book.end_page, book.pages])).toEqual([
     ['Blank start', 1, 12, 12], ['Zero pages', 0, 0, 1]]);
   expect(planned.sections[2].books[0]).toMatchObject({ title: 'Audio', start_time_seconds: 3900, end_time_seconds: 5400, duration_seconds: 1500 });
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'planned-validation-'));
-  try {
-    await page.getByRole('button', { name: 'Session', exact: true }).click();
-    await page.getByRole('button', { name: 'Settings', exact: true }).click();
-    const download = page.waitForEvent('download');
-    await page.getByRole('button', { name: 'Export bundle ZIP' }).click();
-    const zip = path.join(directory, 'bundle.zip');
-    await (await download).saveAs(zip);
-    execFileSync('python', ['-c', `
-import sys, zipfile
-from reading_plan import load_json_bundle
-with zipfile.ZipFile(sys.argv[2]) as archive: archive.extractall(sys.argv[1])
-*_, planned = load_json_bundle(sys.argv[1], include_planned=True)
-zero = planned.sections[1].books[1]
-assert (zero.title, zero.start_page, zero.end_page, zero.pages) == ('Zero pages', 0, 0, 1)
-audio = planned.sections[2].books[0]
-assert (audio.start_page, audio.end_page) == (3900, 5400)
-`, directory, zip]);
-  } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+  expect(await exportPlannedQuarter(page)).toEqual(planned);
 });
 
 test('dialog fits phone and desktop viewports', async ({ page }) => {

@@ -2,21 +2,13 @@ const { test, expect } = require('@playwright/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const { writeFixtureBundle, setFixtureTime } = require('./fixture-bundle');
 
 test('session choices and entries sheet group, edit and delete cross-format history', async ({ page }) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'reading-session-ui-'));
   try {
-    execFileSync('python', ['-c', `
-import sys
-from datetime import date, timedelta
-from reading_plan import Book, BookSection, SummaryStatsOptions, write_json_bundle
-today = date.today()
-sections = [BookSection('Physical books', [Book(1, 'Paper', 1, 100, id='paper')], []),
-            BookSection('Digital books', [], []),
-            BookSection('Audiobooks', [Book(1, 'Audio', 0, 3600, id='audio')], [])]
-write_json_bundle(sys.argv[1], sections, today, today + timedelta(days=30), 'Quarter end', SummaryStatsOptions(True, True, True, True, True))
-`, directory]);
+    writeFixtureBundle('session-history-empty', directory);
+    await setFixtureTime(page);
     await page.goto('./');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByLabel('Bundle files').setInputFiles(['plan.json', 'books.json', 'sessions.json', 'manifest.json'].map((name) => path.join(directory, name)));
@@ -83,19 +75,8 @@ write_json_bundle(sys.argv[1], sections, today, today + timedelta(days=30), 'Qua
 test('history dialogs isolate page and audio drafts, validate atomically and reject stale targets', async ({ page }) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'reading-session-dialogs-'));
   try {
-    execFileSync('python', ['-c', `
-import sys
-from datetime import date, timedelta
-from reading_plan import Book, BookSection, SummaryStatsOptions, add_reading_session, write_json_bundle
-today = date.today()
-paper = Book(1, 'Paper', 1, 100, id='paper')
-audio = Book(1, 'Audio', 0, 3600, id='audio')
-for day, position in [(today - timedelta(days=1), 10), (today, 20), (today, 30)]:
-    add_reading_session(paper, day, position)
-for day, remaining in [(today - timedelta(days=1), 3000), (today, 2400), (today, 1800)]:
-    add_reading_session(audio, day, 3600 - remaining, 'Audiobooks')
-write_json_bundle(sys.argv[1], [BookSection('Physical books', [paper], []), BookSection('Digital books', [], []), BookSection('Audiobooks', [audio], [])], today - timedelta(days=5), today + timedelta(days=30), 'Quarter end', SummaryStatsOptions(True, True, True, True, True))
-`, directory]);
+    writeFixtureBundle('session-history-grouped', directory);
+    await setFixtureTime(page);
     await page.goto('./');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByLabel('Bundle files').setInputFiles(['plan.json', 'books.json', 'sessions.json', 'manifest.json'].map((name) => path.join(directory, name)));
@@ -221,19 +202,8 @@ write_json_bundle(sys.argv[1], [BookSection('Physical books', [paper], []), Book
 test('book chooser defaults to the reading window and All reveals scheduled books', async ({ page }) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'reading-session-window-'));
   try {
-    execFileSync('python', ['-c', `
-import sys
-from datetime import date, timedelta
-from reading_plan import Book, BookSection, SummaryStatsOptions, add_reading_session, write_json_bundle
-today = date.today()
-active = [Book(number, f'Active {number}', 1, 100, id=f'active-{number}') for number in range(1, 5)]
-done = Book(5, 'Done', 1, 100, id='done')
-add_reading_session(done, today, 100)
-future = Book(6, 'Future', 1, 100, id='future', start_date_override=today + timedelta(days=10))
-write_json_bundle(sys.argv[1], [BookSection('Physical books', active + [done, future], [(1, 2, 3, 4)]),
-  BookSection('Digital books', [], []), BookSection('Audiobooks', [], [])], today, today + timedelta(days=30), 'Quarter end',
-  SummaryStatsOptions(True, True, True, True, True))
-`, directory]);
+    writeFixtureBundle('session-window', directory);
+    await setFixtureTime(page);
     await page.goto('./');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByLabel('Bundle files').setInputFiles(['plan.json', 'books.json', 'sessions.json', 'manifest.json'].map((name) => path.join(directory, name)));

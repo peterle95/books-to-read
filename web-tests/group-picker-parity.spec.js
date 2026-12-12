@@ -2,22 +2,15 @@ const { test, expect } = require('@playwright/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const { writeFixtureBundle } = require('./fixture-bundle');
+const { extractBackup } = require('./backup-helper');
 const { arrange } = require('./books-helper');
 
 test('Books Arrange links neighbours, splits and clears groups per format and survives export', async ({ page }) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'group-picker-'));
   const names = ['plan.json', 'books.json', 'sessions.json', 'manifest.json'];
   try {
-    execFileSync('python', ['-c', `
-import sys
-from datetime import date
-from reading_plan import Book, BookSection, SummaryStatsOptions, write_json_bundle
-sections = [BookSection('Physical books', [Book(i+1, title, 1, 20, id=title.lower()) for i,title in enumerate('ABCDEF')], [(1,2),(3,4),(5,6)]),
-            BookSection('Digital books', [Book(1,'Digital A',1,10,id='da'),Book(2,'Digital B',1,10,id='db')], [(1,2)]),
-            BookSection('Audiobooks', [], [])]
-write_json_bundle(sys.argv[1], sections, date(2030,1,1), date(2030,3,31), 'Quarter end', SummaryStatsOptions(False,False,False,False,False))
-`, directory]);
+    writeFixtureBundle('grouped-books', directory);
     await page.goto('./');
     const importFiles = async () => {
       await page.getByRole('button', { name: 'Session', exact: true }).click();
@@ -95,7 +88,7 @@ write_json_bundle(sys.argv[1], sections, date(2030,1,1), date(2030,3,31), 'Quart
     const downloading = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Export bundle ZIP', exact: true }).click();
     const download = await downloading;
-    execFileSync('python', ['-c', 'import sys,zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])', await download.path(), directory]);
+    extractBackup(await download.path(), directory);
     await importFiles();
     expect((await snapshot()).books).toEqual(final.books);
     expect((await snapshot()).sessions).toEqual(final.sessions);
