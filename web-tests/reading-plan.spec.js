@@ -89,7 +89,11 @@ test('desktop bundle survives import, cancellation, offline reload and export', 
     const saved = await download;
     expect(saved.suggestedFilename()).toBe('reading-plan-bundle.zip');
     const backup = readBackup(await saved.path());
-    for (const { name, buffer } of files) expect(Buffer.from(backup[name]), name).toEqual(buffer);
+    for (const { name, buffer } of files.slice(0, 3)) expect(Buffer.from(backup[name]), name).toEqual(buffer);
+    // Exports add the plan ID to the manifest; everything else is unchanged.
+    const { lineage, ...manifest } = JSON.parse(Buffer.from(backup['manifest.json']));
+    expect(lineage).toMatch(/^[a-f\d-]{36}$/);
+    expect(manifest).toEqual(JSON.parse(files[3].buffer));
     const plan = JSON.parse(Buffer.from(backup['plan.json']));
     const books = JSON.parse(Buffer.from(backup['books.json']));
     const { sessions } = JSON.parse(Buffer.from(backup['sessions.json']));
@@ -163,7 +167,10 @@ for (const legacy of [false, true]) test(`bundle validation matches the desktop 
       }
       const current = await page.evaluate(() => localStorage.getItem('reading-plan-bundle-v1'));
       if (accepted) {
-        expect(JSON.parse(current), label).toEqual(Object.fromEntries(names.map((name) => [name, Buffer.from(values[name]).toString('base64')])));
+        expect(JSON.parse(current), label).toEqual({
+          ...Object.fromEntries(names.map((name) => [name, Buffer.from(values[name]).toString('base64')])),
+          lineage: expect.stringMatching(/^[a-f\d-]{36}$/),
+        });
       } else expect(current, label).toBe(stored);
       stored = current;
     }

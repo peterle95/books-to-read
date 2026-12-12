@@ -1,4 +1,5 @@
 const { test, expect } = require('@playwright/test');
+const { confirmBundleImport } = require('./bundle-helper');
 const { createHash } = require('node:crypto');
 const { readBackup } = require('./backup-helper');
 
@@ -131,8 +132,7 @@ for (const group of [[3, 2, 1], ['Third', 'Second', 'First']]) {
       sections[1].books = [book('Digital-first', 1), book('Digital-second', 2)];
       sections[1].simultaneous_groups = [['Digital-second', 'Digital-first']];
     }));
-    page.once('dialog', (dialog) => dialog.accept());
-    await page.getByRole('button', { name: 'Import bundle' }).click();
+    await confirmBundleImport(page);
     await expect(page.locator('#source-status')).toHaveText('JSON loaded in this browser. Transfers are manual.');
     await page.getByRole('button', { name: 'Plan', exact: true }).click();
     const original = await raw(page);
@@ -171,8 +171,7 @@ for (const group of [[3, 2, 1], ['Third', 'Second', 'First']]) {
       await page.getByRole('button', { name: 'Session', exact: true }).click();
       await page.getByRole('button', { name: 'Settings', exact: true }).click();
       await page.getByLabel('Bundle files').setInputFiles(fixture(group));
-      page.once('dialog', (dialog) => dialog.accept());
-      await page.getByRole('button', { name: 'Import bundle' }).click();
+      await confirmBundleImport(page);
       await expect(page.locator('#source-status')).toHaveText('JSON loaded in this browser. Transfers are manual.');
       await page.getByRole('button', { name: 'Plan', exact: true }).click();
       await open(page);

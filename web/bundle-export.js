@@ -6,6 +6,12 @@ window.createBundleZip = (encoded) => {
     const binary = atob(encoded[name]);
     files[name] = Uint8Array.from(binary, (character) => character.charCodeAt(0));
   }
+  if (encoded.lineage) {
+    // Transport the ID without modifying the three checksummed data files
+    // or the manifest used by the sync comparison base.
+    const manifest = JSON.parse(new TextDecoder().decode(files['manifest.json']));
+    files['manifest.json'] = new TextEncoder().encode(JSON.stringify({ ...manifest, lineage: encoded.lineage }));
+  }
   return new Blob([fflate.zipSync(files, { level: 0 })], { type: 'application/zip' });
 };
 

@@ -338,7 +338,7 @@
     </section>
     <section aria-labelledby="bundle-heading">
       <h2 id="bundle-heading">Back up or restore a plan</h2>
-      <p>Export a ZIP to keep a backup outside this browser. To restore, extract the ZIP first and select all four JSON files (plan.json, books.json, sessions.json and manifest.json). Importing replaces the stored bundle and its reading schedule. Sign out first if you want to restore without syncing. Keep only one active editor, including browser tabs.</p>
+      <p>Export a ZIP to keep a backup outside this browser. To restore, extract the ZIP first and select all four JSON files (plan.json, books.json, sessions.json and manifest.json). A backup with a matching plan ID restores that plan. Importing a separate plan makes it current and archives the previous one on this device. Sign out first if you want to restore without syncing. Keep only one active editor, including browser tabs.</p>
       <form id="bundle-form">
         <label for="bundle-files">Bundle files</label>
         <input id="bundle-files" type="file" accept=".json,application/json" multiple required>
@@ -349,6 +349,24 @@
       </div>
       <p id="backup-reminder" class="note" data-testid="backup-reminder" hidden></p>
       <p id="bundle-status" data-testid="bundle-status" role="status"></p>
+      <section id="backup-archives" aria-labelledby="backup-archives-heading" hidden>
+        <h3 id="backup-archives-heading">Plans archived on this device</h3>
+        <ul></ul>
+      </section>
+      <dialog id="backup-choice" aria-labelledby="backup-choice-heading" aria-describedby="backup-choice-note">
+        <h2 id="backup-choice-heading">Import older backup</h2>
+        <p id="backup-choice-note">This backup has no plan ID. Choose a plan to replace with the backup, or import it as a separate plan and keep your previous plan in the archive.</p>
+        <form method="dialog">
+          <fieldset id="backup-target">
+            <legend>Plan to restore</legend>
+          </fieldset>
+          <div class="dialog-actions">
+            <button value="cancel" autofocus>Cancel</button>
+            <button value="restore">Restore selected plan</button>
+            <button value="separate">Import as separate plan</button>
+          </div>
+        </form>
+      </dialog>
     </section>
     <section aria-labelledby="csv-heading">
       <h2 id="csv-heading">CSV compatibility</h2>
