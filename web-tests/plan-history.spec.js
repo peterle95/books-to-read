@@ -23,6 +23,11 @@ async function setup({ page, context }) {
     editPublished(name, edit) {
       published = { revision: randomUUID(), snapshot: changeFile(published.snapshot, name, edit) };
     },
+    replacePublished(title) {
+      saved.set(published.snapshot.lineage, published.snapshot);
+      published = { revision: randomUUID(), snapshot: { ...changeFile(published.snapshot, 'books.json',
+        file => { file.sections[0].books[0].title = title; }), lineage: randomUUID() } };
+    },
   };
   cloud.connect = context => context.route(`${root}/**`, async (route) => {
     const name = new URL(route.request().url()).pathname.split('/').pop();
@@ -57,6 +62,7 @@ async function setup({ page, context }) {
       if (name === 'start_reading_plan') {
         if (cloud.startFailure === 'stale') return reply(null);
         if (cloud.startFailure === 'unavailable') return route.fulfill({ status: 503 });
+        if (saved.has(snapshot.lineage)) return route.fulfill({ status: 400 });
         saved.set(published.snapshot.lineage, published.snapshot);
       }
       published = { revision: randomUUID(), snapshot };
@@ -265,6 +271,30 @@ test('a different connection cannot upload or consume pending plans', async ({ p
   expect(cloud.saved.get(initial.snapshot.lineage)).toEqual(initial.snapshot);
   await button(page, 'Books').click();
   await expect(page.locator('#books-board')).toContainText('Original owner plan');
+});
+
+test('a late acknowledgment does not offer to reactivate an archived plan', async ({ page, context }) => {
+  const cloud = await setup({ page, context });
+  await context.setOffline(true);
+  await draft(page, 'Offline successor');
+  await button(page, 'Create plan').click();
+  await expect(page.getByRole('dialog', { name: 'New plan' })).toBeHidden();
+  cloud.startFailure = 'lost reply';
+  await context.setOffline(false);
+  await expect.poll(() => cloud.starts.length).toBe(1);
+  cloud.replacePublished('Later published plan');
+  const latest = cloud.published;
+  await page.reload();
+  await button(page, 'Settings').click();
+  await page.getByText('Connection and recovery', { exact: true }).click();
+  await expect(page.locator('#sync-preview')).toContainText('already published and later archived');
+  await expect(button(page, 'Use this device’s plan')).toBeHidden();
+  expect(cloud.published).toEqual(latest);
+  await button(page, 'Keep published plan').click();
+  await expect(page.locator('#sync-status')).toContainText('Kept the published plan.');
+  expect(cloud.published).toEqual(latest);
+  expect(cloud.starts).toHaveLength(2);
+  expect(cloud.saved.size).toBe(2);
 });
 
 for (const choice of ['Keep published plan', 'Use this device’s plan']) {

@@ -230,9 +230,10 @@
       if (!await archive(batch.older[0])) throw Error('Could not confirm a pending past reading plan.');
       update({ ...batch, older: batch.older.slice(1) });
     }
-    if (batch.keep || (row && command?.kind === 'keep-published-plan')) {
+    const alreadyPublished = same(localSnapshot, batch.archived);
+    if (batch.keep || (row && command?.kind === 'keep-published-plan' && (!batch.archived || alreadyPublished))) {
       if (!batch.keep) update({ ...batch, keep: row });
-      if (await archive(localSnapshot, batch.keep.revision)) {
+      if (alreadyPublished || await archive(localSnapshot, batch.keep.revision)) {
         update({ ...batch, install: { from: source, to: JSON.stringify(batch.keep.snapshot), base: batch.keep } });
         finishOffline(batch);
         clear(); text('Kept the published plan. Your offline plan is in Past reading plans.');
@@ -240,6 +241,11 @@
       }
       update({ ...batch, keep: undefined });
       queued = true; return;
+    }
+    if (batch.archived) {
+      text('Saved on this device. The previously published plan is now in Past reading plans.');
+      display(alreadyPublished ? 'offline-archived' : 'offline-archived-edits', token, local, remote);
+      return;
     }
     const expected = command?.kind === 'use-offline-plan' ? row?.revision : batch.expected;
     if (batch.attempt || (row && row.revision === expected)) {
@@ -264,7 +270,14 @@
           queued = true; return;
         }
         // A late receipt proves publication, not that this plan is current.
-        // Keep the local copy and require a fresh choice.
+        // Confirm that the server archived it. Archived identities cannot
+        // become current again, and later device edits must stay local.
+        const archived = await service.rpc('read_saved_reading_plan', { plan_id: snapshot.lineage }, batch.scope);
+        await validate(archived);
+        check();
+        if (archived.lineage !== snapshot.lineage) throw Error('Could not confirm the archived offline plan.');
+        update({ ...batch, archived: snapshot, attempt: undefined });
+        queued = true; return;
       }
       update({ ...batch, expected: null, attempt: undefined });
       queued = true; return;
@@ -311,7 +324,7 @@
     const offline = offlineRaw(), batch = JSON.parse(offline), previous = JSON.parse(source);
     if (!scope || state.scope !== scope || state.paused || state.review
         || state.attempt || state.rebase || state.recovery || state.apply || state.rollover || !uuid(base?.revision)
-        || (batch ? batch.scope !== scope || batch.lineage !== previous?.lineage || batch.install || batch.attempt || batch.keep
+        || (batch ? batch.scope !== scope || batch.lineage !== previous?.lineage || batch.install || batch.attempt || batch.keep || batch.archived
           : !same(previous, base.snapshot)) || localStorage.getItem(scheduleKey)) {
       throw Error('Sign in and sync the current plan before starting a new one.');
     }
@@ -365,7 +378,9 @@
       });
     }
     if (mode === 'review') {
-      el('sync-review-notice').hidden = false;
+      const notice = el('sync-review-notice');
+      if (historyEnabled) notice.querySelector('p').textContent = 'Your changes are saved on this device. Choose how to combine them before syncing.';
+      notice.hidden = false;
       for (const conflict of conflicts) {
         const label = document.createElement('label'), select = document.createElement('select');
         label.textContent = conflict.label;
@@ -383,12 +398,21 @@
         preview.append(detail);
       }
       choose('Confirm reviewed changes', 'merge');
-    } else if (mode === 'offline-plan') {
+    } else if (mode.startsWith('offline-')) {
+      const notice = el('sync-review-notice');
+      notice.querySelector('p').textContent = 'The published reading plan changed. Review which plan to use.';
+      notice.hidden = false;
+      if (mode === 'offline-archived-edits') {
+        line('This device’s plan was already published and later archived. Later edits remain on this device. Export a bundle ZIP to keep a separate copy.');
+        return;
+      }
       if (remote) {
-        el('sync-review-notice').hidden = false;
-        line('Both plans will be kept. Only the plan you choose will be current.');
         choose('Keep published plan', 'keep-published-plan');
-        choose('Use this device’s plan', 'use-offline-plan');
+        if (mode === 'offline-archived') line('This device’s plan was already published and later archived.');
+        else {
+          line('Both plans will be kept. Only the plan you choose will be current.');
+          choose('Use this device’s plan', 'use-offline-plan');
+        }
       } else line('No published plan is available to compare. The offline plan is still saved here.');
     } else if (mode === 'paused') {
       choose('Resume automatic sync', 'resume', 'Resume syncing the saved plan on this device?');
