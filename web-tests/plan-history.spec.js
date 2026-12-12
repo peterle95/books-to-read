@@ -3,158 +3,12 @@ const { randomUUID } = require('node:crypto');
 const { fixtureBundle, sha256 } = require('./fixture-bundle');
 const { chooseDate } = require('./calendar-helper');
 const { openBook, saveDetail } = require('./books-helper');
+const { confirmBundleImport } = require('./bundle-helper');
+const { extractBackup } = require('./backup-helper');
+const { readFileSync } = require('node:fs');
+const path = require('node:path');
 
-const root = 'https://reading-history-test.supabase.co';
-const button = (page, name) => page.getByRole('button', { name, exact: true });
-
-function changeFile(snapshot, name, edit) {
-  const file = JSON.parse(Buffer.from(snapshot[name], 'base64'));
-  const manifest = JSON.parse(Buffer.from(snapshot['manifest.json'], 'base64'));
-  edit(file);
-  const bytes = Buffer.from(JSON.stringify(file));
-  manifest.files[name] = sha256(bytes);
-  return { ...snapshot, [name]: bytes.toString('base64'),
-    'manifest.json': Buffer.from(JSON.stringify(manifest)).toString('base64') };
-}
-
-async function setup({ page, context, finish, existing }) {
-  let published = existing ? { revision: randomUUID(), snapshot: existing } : null;
-  const saved = new Map(), writes = [], starts = [], receipts = new Map(), offers = new Map();
-  const cloud = {
-    loseNextSave: false,
-    get published() { return published; }, saved, writes, starts, offers, startFailure: null, retained: [],
-    editPublished(name, edit) {
-      published = { revision: randomUUID(), snapshot: changeFile(published.snapshot, name, edit) };
-    },
-    replacePublished(title) {
-      saved.set(published.snapshot.lineage, published.snapshot);
-      published = { revision: randomUUID(), snapshot: { ...changeFile(published.snapshot, 'books.json',
-        file => { file.sections[0].books[0].title = title; }), lineage: randomUUID() } };
-    },
-  };
-  cloud.connect = context => context.route(`${root}/**`, async (route) => {
-    const name = new URL(route.request().url()).pathname.split('/').pop();
-    const { expected, snapshot, plan_id, offer_id, recovery, use_candidate } = route.request().postDataJSON();
-    const reply = json => route.fulfill({ json });
-    if (name === 'token') return reply({ access_token: 'synthetic', refresh_token: 'refresh', expires_in: 3600, user: { id: cloud.owner || 'reader' } });
-    if (name === 'read_plan') return reply(published);
-    if (name === 'read_retained_reading_sessions') return reply(cloud.retained);
-    if (name === 'list_saved_reading_plans') return reply([
-      ...[...saved.keys()].map(id => ({ id, archived_at: '2026-04-01T12:00:00Z' })),
-      ...[...offers.values()].filter(offer => offer.recovery && offer.use_candidate === false)
-        .map(({ id }) => ({ id, recovery: true, archived_at: '2026-04-01T12:00:00Z' })),
-    ]);
-    if (name === 'read_saved_reading_plan') return reply(saved.get(plan_id) ?? null);
-    if (name === 'read_offline_reading_plan') return reply((offer_id ? offers.get(offer_id) :
-      [...offers.values()].find(offer => offer.use_candidate === null)) ?? null);
-    if (name === 'offer_offline_reading_plan') {
-      if (!offers.has(offer_id)) offers.set(offer_id, { id: offer_id, snapshot, recovery, use_candidate: null });
-      if (cloud.loseOfferReply) {
-        cloud.loseOfferReply = false;
-        return route.abort('connectionreset');
-      }
-      return reply(offers.get(offer_id));
-    }
-    if (name === 'resolve_offline_reading_plan') {
-      const offer = offers.get(offer_id);
-      if (cloud.beforeChoice) {
-        const change = cloud.beforeChoice;
-        cloud.beforeChoice = null;
-        change();
-      }
-      if (!offer || (use_candidate && offer.recovery)) return reply(null);
-      if (offer.use_candidate !== null) return reply(offer.use_candidate === use_candidate ? offer.resolved_revision : null);
-      if (expected !== published.revision) return reply(null);
-      if (use_candidate) {
-        saved.set(published.snapshot.lineage, published.snapshot);
-        published = { revision: randomUUID(), snapshot: offer.snapshot };
-      } else if (!offer.recovery) saved.set(offer.snapshot.lineage, offer.snapshot);
-      Object.assign(offer, { use_candidate, resolved_revision: published.revision });
-      if (cloud.loseChoiceReply) {
-        cloud.loseChoiceReply = false;
-        return route.abort('connectionreset');
-      }
-      return reply(offer.resolved_revision);
-    }
-    if (name === 'archive_offline_reading_plan') {
-      writes.push(name);
-      if (saved.has(snapshot.lineage)) return reply(
-        JSON.stringify(saved.get(snapshot.lineage)) === JSON.stringify(snapshot) ? snapshot.lineage : null);
-      if (snapshot.lineage === published?.snapshot.lineage || (expected && expected !== published?.revision)) return reply(null);
-      saved.set(snapshot.lineage, snapshot);
-      if (cloud.archiveFailure === 'lost reply') return route.abort('connectionreset');
-      return reply(snapshot.lineage);
-    }
-    if (name === 'save_plan' || name === 'start_reading_plan') {
-      writes.push(name);
-      const request = JSON.stringify({ expected, snapshot });
-      if (name === 'start_reading_plan') {
-        starts.push({ expected, snapshot });
-        if (receipts.has(request)) return reply(receipts.get(request));
-        if (cloud.beforeStart) {
-          const change = cloud.beforeStart;
-          cloud.beforeStart = null;
-          change();
-        }
-      }
-      if (expected !== (published?.revision ?? null)) return reply(null);
-      if (name === 'start_reading_plan') {
-        if (cloud.startFailure === 'stale') return reply(null);
-        if (cloud.startFailure === 'unavailable') return route.fulfill({ status: 503 });
-        if (saved.has(snapshot.lineage)) return route.fulfill({ status: 400 });
-        saved.set(published.snapshot.lineage, published.snapshot);
-      }
-      published = { revision: randomUUID(), snapshot };
-      if (name === 'save_plan' && cloud.loseNextSave) {
-        cloud.loseNextSave = false;
-        return route.abort('connectionreset');
-      }
-      if (name === 'start_reading_plan') {
-        receipts.set(request, published.revision);
-        if (cloud.startFailure === 'lost reply') return route.abort('connectionreset');
-      }
-      return reply(published.revision);
-    }
-    throw Error(`Unexpected RPC: ${name}`);
-  });
-  await cloud.connect(context);
-  await page.goto('./?test-plan-history=1');
-  if (!existing) {
-    await button(page, 'Plan').click();
-    await draft(page, 'Archived paperback');
-    if (finish) await page.getByLabel('Finish date').fill(finish);
-    await button(page, 'Create plan').click();
-    await expect(page.getByRole('dialog', { name: 'New plan' })).toBeHidden();
-  }
-  await link(page, existing ? 'Adopt published plan' : 'Publish this plan');
-  await button(page, 'Plan').click();
-  return cloud;
-}
-
-async function link(page, choice) {
-  await button(page, 'Session').click();
-  await button(page, 'Settings').click();
-  await page.getByText('Connection and recovery', { exact: true }).click();
-  await signIn(page);
-  page.once('dialog', dialog => dialog.accept());
-  await button(page, choice).click();
-  await expect(page.getByRole('status').filter({ hasText: /^Synced$/ })).toBeVisible();
-}
-
-async function signIn(page) {
-  await page.getByLabel('Supabase project URL').fill(root);
-  await page.getByLabel('Publishable key').fill('sb_publishable_test');
-  await page.getByLabel('Owner email').fill('reader@example.invalid');
-  await page.getByLabel('Password', { exact: true }).fill('synthetic');
-  await button(page, 'Sign in').click();
-}
-
-async function draft(page, title) {
-  await button(page, 'New plan').click();
-  await button(page, 'Add a book').click();
-  await page.getByLabel('Book name').fill(title);
-  await page.getByRole('dialog', { name: 'New plan' }).getByLabel('End page', { exact: true }).fill('100');
-}
+const { root, button, changeFile, setup, link, signIn, draft } = require('./history-sync-helper');
 
 test('the forecast uses retained work from removed books without charging audio as pages', async ({ page, context }) => {
   await page.clock.setFixedTime(new Date('2026-04-04T12:00:00'));
@@ -667,6 +521,34 @@ test('a saved plan shows same-day sessions by position, not file or ID order', a
   ]);
 });
 
+test('after reconnect, a device without a deletion marker hides tombstoned sessions in saved plans', async ({ page, context }) => {
+  const cloud = await setup({ page, context });
+  const files = fixtureBundle('reversed-history');
+  const lineage = randomUUID();
+  cloud.saved.set(lineage, { lineage, ...Object.fromEntries(
+    Object.entries(files).map(([name, bytes]) => [name, bytes.toString('base64')])
+  ) });
+  const history = page.locator('#saved-plans');
+  const view = async () => {
+    await page.getByText('Past reading plans', { exact: true }).press('Enter');
+    await history.getByRole('button', { name: /^View plan saved/ }).click();
+  };
+  await view();
+  await expect(history.getByText(/Read to page/)).toHaveCount(2);
+  await page.getByText('Past reading plans', { exact: true }).press('Enter');
+  // Another device erased the book; only the server's tombstones arrive here.
+  const sessions = JSON.parse(files['sessions.json']).sessions.ordered;
+  cloud.retained = sessions.map(({ id, date }) => ({ id, plan_id: lineage, book_id: 'ordered',
+    format: 'Physical books', date, position: 0, start_position: 0, deleted: true }));
+  await context.setOffline(true);
+  await context.setOffline(false);
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('reading-plan-erased-books-v1')))).toBeNull();
+  await expect.poll(() => page.evaluate(() => window.ReadingPlanHistory.retainedSessions()?.length)).toBe(2);
+  await view();
+  await expect(history.getByText('Ordered', { exact: false }).first()).toBeVisible();
+  await expect(history.getByText(/Read to page/)).toHaveCount(0);
+});
+
 test('explicit schedule revisions retain the targets before progress, rest days and a deadline override', async ({ page, context }) => {
   const created = new Date('2026-11-25T12:00:00');
   await page.clock.setFixedTime(created);
@@ -814,4 +696,58 @@ test('offline revision history joins the other device’s revisions without a co
   for (const kind of ['Initial schedule', 'Baseline recalculation', 'Deadline override']) {
     await expect(revisions.getByText(kind, { exact: true })).toBeVisible();
   }
+});
+
+test('deleting book data erases it across plans, sync and old backups while keeping targets', async ({ page, context }, info) => {
+  const cloud = await setup({ page, context });
+  const decode = name => JSON.parse(Buffer.from(cloud.published.snapshot[name], 'base64'));
+  const book = decode('books.json').sections[0].books[0];
+  cloud.retained = [{ id: 'old-plan-session', plan_id: randomUUID(), format: 'Physical books', book_id: book.id,
+    date: '2026-01-02', position: 40, start_position: 0, deleted: false }];
+  await button(page, 'Session').click();
+  await page.locator('#session-position').fill('12');
+  await button(page, 'Add session').click();
+  await expect(page.locator('#session-position')).toHaveValue('');
+  await button(page, 'Settings').click();
+  await expect(page.getByRole('status').filter({ hasText: /^Synced$/ })).toBeVisible();
+  const saved = page.waitForEvent('download');
+  await button(page, 'Export bundle ZIP').click();
+  const archive = info.outputPath('before-erase.zip'), folder = info.outputPath('before-erase');
+  await (await saved).saveAs(archive);
+  extractBackup(archive, folder);
+  expect(JSON.parse(readFileSync(path.join(folder, 'sessions.json'))).sessions[book.id]).toHaveLength(1);
+  await context.setOffline(true);
+  await button(page, 'Books').click();
+  await openBook(page, book.title);
+  await page.locator('#delete-book').click();
+  await button(page, 'Keep').click();
+  await expect(page.locator('#book-delete-confirm')).toBeHidden();
+  await page.locator('#delete-book').click();
+  await button(page, 'Remove and delete book data').click();
+  await expect(page.locator('#book-delete-question')).toContainText('from every saved plan');
+  await expect(page.locator('#book-delete-question')).toContainText('Backup files you already downloaded are not changed.');
+  await expect(button(page, 'Remove from this plan')).toBeHidden();
+  await button(page, 'Delete from all plans').click();
+  await expect(page.locator('#books-board')).not.toContainText(book.title);
+  await context.setOffline(false);
+  await expect.poll(() => decode('sessions.json').erased_books?.[book.id]).toBeTruthy();
+  const published = decode('sessions.json');
+  expect(published.sessions).toEqual({});
+  expect(Object.values(published.retained)).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: 'old-plan-session', book_id: book.id, position: 0, deleted: true }),
+  ]));
+  expect(Object.values(published.retained).every(row => row.deleted && row.position === 0)).toBe(true);
+  await button(page, 'Session').click();
+  await button(page, 'Settings').click();
+  if (!await page.locator('#sync-signout').isVisible()) await page.getByText('Connection and recovery', { exact: true }).click();
+  await button(page, 'Sign out on this device').click();
+  await page.getByLabel('Bundle files').setInputFiles(['plan.json', 'books.json', 'sessions.json', 'manifest.json']
+    .map(name => path.join(folder, name)));
+  await confirmBundleImport(page);
+  const restored = await page.evaluate(() => readBundleFiles());
+  const again = restored.books.sections[0].books.find(item => item.id === book.id);
+  expect(again).toMatchObject({ end_page: book.end_page, deadline_override: book.deadline_override ?? null });
+  expect(again.current_page ?? null).toBeNull();
+  expect(restored.sessions.sessions[book.id]).toEqual([]);
+  expect(restored.sessions.erased_books[book.id]).toBeTruthy();
 });

@@ -512,9 +512,11 @@ const updateBookDetail = (current) => {
   document.querySelector('#save-book').textContent = detail.bookId ? 'Save' : 'Add book';
   document.querySelector('#book-delete-area').hidden = !book;
 };
-const showDeleteConfirm = (show) => {
+const showDeleteConfirm = (show, erase = false) => {
   document.querySelector('#delete-book').hidden = show;
   document.querySelector('#book-delete-confirm').hidden = !show;
+  document.querySelector('#confirm-delete-book').hidden = document.querySelector('#erase-book').hidden = erase;
+  document.querySelector('#confirm-erase-book').hidden = !erase;
 };
 const openBookDetail = ({ label, bookId = null, beforeId = null }, trigger) => {
   const current = readBundleFiles();
@@ -625,39 +627,54 @@ document.querySelector('#complete-book').addEventListener('click', async () => {
     window.recalculateReadingHistory(book, current.sessions.sessions[book.id], section.label);
   }, detailStatus)) document.querySelector('#save-book').focus();
 });
+const deleteTitle = () => bookTitle.defaultValue || detailBook(readBundleFiles()).book?.title;
 document.querySelector('#delete-book').addEventListener('click', () => {
-  const title = bookTitle.defaultValue || detailBook(readBundleFiles()).book?.title;
   document.querySelector('#book-delete-question').textContent = window.ReadingPlanHistory
-    ? `Remove "${title}" from the current plan? Its reading sessions will be kept.`
-    : `Delete "${title}" and its reading history?`;
+    ? `Remove "${deleteTitle()}" from the current plan? Its reading sessions will be kept.`
+    : `Remove "${deleteTitle()}" and its reading sessions from the current plan?`;
   showDeleteConfirm(true);
+  document.querySelector('#keep-book').focus();
+});
+document.querySelector('#erase-book').addEventListener('click', () => {
+  document.querySelector('#book-delete-question').textContent = `Delete all reading sessions and progress for "${deleteTitle()}" from every saved plan, on this device and in sync? Its baseline schedule and deadline override are kept. Backup files you already downloaded are not changed.`;
+  showDeleteConfirm(true, true);
   document.querySelector('#keep-book').focus();
 });
 document.querySelector('#keep-book').addEventListener('click', () => {
   showDeleteConfirm(false);
   document.querySelector('#delete-book').focus();
 });
-document.querySelector('#confirm-delete-book').addEventListener('click', async () => {
+// Both choices drop the book from this plan; prepare decides what happens to its data.
+const removeBookWith = async (prepare) => {
   const { label, bookId } = detail;
+  let markers = null;
   if (await editorAction((current) => {
     const section = findSection(current, label);
     const book = section?.books.find((item) => item.id === bookId);
     if (!book) throw new Error('This book changed. Close it and choose it again.');
-    if (window.ReadingPlanHistory) {
-      const rows = window.readingSessionRows(book, current.sessions.sessions[book.id.trim()] || [], section.label);
-      if (rows.length) current.sessions.retained = { ...current.sessions.retained,
-        ...Object.fromEntries(rows.map(row => [row.id, row])) };
-    }
+    markers = prepare(current, book, section.label);
     groupIds(section);
     section.books = section.books.filter((entry) => entry.id !== book.id);
     section.simultaneous_groups = section.simultaneous_groups.map((group) => group.filter((id) => id !== book.id));
     delete current.sessions.sessions[book.id];
     normalizeBookOrder(section);
   }, detailStatus)) {
+    try {
+      if (markers) {
+        window.rememberErasedReadingBooks(markers);
+        await window.eraseArchivedReadingBooks();
+      }
+    } catch (error) {
+      editorStatus.textContent = `Book data could not be deleted from archived plans: ${error.message}`;
+    }
     detail.bookId = null;
     bookDetail.close();
   }
-});
+};
+const removeBookFromPlan = () => removeBookWith(window.retainRemovedReadingBook);
+const removeBookAndData = () => removeBookWith(window.eraseRemovedReadingBook);
+document.querySelector('#confirm-delete-book').addEventListener('click', removeBookFromPlan);
+document.querySelector('#confirm-erase-book').addEventListener('click', removeBookAndData);
 
 window.renderEditor = () => {
   const current = readBundleFiles();
