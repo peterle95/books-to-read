@@ -2,6 +2,7 @@
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
+const { runInNewContext } = require('node:vm');
 const { PGlite } = require('@electric-sql/pglite');
 const { fixtureBundle, sha256 } = require('../web-tests/fixture-bundle');
 const sql = name => readFileSync(join(__dirname, name), 'utf8');
@@ -41,6 +42,7 @@ async function verify() {
     let revision = await call('save_plan', [null, snapshot(first, [session])]);
     await db.exec('reset role');
     await db.exec(sql('reading-sessions-retention.sql'));
+    await db.exec(sql('reading-plan-offline.sql'));
     await db.exec('set role authenticated');
     const read = () => call('read_retained_reading_sessions');
     const row = { id: 'session', plan_id: first, book_id: 'book', format: 'Physical books', date: '2026-03-30',
@@ -61,6 +63,35 @@ async function verify() {
     delete detached.plan_id;
     await call('save_plan', [(await call('read_plan')).revision, snapshot(next, null, { offline: detached })]);
     assert.deepEqual(await read(), [{ ...row, position: 12, deleted: true }, { ...detached, plan_id: next }]);
+    const legacy = [
+      { id: 'legacy-amount', date: '2026-4-1', pages: 8 },
+      { id: 'legacy-duplicate', date: '2026-04-02', current_page: 13, pages_read: 5 },
+      { id: '\tlegacy-duplicate ', date: '2026-04-02', current_page: 13, pages_read: 5, deleted: true },
+      { id: 'legacy-after', date: '2026-04-03', pages: 8 },
+    ];
+    const browser = { window: {} };
+    for (const script of ['schedule.js', 'history.js']) {
+      runInNewContext(readFileSync(join(__dirname, '../web', script), 'utf8'), browser);
+    }
+    const expected = [
+      { ...row, id: 'legacy-amount', plan_id: next, date: '2026-04-01', position: 8 },
+      { ...row, id: 'legacy-duplicate', plan_id: next, date: '2026-04-02', position: 13, deleted: true },
+      { ...row, id: 'legacy-after', plan_id: next, date: '2026-04-03', position: 21 },
+    ];
+    const browserRows = browser.window.overlayReadingSessionRows(new Map(), {
+      lineage: next, books: { sections: [{ label: 'Physical books', books: [{ id: 'book', pages: 100 }] }] },
+      sessions: { book: legacy },
+    });
+    assert.deepEqual(JSON.parse(JSON.stringify([...browserRows.values()])), expected);
+    await call('save_plan', [(await call('read_plan')).revision, snapshot(next, legacy)]);
+    assert.deepEqual((await read()).filter(entry => entry.date >= '2026-04-01'), expected);
+    const earlier = '30000000-0000-4000-8000-000000000003';
+    const earlierSnapshot = snapshot(earlier, [{ ...session, id: 'queued-session' }]);
+    assert.equal(await call('archive_offline_reading_plan', [null, earlierSnapshot]), earlier);
+    assert.equal(await call('archive_offline_reading_plan', [null, earlierSnapshot]), earlier);
+    assert.deepEqual((await read()).filter(entry => entry.id === 'queued-session'), [
+      { ...row, id: 'queued-session', plan_id: earlier },
+    ]);
     await assert.rejects(db.query('select * from reading_sync.retained_session'), { code: '42501' });
     await db.exec(`set request.jwt.claim.sub = '10000000-0000-4000-8000-000000000002'`);
     await assert.rejects(read(), { code: '42501' });

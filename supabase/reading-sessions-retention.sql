@@ -35,6 +35,8 @@ declare
   docs jsonb := ltrim(convert_from(decode(snapshot->>'books.json', 'base64'), 'UTF8'), chr(65279))::jsonb;
   history jsonb := ltrim(convert_from(decode(snapshot->>'sessions.json', 'base64'), 'UTF8'), chr(65279))::jsonb;
   origin uuid := (snapshot->>'lineage')::uuid;
+  -- Match String.trim() in the browser, including legacy padded IDs.
+  whitespace constant text := U&'\0009\000A\000B\000C\000D\0020\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000\FEFF';
   record_book record;
   session jsonb;
   audio boolean;
@@ -52,7 +54,7 @@ begin
       null::reading_sync.retained_session, session || jsonb_build_object('plan_id', origin)));
   end loop;
   for record_book in
-    select btrim(section->>'label') as format, book, btrim(book->>'id') as id
+    select btrim(section->>'label', whitespace) as format, book, btrim(book->>'id', whitespace) as id
     from jsonb_array_elements(docs->'sections') section
     cross join lateral jsonb_array_elements(section->'books') book
   loop
@@ -74,7 +76,7 @@ begin
         (session->>'pages')::bigint, (session->>'pages_read')::bigint))
         else coalesce((session->>'current_page')::bigint,
         prior + coalesce((session->>'pages_read')::bigint, (session->>'pages')::bigint)) end;
-      perform reading_sync.upsert_retained_session(row(btrim(session->>'id'), origin,
+      perform reading_sync.upsert_retained_session(row(btrim(session->>'id', whitespace), origin,
         record_book.id, record_book.format, (session->>'date')::date, pos, start_at, removed)::reading_sync.retained_session);
       if not removed then prior := greatest(prior, pos); end if;
     end loop;
