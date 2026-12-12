@@ -4,12 +4,10 @@ import tempfile
 import unittest
 from datetime import date
 from pathlib import Path
-from unittest.mock import patch
 
 from reading_plan import (
     BUNDLE_DATA_FILES,
     Book,
-    BookDeadline,
     BookSection,
     ExternalPlanChangeError,
     JsonBundleError,
@@ -37,12 +35,6 @@ from reading_plan import (
     recalculate_baseline_schedules,
     write_json_bundle,
     write_json_plan,
-)
-from reading_plan_gui import (
-    ReadingPlanApp,
-    rounded_up_page_target,
-    target_daily_pace_text,
-    target_units_for_date,
 )
 
 
@@ -529,38 +521,6 @@ class RestDayScheduleTests(unittest.TestCase):
         self.assertEqual(3, plans[0].required_pace)
         self.assertEqual(3, plans[0].deadlines[0].daily_pages)
 
-    def test_session_target_skips_both_rest_range_endpoints(self):
-        book = Book(1, "One", 1, 6)
-        deadline = BookDeadline(
-            book=book,
-            cumulative_pages=0,
-            start_date=date(2026, 8, 1),
-            deadline=date(2026, 8, 12),
-            days_allocated=2,
-            daily_pages=3,
-            status="",
-        )
-        rest_days = [RestDayRange(date(2026, 8, 1), date(2026, 8, 10))]
-
-        self.assertEqual(
-            0,
-            target_units_for_date(
-                book, "Physical books", deadline, date(2026, 8, 10), rest_days
-            ),
-        )
-        self.assertEqual(
-            3,
-            target_units_for_date(
-                book, "Physical books", deadline, date(2026, 8, 11), rest_days
-            ),
-        )
-        self.assertEqual(
-            6,
-            target_units_for_date(
-                book, "Physical books", deadline, date(2026, 8, 12), rest_days
-            ),
-        )
-
     def test_rest_days_are_excluded_from_deadlines_and_pace(self):
         rest_days = [RestDayRange(date(2026, 7, 3), date(2026, 7, 4))]
         sections = [
@@ -692,13 +652,6 @@ class StartDateOverrideTests(unittest.TestCase):
         self.assertAlmostEqual(20, deadline.daily_pages)
 
 
-class PageTargetDisplayTests(unittest.TestCase):
-    def test_page_targets_round_up_only_for_page_displays(self):
-        self.assertEqual(3, rounded_up_page_target(2.3))
-        self.assertEqual(3, rounded_up_page_target(2.8))
-        self.assertEqual("3 pages/day", target_daily_pace_text("Physical books", 2.3))
-        self.assertEqual("3 pages/day", target_daily_pace_text("Digital books", 2.8))
-
 class DeadlineOverrideTests(unittest.TestCase):
     def make_sections(self, books, groups=()):
         return [
@@ -807,18 +760,6 @@ class DeadlineOverrideTests(unittest.TestCase):
         )
         self.assertAlmostEqual(20, plans[1].deadlines[0].daily_pages)
         self.assertAlmostEqual(720, plans[2].deadlines[0].daily_pages)
-
-        audio_book = sections[2].books[0]
-        audio_deadline = ReadingPlanApp.__new__(ReadingPlanApp).session_deadline(
-            sections[2], audio_book
-        )
-        self.assertAlmostEqual(720, audio_deadline.daily_pages)
-        self.assertEqual(
-            2160,
-            target_units_for_date(
-                audio_book, sections[2].label, audio_deadline, date(2026, 7, 3)
-            ),
-        )
 
     def test_persisted_group_override_round_trips_and_reapplies(self):
         sections = self.make_sections(
@@ -1079,50 +1020,6 @@ class DeadlineOverrideTests(unittest.TestCase):
         )
 
         self.assertEqual("not achievable", plans[0].overall_status)
-
-    def test_session_target_uses_the_persisted_override_schedule(self):
-        sections = self.make_sections([Book(1, "One", 1, 100)])
-        calculate_baseline_schedules(sections, date(2026, 7, 1), date(2026, 9, 30))
-        apply_deadline_override(
-            sections[0],
-            sections[0].books[0],
-            date(2026, 8, 1),
-            date(2026, 9, 30),
-            date(2026, 7, 10),
-        )
-
-        session_deadline = ReadingPlanApp.__new__(ReadingPlanApp).session_deadline(
-            sections[0], sections[0].books[0]
-        )
-        target = target_units_for_date(
-            sections[0].books[0], sections[0].label, session_deadline, date(2026, 7, 15)
-        )
-
-        self.assertEqual(date(2026, 7, 10), session_deadline.start_date)
-        self.assertEqual(date(2026, 8, 1), session_deadline.deadline)
-        self.assertAlmostEqual(100 / 23, session_deadline.daily_pages)
-        self.assertEqual(27, target)
-
-    def test_session_target_starts_from_today_current_page(self):
-        book = Book(1, "capital", 1, 1041)
-        add_reading_session(book, date(2026, 7, 15), 1000)
-        deadline = BookDeadline(
-            book=book,
-            cumulative_pages=0,
-            start_date=date(2026, 7, 5),
-            deadline=date(2026, 7, 31),
-            days_allocated=0,
-            daily_pages=2.93,
-            status="",
-        )
-
-        with patch("reading_plan_gui.date", wraps=date) as clock:
-            clock.today.return_value = date(2026, 7, 17)
-            target = target_units_for_date(
-                book, "Physical books", deadline, date(2026, 7, 17)
-            )
-
-        self.assertEqual(1003, target)
 
     def test_building_remaining_plan_does_not_change_baseline_schedule(self):
         sections = self.make_sections([Book(1, "One", 1, 100)])

@@ -1,12 +1,12 @@
 # Reading Plan web app
 
-An offline web app for structured reading plans, books, reading history, schedules and projections. Optional [owner-only sync between PWAs](../docs/pwa-sync.md) keeps one current plan on Supabase Free. Clearing site data or losing the device can erase saved data; keep exported backups outside the browser.
+The [installable web app](https://peterle95.github.io/books-to-read/) is the only supported app. It works offline after the first online load and supports structured reading plans, books, reading history, schedules and projections. Optional [owner-only sync between PWAs](../docs/pwa-sync.md) keeps one current plan on Supabase Free. Clearing site data or losing the device can erase saved data; keep exported backups outside the browser.
 
 ## Transfer a bundle
 
-Select `plan.json`, `books.json`, `sessions.json`, and `manifest.json` together, then import. Validation runs before confirmation; confirming replaces the previously stored bundle. To transfer back, download the bundle ZIP, extract its four files into a new empty folder, and open that folder in the desktop app. Unedited files retain their original bytes. Structured edits update the affected files and manifest checksums. Positive session-chain amount mismatches are repaired in canonical session order; invalid or regressing progress is rejected before replacement.
+To import an existing plan, copy its `reading_plan_data/` directory or extract a bundle ZIP into a new empty folder. In **Settings**, select `plan.json`, `books.json`, `sessions.json`, and `manifest.json` together, then import. Validation runs before confirmation; confirming replaces the previously stored bundle. Unedited files retain their original bytes. Structured edits update the affected files and manifest checksums. Positive session-chain amount mismatches are repaired in canonical session order; invalid or regressing progress is rejected before replacement.
 
-File import is a replacement, not a merge. Use one active editor per installation, including browser tabs. The desktop app continues to use file transfers.
+File import is a replacement, not a merge. Back up the current plan before replacing it and use one active editor per installation, including browser tabs.
 
 ## Books and reading history
 
@@ -16,11 +16,11 @@ Record a reading session using a date and page reached, or audiobook time left. 
 
 ## CSV compatibility
 
-Import a desktop CSV plan or export the current plan to CSV, including ranges, progress, rest days and simultaneous groups. Import validates before confirmation and replaces current books and history; an existing next-quarter plan is retained. CSV does not contain history, stable IDs, overrides or planned books, so it is not a complete backup. Use bundle ZIPs for complete transfers. Only open trusted CSVs in spreadsheet software, which may interpret titles as formulas.
+Import a CSV plan or export the current plan to CSV, including ranges, progress, rest days and simultaneous groups. Import validates before confirmation and replaces current books and history; an existing next-quarter plan is retained. CSV does not contain history, stable IDs, overrides or planned books, so it is not a complete backup. Use bundle ZIPs for complete transfers. Only open trusted CSVs in spreadsheet software, which may interpret titles as formulas.
 
 ## Back up
 
-**Export bundle ZIP** backs up the complete structured plan using the four desktop-compatible files, including web edits. It does not include unsaved form fields; re-enter those if needed. The reminder appears when no backup has been requested on this device or the last request was more than a week ago; exporting resets it. Verify the download completed and keep the ZIP somewhere other than this browser. Installation does not protect browser storage from eviction or deletion.
+**Export bundle ZIP** backs up the complete structured plan using the four JSON files. It does not include unsaved form fields; re-enter those if needed. The reminder appears when no backup has been requested on this device or the last request was more than a week ago; exporting resets it. Verify the download completed and keep the ZIP somewhere other than this browser. Installation does not protect browser storage from eviction or deletion.
 
 ## Schedule the plan
 
@@ -30,7 +30,7 @@ In **Plan → New plan**, choose the start and finish dates and optionally add b
 
 The **original pace** updates automatically when a plan is created or books, book ranges, book order, groups, or rest days change. Book and group edits update only the affected format. **Required now** is what you need to read each reading day to reach the baseline finish; reading history updates this pace and projections without changing the baseline. Saved dates, rest days, groups, overrides and baselines are included in bundle exports. Importing a bundle replaces the previous plan and schedule.
 
-Simultaneous groups stored in a bundle are scheduled together, as in the desktop app. To plan one, choose two or more adjacent books in **Books**. The members share a start date and finish, and the schedule updates as soon as you save or remove the group.
+Simultaneous groups stored in a bundle are scheduled together. To plan one, choose two or more adjacent books in **Books**. The members share a start date and finish, and the schedule updates as soon as you save or remove the group.
 
 A **deadline override** gives one book an independent schedule immediately: its baseline finish becomes the override date and its target is recalculated from its remaining work. When the book belongs to a group, the other members stay grouped with their shared schedule. **Clear** returns the book to the plan finish date, or to the group's shared finish when another group member still supplies one.
 
@@ -60,16 +60,16 @@ Updates replace only the cached app files. The reading schedule and imported bun
 
 ## Release verification
 
-Use the [feature inventory, transfer procedure and actual-device checklist](../docs/web-release-verification.md) for #44. Real-device outcomes are still pending; automated Chromium tests do not approve the switch.
+The [#44 verification record](../docs/web-release-verification.md) documents the earlier comparison with the native apps. Automated Chromium tests do not replace verification on a real device.
 
 ### Verify on a real device
 
 1. Open the Pages URL online on Android and install the app from the browser menu.
 2. Open the installed app, import a copied real plan, save a structured book/session edit, and reload to check it remains.
 3. Wait for the initial load to finish, close the app, enable airplane mode, and reopen it. Check books, history, schedules, charts and planned books remain available and can be edited and saved.
-4. Disable airplane mode and confirm the original native and desktop apps have not been changed.
+4. Disable airplane mode and confirm the source files used for import are unchanged.
 5. After a new deployment, reopen or refocus the installed app until the update notice appears. Leave an edit unsaved, check the app has not reloaded by itself, then use **Reload to update** and confirm the saved plan, schedule and bundle are still there.
-6. Import a bundle, export it, and confirm the backup reminder disappears; open the exported ZIP in the desktop app. Confirm the reminder returns once a week has passed without an export.
+6. Export a bundle ZIP and confirm the backup reminder disappears. Extract the four JSON files and import them in a separate browser profile without sync enabled. Confirm the saved edits are present and that the reminder returns in the original profile once a week has passed without an export.
 
 Real-device verification has not been performed by the automated tests. PWA installation, update discovery and offline storage behavior vary by browser and operating system.
 
@@ -79,6 +79,6 @@ From the repository root, use Node 22 and Python 3.12. Run `npm run build` to ch
 
 **Production gate:** `Pages checks` runs the static web checks and Python unit tests on PRs into `main` and on `main` itself. The workflow versions the offline cache before validating the site, then publishes that same directory automatically from `main` only if the checks pass. The repository ruleset requires `Pages checks` on up-to-date PRs before merging.
 
-**Full browser suite (optional):** Select **Actions → Full browser tests → Run workflow** on GitHub, or run `npm ci`, `npx playwright install chromium`, and `npm run test:web` locally. The suite serves the app at the Pages subpath and covers offline edits, schedules, groups, overrides, history repair, quarter rollover, charts/metrics, CSV, and desktop bundle loading. The release tests transfer a synthetic plan in both directions and check that its source files are untouched.
+**Full browser suite (optional):** Select **Actions → Full browser tests → Run workflow** on GitHub, or run `npm ci`, `npx playwright install chromium`, and `npm run test:web` locally. The suite serves the app at the Pages subpath and covers offline edits, schedules, groups, overrides, history repair, quarter rollover, charts/metrics, CSV, and bundle loading. The release tests round-trip a synthetic bundle and check that its source files are untouched.
 
 The update test publishes a simulated deployment through the test server, then checks that the notice appears without reloading the page, that an edit is untouched, and that saved data survives applying the update. The backup test checks the export, the reminder, and that the reminder returns once the last backup is a week old.
