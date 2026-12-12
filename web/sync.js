@@ -14,8 +14,7 @@
   const text = message => { status.textContent = message; };
   // Deliberate opt-in on a loopback test installation only. Deployed pages
   // must not start calling history RPCs before a separate cutover.
-  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
-  const historyEnabled = loopback && new URLSearchParams(location.search).get('test-plan-history') === '1';
+  const { loopback, enabled: historyEnabled } = window.ReadingScheduleRevisions;
   // Separate from the normal comparison base: sign-out, recovery and ordinary
   // sync bookkeeping must not overwrite an unacknowledged queue.
   const offlineKey = 'reading-plan-offline-starts-v1';
@@ -73,12 +72,29 @@
     historyDetail.replaceChildren();
   }
   const signedInScope = c => c?.refresh ? service.scope(c) : null;
-  function retainedSessions() {
+  function cachedRetained(scope) {
+    try {
+      const saved = JSON.parse(localStorage.getItem(retainedKey));
+      if (saved?.scope === scope && Array.isArray(saved.rows)) return saved.rows;
+    } catch { /* The retained cache is replaceable; pending snapshots are not. */ }
+    return [];
+  }
+  function overlaySnapshot(rows, snapshot) {
+    const history = JSON.parse(decodeFile(snapshot, 'sessions.json'));
+    return window.overlayReadingSessionRows(rows, {
+      lineage: snapshot.lineage, books: JSON.parse(decodeFile(snapshot, 'books.json')),
+      sessions: history.sessions, retained: history.retained,
+    });
+  }
+  function retainedSessions(lineage) {
     const scope = signedInScope(service.load());
     try {
       if (!scope || readState().scope !== scope) return null;
-      const saved = JSON.parse(localStorage.getItem(retainedKey));
-      return saved?.scope === scope ? saved.rows : [];
+      const retained = cachedRetained(scope), batch = JSON.parse(offlineRaw());
+      if (!batch || batch.scope !== scope || batch.lineage !== lineage || batch.install) return retained;
+      const rows = new Map(retained.map(row => [row.id, row]));
+      for (const snapshot of batch.older) overlaySnapshot(rows, snapshot);
+      return [...rows.values()];
     } catch { return null; }
   }
   async function refreshRetainedSessions(epoch) {
@@ -167,7 +183,7 @@
     addEventListener('storage', event => {
       const previous = historyScope;
       historyConnection(service.load());
-      if (event.key === retainedKey || historyScope !== previous) renderSchedule();
+      if (event.key === retainedKey || event.key === offlineKey || historyScope !== previous) renderSchedule();
     });
     history.addEventListener('toggle', () => {
       clearHistory();
@@ -180,18 +196,32 @@
         for (const [index, plan] of plans.entries()) {
           const item = document.createElement('li'), open = document.createElement('button');
           open.type = 'button';
-          open.textContent = `View plan saved ${new Date(plan.archived_at).toLocaleString()}`;
+          open.textContent = `${plan.recovery ? 'View recovered edits saved' : 'View plan saved'} ${new Date(plan.archived_at).toLocaleString()}`;
           open.setAttribute('aria-label', `${open.textContent} (${index + 1} of ${plans.length})`);
           open.addEventListener('click', () => {
             historyStatus.textContent = '';
             historyDetail.replaceChildren();
             readHistory(async () => {
+              if (plan.recovery) {
+                const offer = await service.rpc('read_offline_reading_plan', { offer_id: plan.id }, historyScope);
+                if (offer?.id !== plan.id || !offer.recovery || offer.use_candidate !== false) throw Error('Could not read the recovered edits.');
+                return { data: await validate(offer.snapshot), snapshot: offer.snapshot };
+              }
               const snapshot = await service.rpc('read_saved_reading_plan', { plan_id: plan.id });
               if (!uuid(snapshot?.lineage) || snapshot.lineage.toLowerCase() !== plan.id.toLowerCase()) {
                 throw Error('Could not read this saved plan.');
               }
-              return validate(snapshot);
-            }, showSavedPlan);
+              return { data: await validate(snapshot) };
+            }, ({ data, snapshot }) => {
+              showSavedPlan(data);
+              if (snapshot) {
+                const download = document.createElement('button');
+                download.type = 'button';
+                download.textContent = 'Download recovered plan ZIP';
+                download.onclick = () => downloadBundle(snapshot, 'recovered-reading-plan.zip');
+                historyDetail.append(download);
+              }
+            });
           });
           item.append(open); historyList.append(item);
         }
@@ -202,11 +232,14 @@
   }
   // Journal a local installation together with its new comparison base. A
   // crash between the two localStorage writes must never imply an upload.
+  function installBundle({ from, to }, message) {
+    const source = raw();
+    if (source === from) localStorage.setItem(bundleKey, to);
+    else if (source !== to) throw Error(message);
+  }
   function finish(state) {
     if (!state.apply) return state;
-    const { from, to } = state.apply;
-    if (raw() === from) localStorage.setItem(bundleKey, to);
-    else if (raw() !== to) throw Error('Interrupted installation: back up this plan and choose a copy again.');
+    installBundle(state.apply, 'Interrupted installation: back up this plan and choose a copy again.');
     const next = { ...state }; delete next.apply;
     store(next);
     scheduleState = null;
@@ -221,9 +254,8 @@
   }
   function finishOffline(batch) {
     if (!batch?.install) return batch;
-    const { from, to, base } = batch.install;
-    if (raw() === from) localStorage.setItem(bundleKey, to);
-    else if (raw() !== to) throw Error('Interrupted plan switch. Reopen this device’s saved plan before syncing.');
+    const { base } = batch.install;
+    installBundle(batch.install, "Interrupted plan switch. Reopen this device's saved plan before syncing.");
     const next = { ...batch }; delete next.install;
     if (base) {
       store({ scope: batch.scope, base });
@@ -236,7 +268,7 @@
   if (loopback) {
     window.checkOfflinePlanWrite = replacement => {
       const batch = JSON.parse(offlineRaw());
-      if (batch && (!historyEnabled || replacement || batch.install || batch.keep)) {
+      if (batch && (!historyEnabled || replacement || batch.install || batch.keep || batch.offer)) {
         throw Error('Finish syncing the pending reading plans before replacing or editing this plan.');
       }
     };
@@ -244,10 +276,46 @@
     if (historyEnabled) {
       try {
         const batch = JSON.parse(offlineRaw()), c = service.load();
-        if (batch && c && batch.scope === service.scope(c)) finishOffline(batch);
+        if (batch && c && batch.scope === service.scope(c) && !batch.install?.base) finishOffline(batch);
       }
       catch (error) { text(error.message); }
     }
+  }
+  async function reviewOffer(offer, { source, row, remote, command, current, scope, complete }) {
+    if (!uuid(offer?.id) || typeof offer.recovery !== 'boolean'
+        || ![null, true, false].includes(offer.use_candidate)) throw Error('Could not confirm the saved offline plan.');
+    const candidate = await validate(offer.snapshot);
+    current();
+    const token = JSON.stringify([source, row?.revision ?? null, offer.id]);
+    let decision = offer.use_candidate;
+    if (decision === null && row && command?.token === token) {
+      if (command.kind === 'keep-published-plan') decision = false;
+      if (command.kind === 'use-offline-plan' && !offer.recovery) decision = true;
+      if (decision !== null) {
+        const revision = await service.rpc('resolve_offline_reading_plan', {
+          offer_id: offer.id, expected: row.revision, use_candidate: decision,
+        }, scope);
+        current();
+        if (revision === null) { queued = true; return; }
+        if (!uuid(revision)) throw Error('Could not confirm the offline plan choice.');
+      }
+    }
+    if (decision === null) {
+      text(offer.recovery ? 'Later edits are saved in the cloud. Review the recovery copy.' :
+        'The offline plan is saved in the cloud. Choose which plan to use.');
+      display(offer.recovery ? 'offline-recovery' : 'offline-plan', token, candidate, remote);
+      return;
+    }
+    // A choice receipt can outlive subsequent edits or replacements. Install
+    // a verified current row, never the older snapshot named by the receipt.
+    const latest = await service.rpc('read_plan', {}, scope);
+    if (!uuid(latest?.revision)) throw Error('Could not confirm the current reading plan.');
+    await validate(latest.snapshot);
+    current();
+    complete(latest);
+    clear();
+    text(decision ? 'Synced' : offer.recovery ? 'Kept the published plan. Your edits are in Past reading plans.'
+      : 'Kept the published plan. Your offline plan is in Past reading plans.');
   }
   async function publishOffline(batch, { source, localSnapshot, local, row, remote, token, command, current, journal }) {
     let captured = journal;
@@ -266,18 +334,50 @@
       if (receipt !== null && receipt !== snapshot.lineage) throw Error('Could not confirm the saved reading plan.');
       return receipt !== null;
     }
+    const installPublished = latest => {
+      update({ ...batch, install: { from: source, to: JSON.stringify(latest.snapshot), base: latest } });
+      finishOffline(batch);
+    };
+    async function offerLatest(recovery) {
+      let offer;
+      if (batch.offer) {
+        offer = await service.rpc('read_offline_reading_plan', { offer_id: batch.offer }, batch.scope);
+        check();
+      }
+      if (!batch.offer) update({ ...batch, offer: crypto.randomUUID() });
+      offer ??= await service.rpc('offer_offline_reading_plan', {
+        offer_id: batch.offer, snapshot: localSnapshot, recovery,
+      }, batch.scope);
+      check();
+      if (offer?.id !== batch.offer || offer.recovery !== recovery || !same(offer.snapshot, localSnapshot)) {
+        throw Error('Could not confirm the saved offline plan.');
+      }
+      await reviewOffer(offer, { source, row, remote, command, scope: batch.scope, current: check, complete: installPublished });
+    }
     check();
+    if (batch.install?.base) {
+      if (!row || (source !== batch.install.from && source !== batch.install.to)) throw Error('Could not resume the plan switch.');
+      installPublished(row);
+      clear(); text('Synced'); queued = true; return;
+    }
     if (localSnapshot?.lineage !== batch.lineage) throw Error('The local copy of the pending reading plan changed.');
     while (batch.older.length) {
-      if (!await archive(batch.older[0])) throw Error('Could not confirm a pending past reading plan.');
+      const snapshot = batch.older[0];
+      if (!await archive(snapshot)) throw Error('Could not confirm a pending past reading plan.');
+      // Hand off to the scoped cache before removing the pending overlay,
+      // including when the archive reply is available before a refresh is.
+      const rows = overlaySnapshot(new Map(cachedRetained(batch.scope).map(row => [row.id, row])), snapshot);
+      localStorage.setItem(retainedKey, JSON.stringify({ scope: batch.scope, rows: [...rows.values()] }));
       update({ ...batch, older: batch.older.slice(1) });
     }
     const alreadyPublished = same(localSnapshot, batch.archived);
-    if (batch.keep || (row && command?.kind === 'keep-published-plan' && (!batch.archived || alreadyPublished))) {
+    if (batch.keep || (row && command?.kind === 'keep-published-plan' && command.token === token && alreadyPublished)) {
       if (!batch.keep) update({ ...batch, keep: row });
       if (alreadyPublished || await archive(localSnapshot, batch.keep.revision)) {
-        update({ ...batch, install: { from: source, to: JSON.stringify(batch.keep.snapshot), base: batch.keep } });
-        finishOffline(batch);
+        const latest = await service.rpc('read_plan', {}, batch.scope);
+        if (!uuid(latest?.revision)) throw Error('Could not confirm the current reading plan.');
+        await validate(latest.snapshot);
+        installPublished(latest);
         clear(); text('Kept the published plan. Your offline plan is in Past reading plans.');
         return;
       }
@@ -285,11 +385,13 @@
       queued = true; return;
     }
     if (batch.archived) {
+      if (!alreadyPublished) return offerLatest(true);
       text('Saved on this device. The previously published plan is now in Past reading plans.');
-      display(alreadyPublished ? 'offline-archived' : 'offline-archived-edits', token, local, remote);
+      display('offline-archived', token, local, remote);
       return;
     }
-    const expected = command?.kind === 'use-offline-plan' ? row?.revision : batch.expected;
+    if (batch.offer) return offerLatest(false);
+    const expected = batch.expected;
     if (batch.attempt || (row && row.revision === expected)) {
       if (!batch.attempt) update({ ...batch, attempt: { expected, snapshot: localSnapshot } });
       const { expected: compared, snapshot } = batch.attempt;
@@ -312,8 +414,8 @@
           queued = true; return;
         }
         // A late receipt proves publication, not that this plan is current.
-        // Confirm that the server archived it. Archived identities cannot
-        // become current again, and later device edits must stay local.
+        // Confirm that the server archived it before offering a separate
+        // recovery copy. The archived identity cannot become current again.
         const archived = await service.rpc('read_saved_reading_plan', { plan_id: snapshot.lineage }, batch.scope);
         await validate(archived);
         check();
@@ -324,8 +426,12 @@
       update({ ...batch, expected: null, attempt: undefined });
       queued = true; return;
     }
-    text('Saved on this device. The published plan changed. Choose which plan to use.');
-    display('offline-plan', token, local, remote);
+    if (!row) {
+      text('No published plan is available. The offline plan is still saved here.');
+      display('offline-unavailable', token, local, remote);
+      return;
+    }
+    return offerLatest(false);
   }
   async function sendRollover(state, active, inWriter = false) {
     const { source, candidate, expected } = state.rollover;
@@ -366,7 +472,7 @@
     const offline = offlineRaw(), batch = JSON.parse(offline), previous = JSON.parse(source);
     if (!scope || state.scope !== scope || state.paused || state.review
         || state.attempt || state.rebase || state.recovery || state.apply || state.rollover || !uuid(base?.revision)
-        || (batch ? batch.scope !== scope || batch.lineage !== previous?.lineage || batch.install || batch.attempt || batch.keep || batch.archived
+        || (batch ? batch.scope !== scope || batch.lineage !== previous?.lineage || batch.install || batch.attempt || batch.keep || batch.archived || batch.offer
           : !same(previous, base.snapshot)) || localStorage.getItem(scheduleKey)) {
       throw Error('Sign in and sync the current plan before starting a new one.');
     }
@@ -416,7 +522,8 @@
     if (view?.mode === mode && view.token === token && view.labels === labels) return;
     clear(); view = { mode, token, labels, choices: new Map(choices) };
     const line = message => { const p = document.createElement('p'); p.textContent = message; preview.append(p); };
-    line(`On this device: ${summary(local)}`);
+    const savedOffer = mode === 'offline-plan' || mode === 'offline-recovery';
+    line(`${savedOffer ? 'Saved offline plan' : 'On this device'}: ${summary(local)}`);
     line(`Published: ${summary(remote)}`);
     function choose(label, kind, message) {
       action(label, () => {
@@ -449,16 +556,13 @@
       const notice = el('sync-review-notice');
       notice.querySelector('p').textContent = 'The published reading plan changed. Review which plan to use.';
       notice.hidden = false;
-      if (mode === 'offline-archived-edits') {
-        line('This device’s plan was already published and later archived. Later edits remain on this device. Export a bundle ZIP to keep a separate copy.');
-        return;
-      }
       if (remote) {
         choose('Keep published plan', 'keep-published-plan');
         if (mode === 'offline-archived') line('This device’s plan was already published and later archived.');
+        else if (mode === 'offline-recovery') line('This plan was already archived and cannot become current again. Keep the published plan to make the recovered edits available in Past reading plans.');
         else {
           line('Both plans will be kept. Only the plan you choose will be current.');
-          choose('Use this device’s plan', 'use-offline-plan');
+          choose('Use saved offline plan', 'use-offline-plan');
         }
       } else line('No published plan is available to compare. The offline plan is still saved here.');
     } else if (mode === 'paused') {
@@ -478,7 +582,7 @@
     if (batch) {
       if (!historyEnabled || batch.scope !== bound) throw Error('Reopen the plan history test page with the original connection to sync pending plans.');
       if (bundleWritePending) throw Error('Waiting for this device to finish saving.');
-      batch = finishOffline(batch);
+      if (!batch.install?.base) batch = finishOffline(batch);
     }
     const journal = offlineRaw();
     const active = () => {
@@ -512,6 +616,7 @@
     const current = () => { active(); if (source !== raw() || bundleWritePending) throw Error('Local plan changed. Checking again.'); };
     current();
     const token = JSON.stringify([source, row?.revision ?? null]);
+    const choice = command?.kind === 'use-offline-plan' || command?.kind === 'keep-published-plan' ? command : null;
     if (command?.token !== token) command = null;
     if (state.paused) {
       if (command?.kind !== 'resume') {
@@ -519,7 +624,7 @@
       }
       delete state.paused; store(state); command = null;
     }
-    if (batch) return publishOffline(batch, { source, localSnapshot, local, row, remote, token, command, current, journal });
+    if (batch) return publishOffline(batch, { source, localSnapshot, local, row, remote, token, command: choice, current, journal });
     if (state.apply?.verifyCurrent) {
       let candidate;
       try {
@@ -613,6 +718,18 @@
       }
     }
     current();
+    if (historyEnabled && row && (!local || same(localSnapshot, row.snapshot) || same(localSnapshot, base?.snapshot))
+        && !state.attempt && !state.rebase && !state.review) {
+      const offer = await service.rpc('read_offline_reading_plan', { offer_id: null }, bound).catch(error => {
+        if (error.status === 404) return null; // History-only isolated backend.
+        throw error;
+      });
+      current();
+      if (offer) return reviewOffer(offer, {
+        source, row, remote, command: choice, current, scope: bound,
+        complete: latest => stage(source, latest.snapshot, { scope: bound, base: latest }, { rollover: true }),
+      });
+    }
     if (command?.kind === 'adopt' && row) {
       const candidate = await validate(row.snapshot,true,true);
       current(); stage(source, candidate, { scope: bound, base: row });

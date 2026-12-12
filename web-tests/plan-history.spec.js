@@ -19,10 +19,10 @@ function changeFile(snapshot, name, edit) {
 
 async function setup({ page, context, finish, existing }) {
   let published = existing ? { revision: randomUUID(), snapshot: existing } : null;
-  const saved = new Map(), writes = [], starts = [], receipts = new Map();
+  const saved = new Map(), writes = [], starts = [], receipts = new Map(), offers = new Map();
   const cloud = {
     loseNextSave: false,
-    get published() { return published; }, saved, writes, starts, startFailure: null, retained: [],
+    get published() { return published; }, saved, writes, starts, offers, startFailure: null, retained: [],
     editPublished(name, edit) {
       published = { revision: randomUUID(), snapshot: changeFile(published.snapshot, name, edit) };
     },
@@ -34,13 +34,48 @@ async function setup({ page, context, finish, existing }) {
   };
   cloud.connect = context => context.route(`${root}/**`, async (route) => {
     const name = new URL(route.request().url()).pathname.split('/').pop();
-    const { expected, snapshot, plan_id } = route.request().postDataJSON();
+    const { expected, snapshot, plan_id, offer_id, recovery, use_candidate } = route.request().postDataJSON();
     const reply = json => route.fulfill({ json });
     if (name === 'token') return reply({ access_token: 'synthetic', refresh_token: 'refresh', expires_in: 3600, user: { id: cloud.owner || 'reader' } });
     if (name === 'read_plan') return reply(published);
     if (name === 'read_retained_reading_sessions') return reply(cloud.retained);
-    if (name === 'list_saved_reading_plans') return reply([...saved.keys()].map(id => ({ id, archived_at: '2026-04-01T12:00:00Z' })));
+    if (name === 'list_saved_reading_plans') return reply([
+      ...[...saved.keys()].map(id => ({ id, archived_at: '2026-04-01T12:00:00Z' })),
+      ...[...offers.values()].filter(offer => offer.recovery && offer.use_candidate === false)
+        .map(({ id }) => ({ id, recovery: true, archived_at: '2026-04-01T12:00:00Z' })),
+    ]);
     if (name === 'read_saved_reading_plan') return reply(saved.get(plan_id) ?? null);
+    if (name === 'read_offline_reading_plan') return reply((offer_id ? offers.get(offer_id) :
+      [...offers.values()].find(offer => offer.use_candidate === null)) ?? null);
+    if (name === 'offer_offline_reading_plan') {
+      if (!offers.has(offer_id)) offers.set(offer_id, { id: offer_id, snapshot, recovery, use_candidate: null });
+      if (cloud.loseOfferReply) {
+        cloud.loseOfferReply = false;
+        return route.abort('connectionreset');
+      }
+      return reply(offers.get(offer_id));
+    }
+    if (name === 'resolve_offline_reading_plan') {
+      const offer = offers.get(offer_id);
+      if (cloud.beforeChoice) {
+        const change = cloud.beforeChoice;
+        cloud.beforeChoice = null;
+        change();
+      }
+      if (!offer || (use_candidate && offer.recovery)) return reply(null);
+      if (offer.use_candidate !== null) return reply(offer.use_candidate === use_candidate ? offer.resolved_revision : null);
+      if (expected !== published.revision) return reply(null);
+      if (use_candidate) {
+        saved.set(published.snapshot.lineage, published.snapshot);
+        published = { revision: randomUUID(), snapshot: offer.snapshot };
+      } else if (!offer.recovery) saved.set(offer.snapshot.lineage, offer.snapshot);
+      Object.assign(offer, { use_candidate, resolved_revision: published.revision });
+      if (cloud.loseChoiceReply) {
+        cloud.loseChoiceReply = false;
+        return route.abort('connectionreset');
+      }
+      return reply(offer.resolved_revision);
+    }
     if (name === 'archive_offline_reading_plan') {
       writes.push(name);
       if (saved.has(snapshot.lineage)) return reply(
@@ -261,6 +296,8 @@ test('two offline starts survive restart and publish once after lost replies', a
   const initial = cloud.published;
   await page.waitForFunction(() => !!navigator.serviceWorker.controller);
   await context.setOffline(true);
+  const forecast = () => page.evaluate(() => window.forecastReadingSessions(readBundleData()));
+  let earlierSession;
   for (const title of ['First offline plan', 'Second offline plan']) {
     await draft(page, title);
     await button(page, 'Create plan').click();
@@ -270,12 +307,15 @@ test('two offline starts survive restart and publish once after lost replies', a
       await page.locator('#session-position').fill('12');
       await button(page, 'Add session').click();
       await expect(page.locator('#session-position')).toHaveValue('');
+      [earlierSession] = await forecast();
+      expect(earlierSession).toMatchObject({ current_page: 12, pages_read: 12 });
       await button(page, 'Plan').click();
     }
   }
   await page.reload();
   await button(page, 'Books').click();
   await expect(page.locator('#books-board')).toContainText('Second offline plan');
+  expect(await forecast()).toEqual([earlierSession]);
   expect(cloud.published).toEqual(initial);
   cloud.archiveFailure = 'lost reply';
   cloud.startFailure = 'lost reply';
@@ -287,6 +327,8 @@ test('two offline starts survive restart and publish once after lost replies', a
   await expect(button(page, 'Retry now')).toBeVisible();
   expect(cloud.published).toEqual(initial);
   cloud.archiveFailure = null;
+  const { current_page, pages_read, ...retained } = earlierSession;
+  cloud.retained = [retained];
   await button(page, 'Retry now').click();
   await expect.poll(() => cloud.published.revision).not.toBe(initial.revision);
   await expect(button(page, 'Retry now')).toBeVisible();
@@ -306,6 +348,7 @@ test('two offline starts survive restart and publish once after lost replies', a
   const sessions = JSON.parse(Buffer.from(first['sessions.json'], 'base64')).sessions;
   expect(Object.values(sessions).flat()).toMatchObject([{ current_page: 12 }]);
   expect(titles(committed.snapshot)).toEqual(['Second offline plan']);
+  await expect.poll(forecast).toEqual([earlierSession]);
 });
 
 test('an interrupted local install resumes offline on restart', async ({ page, context }) => {
@@ -339,9 +382,19 @@ test('a different connection cannot upload or consume pending plans', async ({ p
   const cloud = await setup({ page, context });
   const initial = cloud.published;
   await context.setOffline(true);
+  await draft(page, 'Original owner earlier plan');
+  await button(page, 'Create plan').click();
+  await expect(page.getByRole('dialog', { name: 'New plan' })).toBeHidden();
+  await button(page, 'Session').click();
+  await page.locator('#session-position').fill('12');
+  await button(page, 'Add session').click();
+  await expect(page.locator('#session-position')).toHaveValue('');
+  await button(page, 'Plan').click();
   await draft(page, 'Original owner plan');
   await button(page, 'Create plan').click();
   await expect(page.getByRole('dialog', { name: 'New plan' })).toBeHidden();
+  const forecast = () => page.evaluate(() => window.forecastReadingSessions(readBundleData()));
+  expect(await forecast()).toMatchObject([{ pages_read: 12 }]);
   await button(page, 'Session').click();
   await button(page, 'Settings').click();
   await button(page, 'Sign out on this device').click();
@@ -350,6 +403,7 @@ test('a different connection cannot upload or consume pending plans', async ({ p
   cloud.owner = 'different-owner';
   await signIn(page);
   await expect(page.locator('#sync-status')).toContainText('original connection');
+  expect(await forecast()).toBeNull();
   expect(cloud.published).toEqual(initial);
   expect(cloud.writes).toEqual(['save_plan']);
   await button(page, 'Sign out on this device').click();
@@ -379,7 +433,7 @@ test('a late acknowledgment does not offer to reactivate an archived plan', asyn
   await button(page, 'Settings').click();
   await page.getByText('Connection and recovery', { exact: true }).click();
   await expect(page.locator('#sync-preview')).toContainText('already published and later archived');
-  await expect(button(page, 'Use this device’s plan')).toBeHidden();
+  await expect(button(page, 'Use saved offline plan')).toBeHidden();
   expect(cloud.published).toEqual(latest);
   await button(page, 'Keep published plan').click();
   await expect(page.locator('#sync-status')).toContainText('Kept the published plan.');
@@ -388,7 +442,70 @@ test('a late acknowledgment does not offer to reactivate an archived plan', asyn
   expect(cloud.saved.size).toBe(2);
 });
 
-for (const choice of ['Keep published plan', 'Use this device’s plan']) {
+test('a late rollover receipt preserves newer edits as a recovery ZIP without blocking another start', async ({ page, context, browser, baseURL }) => {
+  const cloud = await setup({ page, context });
+  await context.setOffline(true);
+  await draft(page, 'Offline successor');
+  await button(page, 'Create plan').click();
+  await expect(page.getByRole('dialog', { name: 'New plan' })).toBeHidden();
+  cloud.startFailure = 'lost reply';
+  await context.setOffline(false);
+  await button(page, 'Session').click();
+  await button(page, 'Settings').click();
+  await expect(button(page, 'Retry now')).toBeVisible();
+  const committed = cloud.published;
+  await context.setOffline(true);
+  await button(page, 'Books').click();
+  await openBook(page, 'Offline successor');
+  await page.locator('#book-title').fill('Later unsynced edit');
+  await saveDetail(page);
+  cloud.startFailure = null;
+
+  const other = await browser.newContext({ baseURL });
+  try {
+    await cloud.connect(other);
+    const peer = await other.newPage();
+    await peer.goto('./?test-plan-history=1');
+    await link(peer, 'Adopt published plan');
+    await button(peer, 'Books').click();
+    await openBook(peer, 'Offline successor');
+    await peer.locator('#book-title').fill('Peer edit before archive');
+    await saveDetail(peer);
+    await expect.poll(() => cloud.published.revision).not.toBe(committed.revision);
+    const finalArchived = cloud.published.snapshot;
+    await button(peer, 'Plan').click();
+    await draft(peer, 'Peer rollover');
+    await button(peer, 'Create plan').click();
+    await expect(peer.getByRole('dialog', { name: 'New plan' })).toBeHidden();
+    cloud.editPublished('books.json', file => { file.sections[0].books[0].title = 'Peer rollover with newer edit'; });
+    const newest = cloud.published;
+
+    await context.setOffline(false);
+    await button(page, 'Session').click();
+    await button(page, 'Settings').click();
+    await expect(page.locator('#sync-preview')).toContainText('Later unsynced edit');
+    await expect(page.locator('#sync-preview')).toContainText('Peer rollover with newer edit');
+    await expect(button(page, 'Use saved offline plan')).toHaveCount(0);
+    expect(cloud.published).toEqual(newest);
+    await button(page, 'Keep published plan').click();
+    await expect(page.locator('#sync-status')).toContainText('Your edits are in Past reading plans.');
+    expect(cloud.published).toEqual(newest);
+    expect(cloud.saved.get(committed.snapshot.lineage)).toEqual(finalArchived);
+    await button(page, 'Plan').click();
+    await page.getByText('Past reading plans', { exact: true }).press('Enter');
+    await page.getByRole('button', { name: /View recovered edits saved/ }).click();
+    await expect(page.locator('#saved-plan-detail')).toContainText('Later unsynced edit');
+    const download = page.waitForEvent('download');
+    await button(page, 'Download recovered plan ZIP').click();
+    expect((await download).suggestedFilename()).toBe('recovered-reading-plan.zip');
+    await draft(page, 'New start after recovery');
+    await button(page, 'Create plan').click();
+    await expect(page.getByRole('dialog', { name: 'New plan' })).toBeHidden();
+    expect(cloud.saved.get(newest.snapshot.lineage)).toEqual(newest.snapshot);
+  } finally { await other.close(); }
+});
+
+for (const choice of ['Keep published plan', 'Use saved offline plan']) {
   test(`offline activations on two devices require a choice: ${choice}`, async ({ page, context, browser, baseURL }) => {
     const cloud = await setup({ page, context });
     const other = await browser.newContext({ baseURL });
@@ -407,33 +524,47 @@ for (const choice of ['Keep published plan', 'Use this device’s plan']) {
         await button(device, 'Session').click();
         await button(device, 'Settings').click();
       }
+      await button(peer, 'Books').click();
+      await openBook(peer, 'Second device plan');
+      await peer.locator('#book-title').fill('Latest offline edits');
+      await saveDetail(peer);
+      await button(peer, 'Session').click();
+      await button(peer, 'Settings').click();
       await context.setOffline(false);
       await expect(page.locator('#sync-status')).toHaveText('Synced');
       const first = cloud.published;
+      cloud.loseOfferReply = true;
       await other.setOffline(false);
+      await expect(button(peer, 'Retry now')).toBeVisible();
+      await button(peer, 'Retry now').click();
       await expect(peer.locator('#sync-status')).toContainText('Choose which plan to use.');
-      await expect(peer.locator('#sync-preview')).toContainText('Second device plan');
+      await expect(peer.locator('#sync-preview')).toContainText('Latest offline edits');
       await expect(peer.locator('#sync-preview')).toContainText('First device plan');
       expect(cloud.published).toEqual(first);
       expect(cloud.starts).toHaveLength(1);
-      if (choice === 'Keep published plan') {
-        await button(peer, choice).click();
-        await expect(peer.locator('#sync-status')).toContainText('Your offline plan is in Past reading plans.');
-        expect(cloud.published).toEqual(first);
-      } else {
-        cloud.beforeStart = () => cloud.editPublished('books.json', file => { file.sections[0].books[0].title = 'Later published edit'; });
-        await button(peer, choice).click();
-        await expect(peer.locator('#sync-preview')).toContainText('Later published edit');
-        expect(cloud.starts[1].expected).toBe(first.revision);
-        const latest = cloud.published;
-        await button(peer, choice).click();
-        await expect(peer.locator('#sync-status')).toHaveText('Synced');
-        expect(cloud.starts[2].expected).toBe(latest.revision);
-        expect(cloud.saved.get(first.snapshot.lineage)).toEqual(latest.snapshot);
-      }
+      expect(cloud.offers.size).toBe(1);
+      await other.close();
+      await page.reload();
+      await button(page, 'Settings').click();
+      await expect(page.locator('#sync-preview')).toContainText('Latest offline edits');
+      cloud.beforeChoice = () => cloud.editPublished('books.json', file => { file.sections[0].books[0].title = 'Later published edit'; });
+      await button(page, choice).click();
+      await expect(page.locator('#sync-preview')).toContainText('Later published edit');
+      const latest = cloud.published;
+      expect(latest.snapshot.lineage).toBe(first.snapshot.lineage);
+      cloud.loseChoiceReply = true;
+      await button(page, choice).click();
+      await expect(button(page, 'Retry now')).toBeVisible();
+      await page.reload();
+      await button(page, 'Settings').click();
+      await expect(page.locator('#sync-status')).toHaveText('Synced');
+      const [offer] = cloud.offers.values();
+      expect(offer.use_candidate).toBe(choice !== 'Keep published plan');
+      if (choice === 'Keep published plan') expect(cloud.published).toEqual(latest);
+      else expect(cloud.saved.get(first.snapshot.lineage)).toEqual(latest.snapshot);
       expect(cloud.saved.size).toBe(2);
-      await button(peer, 'Books').click();
-      await expect(peer.locator('#books-board')).toContainText(choice === 'Keep published plan' ? 'First device plan' : 'Second device plan');
+      await button(page, 'Books').click();
+      await expect(page.locator('#books-board')).toContainText(choice === 'Keep published plan' ? 'Later published edit' : 'Latest offline edits');
     } finally { await other.close(); }
   });
 }
@@ -659,16 +790,23 @@ test('offline revision history joins the other device’s revisions without a co
   await openBook(page, 'Archived paperback');
   await chooseDate(page, page.getByLabel('Deadline override', { exact: true }), '2026-11-30');
   await saveDetail(page);
+  const localRevisions = await page.evaluate(() => readBundleFiles().plan.schedule_revisions);
   cloud.editPublished('plan.json', plan => {
     const [initial] = plan.schedule_revisions;
     // Another device explicitly recalculated the same baseline without changing its targets.
     plan.schedule_revisions.push({ ...initial, id: randomUUID(), kind: 'baseline',
       at: new Date('2026-11-25T13:00:00').toISOString() });
   });
+  const cloudRevisions = JSON.parse(Buffer.from(cloud.published.snapshot['plan.json'], 'base64')).schedule_revisions;
   await context.setOffline(false);
   await button(page, 'Session').click();
   await button(page, 'Settings').click();
   await expect(page.locator('#sync-status')).toHaveText('Synced');
+  const merged = JSON.parse(Buffer.from(cloud.published.snapshot['plan.json'], 'base64')).schedule_revisions;
+  expect(merged).toHaveLength(3);
+  for (const revision of [...localRevisions, ...cloudRevisions]) {
+    expect(merged.find(entry => entry.id === revision.id)).toEqual(revision);
+  }
   await button(page, 'Plan').click();
   const revisions = page.locator('#current-schedule-revisions');
   await revisions.getByText('Current plan schedule revisions').press('Enter');
