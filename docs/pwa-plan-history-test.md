@@ -26,3 +26,11 @@ The SQL check uses fresh in-memory PostgreSQL instances with synthetic `anon`, `
 4. With only synthetic accounts, verify the owner can call `list_saved_reading_plans` and `read_saved_reading_plan`, and that neither the signed-out client nor the second signed-in account can call either read or `start_reading_plan` successfully. The private tables must not be reachable through the Data API.
 
 The existing snapshot's `lineage` is its reading plan ID, independent of the sync revision. The migration enrolls that existing snapshot as current without rewriting it or creating fictional past plans. A replacement moves the previous snapshot into the private archive in the same transaction as the compare-and-swap. Ordinary edits keep the same ID. The loopback PWA opens saved plans read-only and requires a synced connection for rollover; it does not install a new plan locally on a stale or unconfirmed write. The ordinary PWA and unmigrated backend still use the legacy path.
+
+## Retained sessions (#98)
+
+For isolated tests, apply `reading-sessions-retention.sql` after `reading-plan-history.sql` and run `node supabase/test-retained-sessions.cjs` with the same PGlite setup. No production migration or cutover is implied.
+
+The migration indexes the sessions available in saved and current snapshots by stable session ID, without modifying those snapshots. It watches successful plan writes and direct offline archive inserts. Snapshots remain point-in-time records; the private session store is the cross-plan forecast source. An explicitly deleted session is a tombstone; omission from a plan is not a deletion. When a book is removed before sync, its sessions travel with that plan outside the editable book lists.
+
+On the loopback test page, **Activate queued quarter** appears on or after the queued start. It keeps unfinished books' identities and positions but starts with empty session lists. The Metrics forecast uses retained work per format; each reading projection uses only the matching book's surviving sessions. The browser's forecast cache is scoped to the signed-in owner and project and is cleared by sign-out.

@@ -191,7 +191,10 @@ const saveBook = (current, { label, bookId, beforeId, title: rawTitle, from: raw
   section.books.splice(position - 1, 0, book);
   // Android replacement drops history on either endpoint change, but keeps
   // an in-range position and target_completed_date independently of history.
-  if (rangeChanged) current.sessions.sessions[book.id] = [];
+  if (rangeChanged) {
+    delete book.carry_position;
+    current.sessions.sessions[book.id] = [];
+  }
   current.sessions.sessions[book.id] ||= [];
   if (audio) {
     for (const session of current.sessions.sessions[book.id]) {
@@ -622,7 +625,10 @@ document.querySelector('#complete-book').addEventListener('click', async () => {
   }, detailStatus)) document.querySelector('#save-book').focus();
 });
 document.querySelector('#delete-book').addEventListener('click', () => {
-  document.querySelector('#book-delete-question').textContent = `Delete “${bookTitle.defaultValue || detailBook(readBundleFiles()).book?.title}” and its reading history?`;
+  const title = bookTitle.defaultValue || detailBook(readBundleFiles()).book?.title;
+  document.querySelector('#book-delete-question').textContent = window.ReadingPlanHistory
+    ? `Remove "${title}" from the current plan? Its reading sessions will be kept.`
+    : `Delete "${title}" and its reading history?`;
   showDeleteConfirm(true);
   document.querySelector('#keep-book').focus();
 });
@@ -636,6 +642,11 @@ document.querySelector('#confirm-delete-book').addEventListener('click', async (
     const section = findSection(current, label);
     const book = section?.books.find((item) => item.id === bookId);
     if (!book) throw new Error('This book changed. Close it and choose it again.');
+    if (window.ReadingPlanHistory) {
+      const rows = window.readingSessionRows(book, current.sessions.sessions[book.id.trim()] || [], section.label);
+      if (rows.length) current.sessions.retained = { ...current.sessions.retained,
+        ...Object.fromEntries(rows.map(row => [row.id, row])) };
+    }
     groupIds(section);
     section.books = section.books.filter((entry) => entry.id !== book.id);
     section.simultaneous_groups = section.simultaneous_groups.map((group) => group.filter((id) => id !== book.id));

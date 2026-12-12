@@ -23,10 +23,11 @@ window.compareReadingSessions = (a, b, aPosition, bPosition) => {
 function readingSessionChain(book, sessions, label) {
   const audio = label.trim() === 'Audiobooks';
   const start = Number(audio ? book.start_time_seconds ?? 0 : book.start_page ?? 1);
-  const end = Number(audio ? book.end_time_seconds ?? book.duration_seconds : book.end_page ?? book.pages);
+  const end = Number(audio ? book.end_time_seconds ?? book.duration_seconds ?? book.pages : book.end_page ?? book.pages);
   const currentKey = audio ? 'current_time_seconds' : 'current_page';
   const amountKey = audio ? 'time_listened_seconds' : 'pages_read';
-  let previousPosition = start - (audio ? 0 : 1);
+  const baseline = book.carry_position ?? start - (audio ? 0 : 1);
+  let previousPosition = baseline;
   const positions = new Map();
   for (const session of sessions) {
     let current = audio && session.remaining_time_seconds != null ? end - session.remaining_time_seconds : session[currentKey];
@@ -34,9 +35,9 @@ function readingSessionChain(book, sessions, label) {
     positions.set(session, Number(current));
     if (!session.deleted) previousPosition = Math.max(previousPosition, Number(current));
   }
-  const ordered = [...sessions].sort((a, b) => window.compareReadingSessions(a, b, positions.get(a), positions.get(b)));
+  const ordered = sessions.toSorted((a, b) => window.compareReadingSessions(a, b, positions.get(a), positions.get(b)));
   const deleted = new Set(sessions.filter((session) => session.deleted === true).map((session) => session.id.trim()));
-  return { audio, start, end, currentKey, amountKey, ordered, positions, deleted };
+  return { audio, start, end, baseline, currentKey, amountKey, ordered, positions, deleted };
 }
 window.visibleReadingSessions = (book, sessions, label) => {
   const { ordered, positions, deleted } = readingSessionChain(book, sessions, label);
@@ -48,8 +49,8 @@ window.visibleReadingSessions = (book, sessions, label) => {
   });
 };
 window.recalculateReadingHistory = (book, sessions, label, sort = true) => {
-  const { audio, start, end, currentKey, amountKey, ordered, positions, deleted } = readingSessionChain(book, sessions, label);
-  let previous = start - (audio ? 0 : 1), changed = ordered.some((session, index) => session !== sessions[index]);
+  const { audio, start, end, baseline, currentKey, amountKey, ordered, positions, deleted } = readingSessionChain(book, sessions, label);
+  let previous = baseline, changed = ordered.some((session, index) => session !== sessions[index]);
   const seen = new Map();
   for (const session of ordered) {
     if (deleted.has(session.id.trim())) continue;
@@ -67,7 +68,7 @@ window.recalculateReadingHistory = (book, sessions, label, sort = true) => {
   if (sort || changed) sessions.splice(0, sessions.length, ...ordered);
   // An imported book may have progress without any recorded history.
   if (sort && sessions.length) {
-    const current = seen.size ? previous : null;
+    const current = seen.size ? previous : book.carry_position ?? null;
     book[currentKey] = current;
     book[amountKey] = current == null ? 0 : current - start + (audio ? 0 : 1);
     if (audio) book.remaining_time_seconds = current == null ? null : end - current;
@@ -84,4 +85,41 @@ window.clearReadingTargetCompletion = (plan, books, label, book, today = window.
   }
   const target = window.ReadingSchedule.sessionTarget(plan, books, label, book.id, today, today);
   if (target.completed < target.units) book.target_completed_date = null;
+};
+
+// Forecast inputs use normalized positions, but keep the origin and baseline
+// of each chain. A carried position has no date and is never a session.
+window.readingSessionRows = (book, sessions, label) => {
+  const { ordered, positions, deleted, baseline } = readingSessionChain(book, sessions, label);
+  return ordered.map(session => ({
+    id: session.id.trim(), book_id: book.id.trim(), format: label.trim(),
+    date: window.ReadingSchedule.iso(window.ReadingSchedule.parseDate(session.date)),
+    position: positions.get(session), start_position: baseline, deleted: deleted.has(session.id.trim()),
+  }));
+};
+
+window.forecastReadingSessions = bundle => {
+  const retained = window.ReadingPlanHistory?.retainedSessions?.();
+  if (!bundle.lineage || !retained) return null;
+  const rows = new Map(retained.map(row => [row.id, row]));
+  const overlay = row => {
+    const saved = rows.get(row.id);
+    if (saved?.deleted || (saved && saved.book_id !== row.book_id)) return;
+    if (!saved || saved.plan_id === bundle.lineage) rows.set(row.id, { ...row, plan_id: bundle.lineage });
+    else if (row.deleted) rows.set(row.id, { ...saved, deleted: true });
+  };
+  for (const row of Object.values(bundle.retained || {})) overlay(row);
+  for (const section of bundle.books.sections) for (const book of section.books || []) {
+    for (const row of window.readingSessionRows(book, bundle.sessions[book.id.trim()] || [], section.label)) overlay(row);
+  }
+  const positions = new Map();
+  return [...rows.values()].filter(row => !row.deleted).sort((a, b) =>
+    window.compareReadingSessions(a, b, a.position, b.position)).map(row => {
+    const key = JSON.stringify([row.plan_id, row.book_id, row.format, row.start_position]);
+    const before = positions.get(key) ?? row.start_position;
+    positions.set(key, Math.max(before, row.position));
+    const amount = Math.max(0, row.position - before);
+    return row.format === 'Audiobooks' ? { ...row, current_time_seconds: row.position, time_listened_seconds: amount }
+      : { ...row, current_page: row.position, pages_read: amount };
+  });
 };

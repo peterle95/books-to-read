@@ -82,6 +82,8 @@ window.validateBundleContents = (values, nonIntegers) => {
         if (audio && raw[currentKey] != null && raw.remaining_time_seconds != null && raw.remaining_time_seconds !== end - raw[currentKey]) fail(path, 'remaining time conflicts with current position');
         let current = audio && raw.remaining_time_seconds != null ? end - raw.remaining_time_seconds : raw[currentKey];
         if (current == null && amount > 0) current = Math.min(end, start + amount - (audio ? 0 : 1));
+        progress(raw, 'carry_position', start, end, `${path}.carry_position`);
+        if (raw.carry_position != null && (current == null || current < raw.carry_position)) fail(path, 'progress precedes carried position');
         if (raw.baseline_schedule != null) {
           const baseline = raw.baseline_schedule;
           if (!object(baseline)) fail(path, 'baseline_schedule must be an object');
@@ -93,7 +95,7 @@ window.validateBundleContents = (values, nonIntegers) => {
           if (raw[key] != null && raw[key] !== '') date(raw[key], `${path}.${key}`);
         }
         sectionIds.set(id, index + 1);
-        books.set(id, { start, end, total, audio, current: current ?? null });
+        books.set(id, { start, end, total, audio, current: current ?? null, carry: raw.carry_position });
       }
       const groups = section.simultaneous_groups === undefined ? [] : section.simultaneous_groups;
       if (!Array.isArray(groups)) fail(prefix, 'simultaneous groups must be a list');
@@ -109,13 +111,25 @@ window.validateBundleContents = (values, nonIntegers) => {
     return books;
   };
   const books = parseSections(booksFile, 'books.json');
+  if (sessionsFile.retained !== undefined) {
+    if (!object(sessionsFile.retained)) fail('sessions.json', 'retained sessions must be an object');
+    for (const [id, row] of Object.entries(sessionsFile.retained)) {
+      if (!object(row) || !id || row.id !== id || id.trim() !== id
+        || typeof row.book_id !== 'string' || !row.book_id.trim() || row.book_id.trim() !== row.book_id
+        || !labels.includes(row.format) || typeof row.deleted !== 'boolean'
+        || !Number.isSafeInteger(row.position) || row.position < 0
+        || !Number.isSafeInteger(row.start_position) || row.start_position < -1
+        || (!row.deleted && row.position <= row.start_position)) fail('sessions.json', 'invalid retained session');
+      date(row.date, 'retained session date');
+    }
+  }
   if (!object(sessionsFile.sessions)) fail('sessions.json', 'sessions must be an object');
   if (Object.keys(sessionsFile.sessions).length !== books.size || Object.keys(sessionsFile.sessions).some((id) => !books.has(id))) fail('sessions.json', 'session lists must match book IDs');
   const sessionIds = new Set();
   for (const [id, book] of books) {
     const sessions = sessionsFile.sessions[id], path = `sessions.json ${id}`;
     if (!Array.isArray(sessions)) fail(path, 'session list must be an array');
-    let previous = null;
+    let previous = book.carry ?? null;
     const events = new Map();
     for (const session of sessions) {
       if (!object(session) || typeof session.id !== 'string' || !session.id.trim()) fail(path, 'stable session ID is required');
@@ -146,12 +160,12 @@ window.validateBundleContents = (values, nonIntegers) => {
       if (session.deleted !== true) previous = Math.max(previous ?? current, current);
     }
     const active = [...events.values()].filter((event) => !event.deleted);
-    let completed = book.start - (book.audio ? 0 : 1);
+    let completed = book.carry ?? book.start - (book.audio ? 0 : 1);
     for (const event of active.sort((a, b) => a.date - b.date || a.current - b.current)) {
       if (event.current <= completed) fail(path, 'reading session progress must advance in date order');
       completed = event.current;
     }
-    const derived = active.length ? active.reduce((maximum, event) => Math.max(maximum, event.current), -Infinity) : sessions.length ? null : book.current;
+    const derived = active.length ? completed : sessions.length ? book.carry ?? null : book.current;
     if (derived !== book.current) fail(path, 'book progress conflicts with reading sessions');
   }
   if (booksFile.planned_quarter != null) {

@@ -267,6 +267,8 @@ const readBundleData = () => {
       plan: planData,
       books: booksFile,
       sessions: sessionFile.sessions || {},
+      retained: sessionFile.retained,
+      lineage: encoded.lineage?.toLowerCase(),
       sections: window.ReadingSchedule.sectionsFromBooksFile(booksFile),
     };
   } catch {
@@ -327,15 +329,15 @@ const saveSchedule = async (recalculated = false) => {
 
 const sectionsForState = (bundle, state) => window.ReadingSchedule.withLocalSettings(bundle.sections, state.groups, state.overrides, state.startOverrides);
 
-const calculatePlanBaselines = (sections, start, end, restDays) => {
-  const baselines = window.ReadingSchedule.calculateBaselines(sections, start, end, restDays);
+const calculatePlanBaselines = (sections, start, end, restDays, remaining = false) => {
+  const baselines = window.ReadingSchedule.calculateBaselines(sections, start, end, restDays, remaining);
   window.ReadingSchedule.applyPersistedOverrides(sections, baselines, end, window.ReadingSchedule.today(), restDays);
   return baselines;
 };
 
-const withPlanBaselines = (books, plan, changedLabels = books.sections.map((section) => section.label)) => {
+const withPlanBaselines = (books, plan, changedLabels = books.sections.map((section) => section.label), remaining = false) => {
   const sections = books.sections.filter((section) => changedLabels.includes(section.label));
-  const baselines = calculatePlanBaselines(window.ReadingSchedule.sectionsFromBooksFile({ ...books, sections }), plan.start_date, plan.end_date, plan.rest_days);
+  const baselines = calculatePlanBaselines(window.ReadingSchedule.sectionsFromBooksFile({ ...books, sections }), plan.start_date, plan.end_date, plan.rest_days, remaining);
   return { ...books, sections: books.sections.map((section) => changedLabels.includes(section.label) ? ({
     ...section, baseline_needs_recalculation: false,
     books: section.books.map((book) => {
@@ -426,6 +428,7 @@ const renderGroups = (sections) => {
 const renderProjections = (bundle) => {
   const today = window.ReadingSchedule.today();
   const rows = [];
+  const retained = window.forecastReadingSessions(bundle);
   for (const section of bundle.books.sections || []) {
     const label = String(section.label).trim();
     const books = section.books || [];
@@ -441,7 +444,9 @@ const renderProjections = (bundle) => {
       const forecast = window.ReadingProjection.forecast({
         book,
         sectionLabel: label,
-        sessions: bundle.sessions[String(book.id).trim()] || [],
+        sessions: retained ? retained.filter(row => row.book_id === book.id.trim() && (row.format === 'Audiobooks') === (label === 'Audiobooks'))
+          : bundle.sessions[String(book.id).trim()] || [],
+        recordedAmounts: !!retained,
         restDays: scheduleState.restDays,
         today,
       });
@@ -714,12 +719,15 @@ const quarterShortcut = document.querySelector('#quarter-shortcut');
 quarterShortcut.addEventListener('click', () => openQuarterDialog());
 const plannedQuarterSummary = document.querySelector('#planned-quarter-summary');
 const deletePlannedQuarter = document.querySelector('#delete-planned-quarter');
+const activateQueuedQuarter = document.querySelector('#activate-queued-quarter');
 const showPlanActions = () => {
   const current = readBundleFiles();
   const planned = current && window.ReadingQuarter.plannedFromBundle(current.books);
   planNextQuarter.textContent = planned ? planned.startDate : 'Not planned';
   plannedQuarterSummary.hidden = !planned;
   deletePlannedQuarter.hidden = !planned;
+  activateQueuedQuarter.hidden = !(window.ReadingPlanHistory && planned &&
+    window.ReadingSchedule.parseDate(planned.startDate) <= window.ReadingSchedule.parseDate(window.ReadingSchedule.today()));
   if (!planned) {
     plannedQuarterSummary.textContent = '';
     quarterShortcut.textContent = 'Plan next quarter';
@@ -730,6 +738,25 @@ const showPlanActions = () => {
   const end = window.ReadingQuarter.periodEnd(planned.startDate);
   plannedQuarterSummary.textContent = `Queued: ${planned.startDate} to ${end} — ${count} ${count === 1 ? 'book' : 'books'}. The current plan is unchanged.`;
 };
+activateQueuedQuarter.addEventListener('click', async () => {
+  try {
+    const current = readBundleFiles(), today = window.ReadingSchedule.today();
+    const next = current && window.ReadingQuarter.activate(current.books, today, { retainHistory: true });
+    if (!window.ReadingPlanHistory || !next) throw Error('The queued quarter is not ready to activate.');
+    const plan = { ...current.plan, start_date: next.start, end_date: next.end, end_label: 'Quarter end',
+      rest_days: (current.plan.rest_days || []).filter(range => range.end_date >= next.start) };
+    await writeBundleFiles({
+      'plan.json': plan,
+      'books.json': withPlanBaselines({ schema_version: 2, sections: next.sections }, plan, undefined, true),
+      'sessions.json': { schema_version: 2, sessions: next.sessions },
+    }, true, window.ReadingPlanHistory.start);
+    scheduleState = null;
+    renderSchedule();
+    renderQuarter();
+  } catch (error) {
+    quarterStatus.textContent = error.message;
+  }
+});
 // Storing a quarter never touches the current plan, so removing it only clears the queued copy.
 deletePlannedQuarter.addEventListener('click', async () => {
   try {
@@ -865,7 +892,7 @@ const plannedDraft = () => {
   };
 };
 
-// The queued quarter is only stored: the current plan keeps running until a later change uses it.
+// The queued quarter remains a draft until explicitly activated.
 const renderQuarter = () => {
   showPlanActions();
   const current = readBundleFiles();
