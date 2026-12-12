@@ -219,19 +219,23 @@ bundleForm.addEventListener('submit', async (event) => {
   }
 });
 
+function downloadBundle(encoded, filename) {
+  const url = URL.createObjectURL(window.createBundleZip(encoded));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 exports.addEventListener('click', async () => {
   try {
     // Include legacy locally saved schedules in the transferable backup too.
     if (localStorage.getItem(scheduleKey)) await saveSchedule();
     const encoded = JSON.parse(localStorage.getItem(bundleKey));
-    const url = URL.createObjectURL(window.createBundleZip(encoded));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'reading-plan-bundle.zip';
-    link.click();
+    downloadBundle(encoded, 'reading-plan-bundle.zip');
     localStorage.setItem(lastBackupKey, new Date().toISOString());
     showExports();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
   } catch (error) {
     bundleMessage.textContent = `Bundle could not be exported: ${error.message}`;
   }
