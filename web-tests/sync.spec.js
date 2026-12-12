@@ -19,7 +19,7 @@ function service() {
         const reply = (json) => route.fulfill({ json });
         if (path === '/auth/v1/token') return reply({ access_token: 'synthetic', refresh_token: 'refresh', expires_in: 3600, user: { id: 'reader' } });
         if (path.endsWith('/read_plan')) return reply(row);
-        if (path.endsWith('/save_plan')) {
+        if (path.endsWith('/save_reading_plan')) {
           const { expected, snapshot } = route.request().postDataJSON();
           if (cloud.beforeSave && await cloud.beforeSave(route)) return;
           if (expected !== (row?.revision ?? null)) return reply(null);

@@ -288,6 +288,22 @@ async function verify(populated) {
         }
         await db.exec('reset role');
       }
+      // #103: once the legacy block is applied, only save_reading_plan writes.
+      await db.exec(read('reading-plan-legacy-block.sql'));
+      await db.exec(`set role authenticated; set request.jwt.claim.sub = '${owner}'`);
+      const { revision: live, snapshot: current } = (await db.query('select public.read_plan() as p')).rows[0].p;
+      await assert.rejects(db.query('select public.save_plan($1::uuid, $2::jsonb)', [live, current]), { code: '42501' });
+      const saved = (await db.query('select public.save_reading_plan($1::uuid, $2::jsonb) as r', [live, current])).rows[0].r;
+      assert.ok(saved && saved !== live);
+      assert.equal((await db.query('select public.save_reading_plan($1::uuid, $2::jsonb) as r', [live, current])).rows[0].r, null);
+      await assert.rejects(db.query(`select public.save_reading_plan('${saved}', 'null'::jsonb)`), { code: '22023' });
+      for (const [role, uid] of [['authenticated', third], ['anon', owner]]) {
+        await db.exec(`reset role; set role ${role}; set request.jwt.claim.sub = '${uid}'`);
+        for (const query of ['select public.save_plan(null, null)', 'select public.save_reading_plan(null, null)']) {
+          await assert.rejects(db.query(query), { code: '42501' });
+        }
+      }
+      await db.exec('reset role');
     }
   } finally { await db.close(); }
 }

@@ -186,7 +186,13 @@ test('a stale write is rejected and refetched; the winning edit survives the mer
 });
 
 test('cutover: a cached build cannot write to the cloud but keeps local work and backup export', async ({ page, context }, info) => {
-  // A cached pre-history build loads without the history flag and only knows save_plan.
+  // A cached pre-history build loads without the history flag and only knows save_plan,
+  // which reading-plan-legacy-block.sql revokes from authenticated (allowed here until `blocked`).
+  await context.route('**/sync.js', async route => {
+    const response = await route.fetch();
+    const body = (await response.text()).replaceAll("'save_reading_plan'", "'save_plan'");
+    await route.fulfill({ response, body });
+  });
   const cloud = await setup({ page, context, url: './' });
   const published = cloud.published;
   cloud.blocked = ['save_plan', 'start_reading_plan'];
@@ -194,6 +200,7 @@ test('cutover: a cached build cannot write to the cloud but keeps local work and
   await button(page, 'Settings').click();
   await expect(page.locator('#sync-status')).not.toHaveText('Synced');
   expect(cloud.writes).toContain('blocked:save_plan');
+  expect(cloud.writes).not.toContain('save_reading_plan');
   expect(cloud.published).toEqual(published);
   await page.reload();
   const local = await page.evaluate(() => readBundleFiles());

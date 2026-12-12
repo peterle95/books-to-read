@@ -117,7 +117,7 @@ test('an explicit rollover keeps the prior plan browsable without making it curr
   await button(page, 'Books').click();
   await expect(page.locator('#books-board')).toContainText('Current ebook');
   await expect(page.locator('#books-board')).not.toContainText('Archived paperback');
-  expect(cloud.writes).toEqual(['save_plan', 'save_plan', 'start_reading_plan']);
+  expect(cloud.writes).toEqual(['save_reading_plan', 'save_reading_plan', 'start_reading_plan']);
   await button(page, 'Session').click();
   await button(page, 'Settings').click();
   await button(page, 'Sign out on this device').click();
@@ -259,7 +259,7 @@ test('a different connection cannot upload or consume pending plans', async ({ p
   await expect(page.locator('#sync-status')).toContainText('original connection');
   expect(await forecast()).toBeNull();
   expect(cloud.published).toEqual(initial);
-  expect(cloud.writes).toEqual(['save_plan']);
+  expect(cloud.writes).toEqual(['save_reading_plan']);
   await button(page, 'Sign out on this device').click();
   cloud.owner = 'reader';
   await signIn(page);
@@ -494,7 +494,7 @@ for (const edited of ['published', 'local']) {
     await expect(page.locator('#books-board')).toContainText('Archived paperback');
     if (edited === 'local') await expect(page.locator('#books-board')).toContainText('p. 12 / 100');
     expect(cloud.published).toEqual(latest);
-    expect(cloud.writes).toEqual(['save_plan', 'start_reading_plan']);
+    expect(cloud.writes).toEqual(['save_reading_plan', 'start_reading_plan']);
   });
 }
 
