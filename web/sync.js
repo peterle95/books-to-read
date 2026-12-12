@@ -124,6 +124,12 @@
       empty.textContent = 'No books in this plan.';
       historyDetail.append(empty);
     }
+    const revisions = document.createElement('details'), label = document.createElement('summary'), list = document.createElement('div');
+    revisions.className = 'schedule-revisions';
+    label.textContent = 'Schedule revisions';
+    window.ReadingScheduleRevisions.display(list, window.ReadingScheduleRevisions.entries(plan, data['books.json']));
+    revisions.append(label, list);
+    historyDetail.append(revisions);
     heading.focus();
   }
   if (historyEnabled) {

@@ -289,7 +289,7 @@ const loadSchedule = (bundle) => {
   return defaults;
 };
 
-const saveSchedule = async (recalculated = false) => {
+const saveSchedule = async (recalculated = false, revisionKind = recalculated ? 'baseline' : null) => {
   try {
     const current = readBundleFiles();
     const sections = sectionsForState(readBundleData(), scheduleState);
@@ -317,7 +317,7 @@ const saveSchedule = async (recalculated = false) => {
           }),
         })),
       },
-    });
+    }, false, undefined, revisionKind);
     localStorage.removeItem(scheduleKey);
   } catch (error) {
     scheduleState = loadSchedule(readBundleData());
@@ -378,7 +378,7 @@ const setOverride = async (bookId, value, status = scheduleStatus) => {
     window.ReadingSchedule.applyDeadlineOverride(section, baselines, book, value || null, scheduleState.endDate, window.ReadingSchedule.today(), scheduleState.restDays);
     scheduleState.baselines = baselines;
     scheduleState.overrides = { ...scheduleState.overrides, [bookId]: value || null };
-    await saveSchedule();
+    await saveSchedule(false, 'deadline');
     renderSchedule();
     return true;
   } catch (error) {
@@ -400,7 +400,7 @@ const setStartOverride = async (bookId, value, status = scheduleStatus) => {
     window.ReadingSchedule.applyStartOverride(book, baselines, value, scheduleState.startDate, window.ReadingSchedule.today(), scheduleState.restDays);
     scheduleState.baselines = baselines;
     scheduleState.startOverrides = { ...scheduleState.startOverrides, [book.id]: value || null };
-    await saveSchedule();
+    await saveSchedule(false, 'start');
     renderSchedule();
     return true;
   } catch (error) {
@@ -487,6 +487,7 @@ const renderSchedule = () => {
   if (window.renderCharts) window.renderCharts();
   document.querySelector('#csv-export').hidden = !localStorage.getItem(bundleKey);
   const bundle = readBundleData();
+  renderCurrentScheduleRevisions(!!bundle);
   scheduleEmpty.hidden = !!bundle;
   projectionEmpty.hidden = !!bundle;
   restDaysOpen.hidden = !bundle;
@@ -653,6 +654,20 @@ const digest = async (bytes) => Array.from(
   (byte) => byte.toString(16).padStart(2, '0'),
 ).join('');
 
+const currentScheduleRevisions = document.querySelector('#current-schedule-revisions');
+function renderCurrentScheduleRevisions(hasPlan) {
+  const revisions = window.ReadingScheduleRevisions;
+  if (!revisions.enabled) return;
+  currentScheduleRevisions.hidden = !hasPlan;
+  const list = currentScheduleRevisions.lastElementChild;
+  if (!hasPlan) list.replaceChildren();
+  else if (currentScheduleRevisions.open) {
+    const { plan, books } = readBundleFiles();
+    revisions.display(list, revisions.entries(plan, books));
+  }
+}
+currentScheduleRevisions.addEventListener('toggle', () => renderCurrentScheduleRevisions(!!readBundleFiles()));
+
 // Rewrite the changed files, keep the rest byte for byte, and re-checksum the bundle.
 let bundleWritePending = false;
 function saveLocalBundle(encoded, replacement = false) {
@@ -665,7 +680,7 @@ function saveLocalBundle(encoded, replacement = false) {
   localStorage.setItem(bundleKey, JSON.stringify(encoded));
   window.dispatchEvent(new Event('reading-plan-saved'));
 }
-const writeBundleFiles = async (updates, replacement = false, publish) => {
+const writeBundleFiles = async (updates, replacement = false, publish, revisionKind = replacement ? 'initial' : null) => {
   if (bundleWritePending) throw new Error('A save is already in progress. Wait for it to finish.');
   bundleWritePending = true;
   const controls = [...document.querySelectorAll('button, input, select')].filter((control) => !control.disabled);
@@ -675,6 +690,10 @@ const writeBundleFiles = async (updates, replacement = false, publish) => {
     const current = readBundleFiles() || (bundleNames.slice(0, 3).every((name) => updates[name])
       ? { manifest: { schema_version: 2, revision: 0 }, encoded: {} } : null);
     if (!current) throw new Error('Import a bundle before changing its plan.');
+    if (revisionKind && window.ReadingScheduleRevisions.enabled) {
+      updates = { ...updates, 'plan.json': window.ReadingScheduleRevisions.record(
+        updates['plan.json'] || current.plan, updates['books.json'] || current.books, current, revisionKind) };
+    }
     const encoder = new TextEncoder();
     const data = {};
     for (const name of bundleNames.slice(0, 3)) {

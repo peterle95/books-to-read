@@ -162,7 +162,22 @@ window.mergeReadingSnapshots = async (base, device, published, choices) => {
   const sessions = Object.create(null);
   const mergedSections = [];
   const plans = [b,l,r].map(d => d['plan.json']);
-  const plan = { ...merge('Reading plan',...plans,true) };
+  const plan = { ...merge('Reading plan', ...plans.map(p => without(p, ['schedule_revisions'])), true) };
+  // Revisions describe explicit edits on either device, not a competing
+  // setting or a schedule recalculated as a byproduct of this merge.
+  const revisions = new Map();
+  for (const revision of plans.flatMap(p => p.schedule_revisions || [])) {
+    const key = revision.id || JSON.stringify(ordered(revision));
+    if (revisions.has(key) && !eq(revisions.get(key), revision)) {
+      throw invalid('Schedule revisions', new Error('Different snapshots share a revision ID.'));
+    }
+    revisions.set(key, revision);
+  }
+  if (revisions.size) {
+    const order = revision => revision.kind === 'surviving' ? 0 : revision.kind === 'initial' ? 1 : 2;
+    plan.schedule_revisions = [...revisions.values()].sort((a, b) => order(a) - order(b)
+      || (a.at || '').localeCompare(b.at || ''));
+  }
   if (window.ReadingSchedule.parseDate(plan.start_date) > window.ReadingSchedule.parseDate(plan.end_date)) {
     const period = p => subset(p,['start_date','end_date']);
     Object.assign(plan,choose('Reading plan / incompatible dates',period(plans[1]),period(plans[2])));
