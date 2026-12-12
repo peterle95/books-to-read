@@ -1,6 +1,7 @@
 const { test, expect } = require('@playwright/test');
 const { randomUUID } = require('node:crypto');
 const { fixtureBundle, sha256 } = require('./fixture-bundle');
+const { openBook } = require('./books-helper');
 
 const root = 'https://reading-history-test.supabase.co';
 const button = (page, name) => page.getByRole('button', { name, exact: true });
@@ -114,6 +115,7 @@ test('activating a queued quarter keeps the same book and projects from its surv
   await button(page, 'Add session').click();
   await expect(page.locator('#session-position')).toHaveValue('');
   await page.clock.setFixedTime(new Date('2026-03-30T12:00:00'));
+  await page.locator('#session-date').fill('2026-03-30');
   await page.locator('#session-position').fill('30');
   await button(page, 'Add session').click();
   await expect(page.locator('#session-position')).toHaveValue('');
@@ -136,6 +138,28 @@ test('activating a queued quarter keeps the same book and projects from its surv
   expect(files('books.json').sections[0].books[0]).toMatchObject({ id: book.id, current_page: 30, carry_position: 30 });
   await button(page, 'Reading projections').click();
   await expect(page.locator('#projection-rows').getByRole('row', { name: /Archived paperback/ })).toContainText('08/04');
+});
+
+test('removing a book before its latest session syncs preserves that session for upload', async ({ page, context }) => {
+  const cloud = await setup({ page, context });
+  const book = JSON.parse(Buffer.from(cloud.published.snapshot['books.json'], 'base64')).sections[0].books[0];
+  await context.setOffline(true);
+  await button(page, 'Session').click();
+  await page.locator('#session-position').fill('12');
+  await button(page, 'Add session').click();
+  await expect(page.locator('#session-position')).toHaveValue('');
+  await button(page, 'Books').click();
+  await openBook(page, book.title);
+  await page.locator('#delete-book').click();
+  await expect(page.locator('#book-delete-question')).toContainText('Its reading sessions will be kept.');
+  await page.locator('#confirm-delete-book').click();
+  await expect(page.locator('#books-board')).not.toContainText(book.title);
+  await context.setOffline(false);
+  const sessionsFile = () => JSON.parse(Buffer.from(cloud.published.snapshot['sessions.json'], 'base64'));
+  await expect.poll(() => Object.values(sessionsFile().retained || {})).toMatchObject([
+    { book_id: book.id, format: 'Physical books', position: 12, start_position: 0, deleted: false },
+  ]);
+  expect(sessionsFile().sessions).toEqual({});
 });
 
 test('an explicit rollover keeps the prior plan browsable without making it current', async ({ page, context }) => {
