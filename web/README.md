@@ -75,9 +75,9 @@ Real-device verification has not been performed by the automated tests. PWA inst
 
 ## Automated checks
 
-From the repository root, use Node 22 and Python 3.12. Run `npm run build` to check browser JavaScript syntax, the manifest, and required site files without a bundler or browser. Run `python -m unittest discover` for the Python unit tests.
+From the repository root, use Node 22. Run `npm run build` to check browser JavaScript syntax, the manifest, and required site files without a bundler or browser. Neither this check nor the browser suite requires Python.
 
-**Production gate:** `Pages checks` runs the static web checks and Python unit tests on PRs into `main` and on `main` itself. The workflow versions the offline cache before validating the site, then publishes that same directory automatically from `main` only if the checks pass. The repository ruleset requires `Pages checks` on up-to-date PRs before merging.
+**Production gate:** `Pages checks` runs `npm run build` on PRs into `main` and on `main` itself. The workflow versions the offline cache before validating the site, then publishes that same directory automatically from `main` only if the checks pass. The repository ruleset requires `Pages checks` on up-to-date PRs before merging.
 
 **Full browser suite (optional):** Select **Actions → Full browser tests → Run workflow** on GitHub, or run `npm ci`, `npx playwright install chromium`, and `npm run test:web` locally. The suite serves the app at the Pages subpath and covers offline edits, schedules, groups, overrides, history repair, quarter rollover, charts/metrics, CSV, and bundle loading. The release tests round-trip a synthetic bundle and check that its source files are untouched.
 
