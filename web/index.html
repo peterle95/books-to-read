@@ -223,6 +223,10 @@
         </dialog>
         <p id="new-plan-status" role="status" aria-live="polite"></p>
         <p id="quarter-status" data-testid="quarter-status" role="status" aria-live="polite"></p>
+        <details id="current-schedule-revisions" class="schedule-revisions" hidden>
+          <summary>Current plan schedule revisions</summary>
+          <div></div>
+        </details>
         <details id="saved-plans" hidden>
           <summary>Past reading plans</summary>
           <p id="saved-plans-status" role="status"></p>
@@ -370,6 +374,7 @@
   <script src="./bundle-validator.js" defer></script>
   <script src="./bundle-export.js" defer></script>
   <script src="./history.js" defer></script>
+  <script src="./schedule-revisions.js" defer></script>
   <script src="./android-controls.js" defer></script>
   <script src="./android-calendar.js" defer></script>
   <script src="./app.js" defer></script>

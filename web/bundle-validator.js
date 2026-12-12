@@ -33,13 +33,42 @@ window.validateBundleContents = (values, nonIntegers) => {
       if (key in plan.stats_options && typeof plan.stats_options[key] !== 'boolean') fail(`plan.json stats_options.${key}`, 'must be a boolean');
     }
   }
-  if (plan.rest_days != null) {
-    if (!Array.isArray(plan.rest_days)) fail('plan.json rest_days', 'must be a list');
-    for (const range of plan.rest_days) {
-      if (!object(range) || date(range.end_date, 'rest_days end_date') < date(range.start_date, 'rest_days start_date')) fail('plan.json rest_days', 'invalid range');
+  const restDays = (ranges, path) => {
+    if (!Array.isArray(ranges)) fail(path, 'must be a list');
+    for (const range of ranges) {
+      if (!object(range) || date(range.end_date, 'rest_days end_date') < date(range.start_date, 'rest_days start_date')) fail(path, 'invalid range');
+    }
+  };
+  if (plan.rest_days != null) restDays(plan.rest_days, 'plan.json rest_days');
+  const labels = ['Physical books', 'Digital books', 'Audiobooks'];
+  if ('schedule_revisions' in plan) {
+    const path = 'plan.json schedule_revisions', ids = new Set();
+    if (!Array.isArray(plan.schedule_revisions) || !plan.schedule_revisions.length) fail(path, 'must be a non-empty list');
+    for (const revision of plan.schedule_revisions) {
+      if (!object(revision)) fail(path, 'invalid schedule revision');
+      if (revision.kind === 'surviving') {
+        if ('id' in revision || 'at' in revision) fail(path, 'surviving baseline cannot have a revision date or ID');
+      } else {
+        if (!['initial', 'baseline', 'deadline', 'start'].includes(revision.kind)
+            || typeof revision.id !== 'string' || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(revision.id)
+            || ids.has(revision.id) || typeof revision.at !== 'string' || !Number.isFinite(Date.parse(revision.at))
+            || new Date(revision.at).toISOString() !== revision.at) fail(path, 'invalid revision identity or date');
+        ids.add(revision.id);
+      }
+      if (date(revision.end_date, path) < date(revision.start_date, path)) fail(path, 'finish date precedes start date');
+      restDays(revision.rest_days, path);
+      if (!Array.isArray(revision.books)) fail(path, 'scheduled books must be a list');
+      for (const book of revision.books) {
+        if (!object(book) || typeof book.id !== 'string' || !book.id.trim()
+            || typeof book.title !== 'string' || !labels.includes(book.format)
+            || !Number.isFinite(book.daily_target) || book.daily_target < 0) fail(path, 'invalid scheduled book');
+        date(book.start_date, path);
+        date(book.deadline, path);
+        if ('deadline_override' in book) date(book.deadline_override, path);
+        if ('start_date_override' in book) date(book.start_date_override, path);
+      }
     }
   }
-  const labels = ['Physical books', 'Digital books', 'Audiobooks'];
   const parseSections = (payload, prefix) => {
     if (!Array.isArray(payload.sections)) fail(prefix, 'sections must be a list');
     const seenLabels = new Set(), ids = new Set(), books = new Map();
