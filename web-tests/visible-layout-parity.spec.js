@@ -287,9 +287,16 @@ test('360x732 populated sheets preserve native hierarchy, density and pinned chr
   await page.locator('.books-lane[data-format="Physical books"]').scrollIntoViewIfNeeded();
   // Books has no header, so its content begins at the top of the page.
   await expect(page.locator('.app-header')).toBeHidden();
-  // Today's tiles scroll sideways inside their strip instead of widening the page.
-  await expect(page.locator('#books-today-tiles')).toHaveCSS('overflow-x', 'auto');
-  await expect(page.locator('#books-today-tiles')).toHaveCSS('flex-wrap', 'nowrap');
+  // At this container width, Today's tiles form two columns and then wrap.
+  const tileGrid = page.locator('#books-today-tiles');
+  await expect(tileGrid).toHaveCSS('display', 'grid');
+  const tiles = tileGrid.locator('.books-tile');
+  await expect(tiles).toHaveCount(4);
+  const [first, second, third] = await Promise.all([0, 1, 2].map(index => tiles.nth(index).boundingBox()));
+  expect(second.y).toBe(first.y);
+  expect(second.x).toBeGreaterThanOrEqual(first.x + first.width);
+  expect(third.x).toBe(first.x);
+  expect(third.y).toBeGreaterThanOrEqual(first.y + first.height);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
   await page.screenshot({ path: testInfo.outputPath('books-no-header.png') });
   expect(await page.evaluate(() => localStorage.getItem(bundleKey))).toBe(original);

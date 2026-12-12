@@ -2,21 +2,15 @@ const { test, expect } = require('@playwright/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const { writeFixtureBundle, setFixtureTime } = require('./fixture-bundle');
 
 const title = 'A long imported reading title with <em>literal markup</em> and enough words to expand beyond its spinner';
 
 async function importBooks(page) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'android-select-regression-'));
   try {
-    execFileSync('python', ['-c', `
-import sys
-from datetime import date, timedelta
-from reading_plan import Book, BookSection, SummaryStatsOptions, write_json_bundle
-today = date.today()
-sections = [BookSection('Physical books', [Book(1, sys.argv[2], 1, 100, id='long'), Book(2, 'Short', 1, 100, id='short')], []), BookSection('Digital books', [], []), BookSection('Audiobooks', [], [])]
-write_json_bundle(sys.argv[1], sections, today, today + timedelta(days=30), 'Quarter end', SummaryStatsOptions(True, True, True, True, True))
-`, directory, title]);
+    writeFixtureBundle('long-title', directory);
+    await setFixtureTime(page);
     await page.goto('./');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByLabel('Bundle files').setInputFiles(['plan.json', 'books.json', 'sessions.json', 'manifest.json'].map((name) => path.join(directory, name)));

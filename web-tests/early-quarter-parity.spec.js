@@ -1,23 +1,7 @@
 const { test, expect } = require('@playwright/test');
-const { execFileSync } = require('node:child_process');
+const { earlyQuarter } = require('./fixtures/desktop-oracles.json');
 
-test('early-year quarter dates and day arithmetic agree with Python', async ({ page }) => {
-  const dates = ['0001-01-01', '0001-03-31', '0001-10-01', '0001-12-31',
-    '0099-10-01', '0099-12-31', '0100-01-01', '0100-02-28', '0100-03-01',
-    '0004-02-29', '0400-02-29', '2026-01-01', '2026-10-01', '2026-12-31', '9999-07-01'];
-  const expected = JSON.parse(execFileSync('python', ['-c', `
-import json, sys
-from datetime import date
-from reading_plan import next_quarter_start, period_end_from_start
-out = []
-for value in json.loads(sys.stdin.read()):
-    day = date.fromisoformat(value)
-    start = date(day.year, (day.month - 1) // 3 * 3 + 1, 1)
-    end = period_end_from_start(start)
-    out.append({'start': start.isoformat(), 'next': next_quarter_start(day).isoformat(),
-                'end': end.isoformat(), 'days': (end - start).days + 1})
-print(json.dumps(out))
-`], { input: JSON.stringify(dates) }).toString());
+test('early-year quarter dates and day arithmetic match the desktop reference', async ({ page }) => {
   await page.goto('./');
   const actual = await page.evaluate((dates) => dates.map((day) => {
     const quarter = window.ReadingQuarter;
@@ -25,10 +9,8 @@ print(json.dumps(out))
     const end = quarter.periodEnd(start);
     return { start, next: quarter.nextQuarterStart(day), end,
       days: window.ReadingSchedule.parseDate(end) - window.ReadingSchedule.parseDate(start) + 1 };
-  }), dates);
-  expect(actual).toEqual(expected);
-  expect(actual[0]).toEqual({ start: '0001-01-01', next: '0001-04-01', end: '0001-03-31', days: 90 });
-  expect(actual[5].next).toBe('0100-01-01');
+  }), Object.keys(earlyQuarter));
+  expect(actual).toEqual(Object.values(earlyQuarter));
 });
 
 test('year 9999 keeps valid quarter ends and rejects out-of-range results explicitly', async ({ page }) => {

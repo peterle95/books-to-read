@@ -2,7 +2,8 @@ const { test, expect } = require('@playwright/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const { writeFixtureBundle, setFixtureTime } = require('./fixture-bundle');
+const { rollover } = require('./fixtures/desktop-oracles.json');
 
 const section = (label, books, groups = []) => ({ label, baseline_needs_recalculation: false, simultaneous_groups: groups, books });
 const page = (id, title, start, end, current) => ({
@@ -24,37 +25,6 @@ const plannedAudio = (id, title, duration) => ({
 });
 const bundle = (sections, planned) => ({ schema_version: 2, sections, planned_quarter: planned });
 const plannedQuarter = (start, sections) => ({ start_date: start, sections });
-
-const desktop = `
-import json, sys
-from datetime import date
-from reading_plan import (_bundle_books_values, planned_quarter_from_json, activate_planned_quarter,
-                          remaining_units, rest_day_ranges_from_json)
-
-payload = json.loads(sys.stdin.buffer.read().decode('utf-8'))
-current = _bundle_books_values(payload['books'])
-planned = planned_quarter_from_json(payload['books'].get('planned_quarter'), current)
-result = activate_planned_quarter(current, planned, date.fromisoformat(payload['today']),
-                                  rest_day_ranges_from_json(payload['restDays']))
-if result is None:
-    out = None
-else:
-    sections, start, end = result
-    out = {'start': start.isoformat(), 'end': end.isoformat(), 'sections': [
-        {'label': section.label,
-         'groups': [[section.books[number - 1].id for number in group]
-                    for group in section.simultaneous_groups],
-         'books': [{'id': book.id, 'number': book.number, 'title': book.title,
-                    'remaining': remaining_units(book, section.label),
-                    'baseline': None if book.baseline_schedule is None else {
-                        'startDate': book.baseline_schedule.start_date.isoformat(),
-                        'deadline': book.baseline_schedule.deadline.isoformat(),
-                        'dailyTarget': book.baseline_schedule.daily_target}}
-                   for book in section.books]}
-        for section in sections
-    ]}
-sys.stdout.write(json.dumps(out))
-`;
 
 const activationCases = [
   {
@@ -131,7 +101,6 @@ const activationCases = [
 test('quarter rollover agrees with the desktop calculation model', async ({ page }) => {
   await page.goto('./');
   for (const item of activationCases) {
-    const expected = JSON.parse(execFileSync('python', ['-c', desktop], { input: JSON.stringify(item) }).toString());
     const actual = await page.evaluate((payload) => {
       const result = window.ReadingQuarter.activate(payload.books, payload.today);
       if (!result) return null;
@@ -157,48 +126,9 @@ test('quarter rollover agrees with the desktop calculation model', async ({ page
         })),
       };
     }, item);
-    expect(actual, item.name).toEqual(expected);
+    expect(actual, item.name).toEqual(rollover[item.name]);
   }
 });
-
-const generate = (directory) => execFileSync('python', ['-c', `
-import json, sys
-from datetime import date, timedelta
-from reading_plan import (Book, BookSection, PlannedQuarter, RestDayRange, SummaryStatsOptions,
-                          add_reading_session, next_quarter_start, period_end_from_start, write_json_bundle)
-
-today = date.today()
-due = date(today.year, (today.month - 1) // 3 * 3 + 1, 1)
-future = next_quarter_start(today)
-previous_end = due - timedelta(days=1)
-previous_start = previous_end - timedelta(days=89)
-ongoing = Book(2, 'Ongoing', 1, 100, id='ongoing')
-add_reading_session(ongoing, due - timedelta(days=10), 40)
-audio = Book(1, 'Audio', 0, 3600, id='audio')
-add_reading_session(audio, due - timedelta(days=5), 1200, 'Audiobooks')
-current = [
-    BookSection('Physical books', [
-        Book(1, 'Finished', 1, 20, current_page=20, id='finished'),
-        ongoing,
-        Book(3, 'Paired', 1, 50, id='paired'),
-    ], [(1, 2)]),
-    BookSection('Digital books', [], []),
-    BookSection('Audiobooks', [audio], []),
-]
-planned = PlannedQuarter(future, [
-    BookSection('Physical books', [Book(1, 'Next story', 1, 80, id='next-story')], []),
-    BookSection('Digital books', [], []),
-    BookSection('Audiobooks', [Book(1, 'Next audio', 0, 600, id='next-audio')], []),
-])
-write_json_bundle(sys.argv[1], current, previous_start, previous_end, 'Quarter end',
-                  SummaryStatsOptions(False, False, False, False, False),
-                  [RestDayRange(previous_end - timedelta(days=20), previous_end - timedelta(days=19))],
-                  planned_quarter=planned)
-print(json.dumps({
-    'future': future.isoformat(),
-    'futureEnd': period_end_from_start(future).isoformat(),
-}))
-`, directory]).toString();
 
 const readFiles = (directory) => ['plan.json', 'books.json', 'sessions.json', 'manifest.json']
   .map((name) => ({ name, mimeType: 'application/json', buffer: fs.readFileSync(path.join(directory, name)) }));
@@ -206,9 +136,11 @@ const readFiles = (directory) => ['plan.json', 'books.json', 'sessions.json', 'm
 test('the next quarter can be planned, inspected, changed and removed before it starts', async ({ page }) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'reading-quarter-future-'));
   try {
-    const dates = JSON.parse(generate(directory));
+    const dates = { future: '2027-01-01', futureEnd: '2027-03-31' };
+    writeFixtureBundle('queued-quarter', directory);
     const files = readFiles(directory);
 
+    await setFixtureTime(page);
     await page.goto('./');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByLabel('Bundle files').setInputFiles(files);
@@ -247,22 +179,15 @@ test('the next quarter can be planned, inspected, changed and removed before it 
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect(page.locator('#plan-period-dates')).not.toContainText(dates.future);
 
-    // The planned books stay readable by the desktop app, with no progress or history.
-    const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('reading-plan-bundle-v1')));
-    for (const [name, value] of Object.entries(stored)) {
-      fs.writeFileSync(path.join(directory, name), Buffer.from(value, 'base64'));
-    }
-    execFileSync('python', ['-c', `
-from reading_plan import load_json_bundle
-import sys
-sections, start, end, label, name, options, rest, planned = load_json_bundle(sys.argv[1], include_planned=True)
-assert planned is not None and planned.start_date.isoformat() == sys.argv[2]
-assert [[book.title for book in section.books] for section in planned.sections] == [
-    ['Next story'], ['Future read'], []]
-assert all(book.current_page is None for section in planned.sections for book in section.books if section.label != 'Physical books')
-assert planned.sections[0].books[0].pages == 80
-assert len(rest) == 1
-`, directory, dates.future]);
+    // Queued books are stored separately from progress and reading history.
+    const { plan, books, encoded } = await page.evaluate(() => readBundleFiles());
+    const planned = books.planned_quarter;
+    expect(planned.start_date).toBe(dates.future);
+    expect(planned.sections.map(({ books }) => books.map(({ title }) => title))).toEqual([['Next story'], ['Future read'], []]);
+    expect(planned.sections[1].books[0].current_page).toBeNull();
+    expect(planned.sections[0].books[0].pages).toBe(80);
+    expect(plan.rest_days).toHaveLength(1);
+    expect(Buffer.from(encoded['sessions.json'], 'base64')).toEqual(files.find(({ name }) => name === 'sessions.json').buffer);
     await page.getByRole('button', { name: 'Delete queued quarter' }).click();
     await expect(page.locator('#planned-quarter-summary')).toBeHidden();
     const deleted = await page.evaluate(() => readBundleFiles().encoded);

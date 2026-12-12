@@ -5,37 +5,8 @@ const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
-
-const desktop = `
-import json, sys
-from datetime import date
-from reading_plan import (_bundle_books_values, calculate_baseline_schedules, effective_remaining_start_date,
-                          available_reading_days_count, remaining_units, rest_day_ranges_from_json)
-
-payload = json.loads(sys.stdin.buffer.read().decode('utf-8'))
-start = date.fromisoformat(payload['start'])
-end = date.fromisoformat(payload['end'])
-today = date.fromisoformat(payload['today'])
-rest = rest_day_ranges_from_json(payload['restDays'])
-sections = _bundle_books_values(payload['books'])
-calculate_baseline_schedules(sections, start, end, rest)
-out = {}
-for section in sections:
-    for book in section.books:
-        baseline = book.baseline_schedule
-        if baseline is None:
-            continue
-        pace_start = effective_remaining_start_date(baseline.start_date, baseline.deadline, today, rest)
-        days = available_reading_days_count(pace_start, baseline.deadline, rest)
-        out[book.id] = {
-            'startDate': baseline.start_date.isoformat(),
-            'deadline': baseline.deadline.isoformat(),
-            'dailyTarget': baseline.daily_target,
-            'required': remaining_units(book, section.label) / days if days else 0.0,
-        }
-sys.stdout.write(json.dumps(out))
-`;
+const { writeFixtureBundle } = require('./fixture-bundle');
+const { schedules, scheduleDates, deadlineOverrides } = require('./fixtures/desktop-oracles.json');
 
 const section = (label, books, groups = []) => ({ label, baseline_needs_recalculation: false, simultaneous_groups: groups, books });
 const book = (id, title, startPage, endPage, currentPage) => ({
@@ -118,7 +89,6 @@ const cases = [
 test('web scheduling agrees with the desktop calculation model', async ({ page }) => {
   await page.goto('./');
   for (const item of cases) {
-    const expected = JSON.parse(execFileSync('python', ['-c', desktop], { input: JSON.stringify(item) }).toString());
     const actual = await page.evaluate((payload) => {
       const api = window.ReadingSchedule;
       const sections = api.sectionsFromBooksFile(payload.books);
@@ -126,31 +96,17 @@ test('web scheduling agrees with the desktop calculation model', async ({ page }
       const pace = api.requiredPace(sections, baselines, payload.today, payload.restDays);
       return Object.fromEntries(Object.entries(baselines).map(([id, value]) => [id, { ...value, required: pace[id] }]));
     }, item);
-    expect(actual, item.name).toEqual(expected);
+    expect(actual, item.name).toEqual(schedules[item.name]);
   }
 });
 
-test('schedule date domain and UTC day numbers agree with Python for early and boundary years', async ({ page }) => {
+test('schedule date domain and UTC day numbers match the desktop reference for early and boundary years', async ({ page }) => {
   await page.goto('./');
-  const dates = ['0001-01-01', '0004-02-29', '0096-02-29', '0099-12-31', '0100-03-01', '9999-12-31', '0000-02-29', '0100-02-29'];
-  const expected = JSON.parse(execFileSync('python', ['-c', `
-import json, sys
-from datetime import date
-from reading_plan import parse_date
-out = []
-for value in json.loads(sys.stdin.read()):
-    try:
-        parsed = parse_date(value)
-        out.append({'iso': parsed.isoformat(), 'day': (parsed - date(1970, 1, 1)).days})
-    except ValueError:
-        out.append(None)
-print(json.dumps(out))
-`], { input: JSON.stringify(dates) }).toString());
   const actual = await page.evaluate((dates) => dates.map((value) => {
     try { const day = ReadingSchedule.parseDate(value); return { iso: ReadingSchedule.iso(day), day }; }
     catch { return null; }
-  }), dates);
-  expect(actual).toEqual(expected);
+  }), Object.keys(scheduleDates));
+  expect(actual).toEqual(Object.values(scheduleDates));
   expect(await page.evaluate(() => ReadingSchedule.availableReadingDays('0099-12-31', '0100-01-01', [])))
     .toEqual(['0099-12-31', '0100-01-01']);
 });
@@ -159,16 +115,7 @@ test('imported baselines stay intact until a rest-day edit recalculates them', a
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'reading-schedule-'));
   const names = ['plan.json', 'books.json', 'sessions.json', 'manifest.json'];
   try {
-    execFileSync('python', ['-c', `
-from datetime import date
-from reading_plan import Book, BookSection, SummaryStatsOptions, write_json_bundle
-import sys
-write_json_bundle(sys.argv[1], [
-    BookSection('Physical books', [Book(1, 'First', 1, 20, id='first'), Book(2, 'Second', 1, 20, id='second')], []),
-    BookSection('Digital books', [], []),
-    BookSection('Audiobooks', [Book(1, 'Audio', 0, 3600, id='audio')], []),
-], date(2026, 1, 1), date(2026, 3, 31), 'Quarter end', SummaryStatsOptions(False, False, False, False, False))
-`, directory]);
+    writeFixtureBundle('schedule-baselines', directory);
     const files = names.map((name) => ({ name, mimeType: 'application/json', buffer: fs.readFileSync(path.join(directory, name)) }));
     const row = (title) => page.locator('#schedule-rows tr').filter({ has: page.getByRole('cell', { name: title, exact: true }) });
 
@@ -292,51 +239,9 @@ const overrideCases = [
   },
 ];
 
-const desktopOverrides = `
-import json, sys
-from datetime import date
-from reading_plan import (_bundle_books_values, build_section_plan, _store_baseline_schedules, total_units,
-                          apply_deadline_override, effective_remaining_start_date,
-                          available_reading_days_count, remaining_units, rest_day_ranges_from_json)
-
-payload = json.loads(sys.stdin.buffer.read().decode('utf-8'))
-start = date.fromisoformat(payload['start'])
-end = date.fromisoformat(payload['end'])
-today = date.fromisoformat(payload['today'])
-rest = rest_day_ranges_from_json(payload['restDays'])
-sections = _bundle_books_values(payload['books'])
-for section in sections:
-    _store_baseline_schedules(
-        section,
-        build_section_plan(section, start, end).deadlines,
-        lambda book, label=section.label: total_units(book, label),
-        rest,
-    )
-for section in sections:
-    for book in section.books:
-        if book.deadline_override is not None:
-            apply_deadline_override(section, book, book.deadline_override, end, today, rest)
-out = {}
-for section in sections:
-    for book in section.books:
-        baseline = book.baseline_schedule
-        if baseline is None:
-            continue
-        pace_start = effective_remaining_start_date(baseline.start_date, baseline.deadline, today, rest)
-        days = available_reading_days_count(pace_start, baseline.deadline, rest)
-        out[book.id] = {
-            'startDate': baseline.start_date.isoformat(),
-            'deadline': baseline.deadline.isoformat(),
-            'dailyTarget': baseline.daily_target,
-            'required': remaining_units(book, section.label) / days if days else 0.0,
-        }
-sys.stdout.write(json.dumps(out))
-`;
-
 test('groups and deadline overrides agree with the desktop calculation model', async ({ page }) => {
   await page.goto('./');
   for (const item of overrideCases) {
-    const expected = JSON.parse(execFileSync('python', ['-c', desktopOverrides], { input: JSON.stringify(item) }).toString());
     const actual = await page.evaluate((payload) => {
       const api = window.ReadingSchedule;
       const state = api.stateFromBundle({ start_date: payload.start, end_date: payload.end, rest_days: payload.restDays }, payload.books);
@@ -346,7 +251,7 @@ test('groups and deadline overrides agree with the desktop calculation model', a
       const pace = api.requiredPace(sections, baselines, payload.today, payload.restDays);
       return Object.fromEntries(Object.entries(baselines).map(([id, value]) => [id, { ...value, required: pace[id] }]));
     }, item);
-    expect(actual, item.name).toEqual(expected);
+    expect(actual, item.name).toEqual(deadlineOverrides[item.name]);
   }
 });
 
@@ -354,16 +259,7 @@ test('groups and deadline overrides can be planned, cleared and persist', async 
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'reading-overrides-'));
   const names = ['plan.json', 'books.json', 'sessions.json', 'manifest.json'];
   try {
-    execFileSync('python', ['-c', `
-from datetime import date
-from reading_plan import Book, BookSection, SummaryStatsOptions, write_json_bundle
-import sys
-write_json_bundle(sys.argv[1], [
-    BookSection('Physical books', [Book(1, 'First', 1, 20, id='first'), Book(2, 'Second', 1, 30, id='second'), Book(3, 'Third', 1, 20, id='third')], []),
-    BookSection('Digital books', [], []),
-    BookSection('Audiobooks', [], []),
-], date(2030, 1, 1), date(2030, 3, 31), 'Quarter end', SummaryStatsOptions(False, False, False, False, False))
-`, directory]);
+    writeFixtureBundle('schedule-overrides', directory);
     const files = names.map((name) => ({ name, mimeType: 'application/json', buffer: fs.readFileSync(path.join(directory, name)) }));
     const row = (title) => page.locator('#schedule-rows tr').filter({ has: page.getByRole('cell', { name: title, exact: true }) });
     const selectFirst = async () => {

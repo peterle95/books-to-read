@@ -20,7 +20,7 @@ window.compareReadingSessions = (a, b, aPosition, bPosition) => {
   return window.ReadingSchedule.parseDate(a.date) - window.ReadingSchedule.parseDate(b.date)
     || aPosition - bPosition || (left < right ? -1 : left > right ? 1 : 0);
 };
-window.recalculateReadingHistory = (book, sessions, label, sort = true) => {
+function readingSessionChain(book, sessions, label) {
   const audio = label.trim() === 'Audiobooks';
   const start = Number(audio ? book.start_time_seconds ?? 0 : book.start_page ?? 1);
   const end = Number(audio ? book.end_time_seconds ?? book.duration_seconds : book.end_page ?? book.pages);
@@ -35,9 +35,22 @@ window.recalculateReadingHistory = (book, sessions, label, sort = true) => {
     if (!session.deleted) previousPosition = Math.max(previousPosition, Number(current));
   }
   const ordered = [...sessions].sort((a, b) => window.compareReadingSessions(a, b, positions.get(a), positions.get(b)));
+  const deleted = new Set(sessions.filter((session) => session.deleted === true).map((session) => session.id.trim()));
+  return { audio, start, end, currentKey, amountKey, ordered, positions, deleted };
+}
+window.visibleReadingSessions = (book, sessions, label) => {
+  const { ordered, positions, deleted } = readingSessionChain(book, sessions, label);
+  return ordered.flatMap((session) => {
+    const id = session.id.trim();
+    if (deleted.has(id)) return [];
+    deleted.add(id); // Ignore duplicate legacy copies of the same session.
+    return [{ session, position: positions.get(session) }];
+  });
+};
+window.recalculateReadingHistory = (book, sessions, label, sort = true) => {
+  const { audio, start, end, currentKey, amountKey, ordered, positions, deleted } = readingSessionChain(book, sessions, label);
   let previous = start - (audio ? 0 : 1), changed = ordered.some((session, index) => session !== sessions[index]);
   const seen = new Map();
-  const deleted = new Set(sessions.filter((session) => session.deleted === true).map((session) => session.id.trim()));
   for (const session of ordered) {
     if (deleted.has(session.id.trim())) continue;
     const current = positions.get(session);

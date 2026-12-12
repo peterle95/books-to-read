@@ -2,21 +2,13 @@ const { test, expect } = require('@playwright/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const { writeFixtureBundle, setFixtureTime } = require('./fixture-bundle');
 
 test('session targets and completion track recorded, corrected and deleted progress in both formats', async ({ page }) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'reading-session-parity-'));
   try {
-    execFileSync('python', ['-c', `
-import sys
-from datetime import date, timedelta
-from reading_plan import Book, BookSection, SummaryStatsOptions, write_json_bundle
-today = date.today()
-books = [BookSection('Physical books', [Book(1, 'Paper', 1, 8, id='paper')], []),
-         BookSection('Digital books', [], []),
-         BookSection('Audiobooks', [Book(1, 'Audio', 10, 18, id='audio')], [])]
-write_json_bundle(sys.argv[1], books, today, today + timedelta(days=3), 'Quarter end', SummaryStatsOptions(True, True, True, True, True))
-`, directory]);
+    writeFixtureBundle('session-targets', directory);
+    await setFixtureTime(page);
     await page.goto('./');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByLabel('Bundle files').setInputFiles(['plan.json', 'books.json', 'sessions.json', 'manifest.json'].map((name) => path.join(directory, name)));

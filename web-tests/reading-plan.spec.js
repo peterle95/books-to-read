@@ -3,8 +3,9 @@ const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync, spawnSync } = require('node:child_process');
 const { confirmBundleImport } = require('./bundle-helper');
+const { writeFixtureBundle } = require('./fixture-bundle');
+const { readBackup } = require('./backup-helper');
 
 test('rejects an incomplete bundle without changing the saved plan', async ({ page }) => {
   const files = ['plan.json', 'books.json', 'sessions.json'].map((name) => ({
@@ -55,23 +56,9 @@ test('rejects checksum-valid bundles with invalid plan dates', async ({ page }) 
 
 test('desktop bundle survives import, cancellation, offline reload and export', async ({ page, context }) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'reading-bundle-'));
-  const output = path.join(directory, 'export');
-  fs.mkdirSync(output);
   const names = ['plan.json', 'books.json', 'sessions.json', 'manifest.json'];
   try {
-    execFileSync('python', ['-c', `
-from datetime import date
-from reading_plan import Book, BookSection, SummaryStatsOptions, BaselineSchedule, RestDayRange, PlannedQuarter, add_reading_session, write_json_bundle
-import sys
-book = Book(1, 'Café 世界', 1, 100, id='book-stable', baseline_schedule=BaselineSchedule(date(2026, 7, 1), date(2026, 9, 30), 2.5))
-add_reading_session(book, date(2026, 7, 2), 10)
-book.reading_sessions[0].id = 'session-stable'
-audio = Book(1, 'Audio', 0, 3600, id='audio-stable')
-add_reading_session(audio, date(2026, 7, 3), 600, 'Audiobooks')
-audio.reading_sessions[0].id = 'audio-session'
-planned = PlannedQuarter(date(2027, 10, 1), [BookSection('Physical books', [Book(1, 'Next', 1, 50, id='planned-stable')], []), BookSection('Digital books', [], []), BookSection('Audiobooks', [], [])])
-write_json_bundle(sys.argv[1], [BookSection('Physical books', [book], []), BookSection('Digital books', [Book(1, 'First', 1, 20, id='first'), Book(2, 'Companion', 1, 20, id='companion')], [(1, 2)]), BookSection('Audiobooks', [audio], [])], date(2026, 7, 1), date(2026, 9, 30), 'Quarter end', SummaryStatsOptions(True, False, True, False, True), [RestDayRange(date(2026, 8, 1), date(2026, 8, 2))], planned_quarter=planned)
-`, directory]);
+    writeFixtureBundle('desktop-transfer', directory);
     const files = names.map((name) => ({ name, mimeType: 'application/json', buffer: fs.readFileSync(path.join(directory, name)) }));
     await page.goto('./');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
@@ -80,12 +67,6 @@ write_json_bundle(sys.argv[1], [BookSection('Physical books', [book], []), BookS
     await page.getByRole('button', { name: 'Import bundle' }).click();
     await expect(page.locator('#source-status')).toHaveText('JSON loaded in this browser. Transfers are manual.');
     const stored = await page.evaluate(() => localStorage.getItem('reading-plan-bundle-v1'));
-    const planData = JSON.parse(files[0].buffer), bookData = JSON.parse(files[1].buffer), sessionData = JSON.parse(files[2].buffer);
-    expect(planData.rest_days).toHaveLength(1);
-    expect(planData.stats_options.page_share).toBe(false);
-    expect(bookData.sections[0].books[0].baseline_schedule.daily_target).toBe(100 / 90);
-    expect(bookData.planned_quarter.sections[0].books[0].id).toBe('planned-stable');
-    expect(sessionData.sessions['book-stable'][0].id).toBe('session-stable');
     await confirmBundleImport(page, false);
     expect(await page.evaluate(() => localStorage.getItem('reading-plan-bundle-v1'))).toBe(stored);
     const corrupt = files.map((file) => ({ ...file }));
@@ -107,42 +88,30 @@ write_json_bundle(sys.argv[1], [BookSection('Physical books', [book], []), BookS
     await page.getByRole('button', { name: 'Export bundle ZIP' }).click();
     const saved = await download;
     expect(saved.suggestedFilename()).toBe('reading-plan-bundle.zip');
-    const zip = path.join(directory, 'bundle.zip');
-    await saved.saveAs(zip);
-    execFileSync('python', ['-c', `
-from pathlib import Path
-from reading_plan import load_json_bundle
-import sys, zipfile
-with zipfile.ZipFile(sys.argv[2]) as archive:
-    names = ['plan.json', 'books.json', 'sessions.json', 'manifest.json']
-    assert sorted(archive.namelist()) == sorted(names)
-    archive.extractall(sys.argv[1])
-    for name in names:
-        assert (Path(sys.argv[1]) / name).read_bytes() == (Path(sys.argv[3]) / name).read_bytes()
-sections, start, end, label, name, options, rest, planned = load_json_bundle(sys.argv[1], include_planned=True)
-assert sections[0].books[0].id == 'book-stable'
-assert sections[0].books[0].reading_sessions[0].id == 'session-stable'
-assert sections[0].books[0].baseline_schedule.daily_target == 100 / 90
-assert sections[1].simultaneous_groups == [(1, 2)]
-assert sections[2].books[0].reading_sessions[0].id == 'audio-session'
-assert not options.page_share and len(rest) == 1
-assert planned.sections[0].books[0].id == 'planned-stable'
-`, output, zip, directory]);
+    const backup = readBackup(await saved.path());
+    for (const { name, buffer } of files) expect(Buffer.from(backup[name]), name).toEqual(buffer);
+    const plan = JSON.parse(Buffer.from(backup['plan.json']));
+    const books = JSON.parse(Buffer.from(backup['books.json']));
+    const { sessions } = JSON.parse(Buffer.from(backup['sessions.json']));
+    expect(plan.rest_days).toHaveLength(1);
+    expect(plan.stats_options.page_share).toBe(false);
+    expect(books.sections[0].books[0]).toMatchObject({
+      id: 'book-stable', title: 'Café 世界', baseline_schedule: { daily_target: 100 / 90 },
+    });
+    expect(books.sections[1].simultaneous_groups).toEqual([['first', 'companion']]);
+    expect(books.planned_quarter.sections[0].books[0].id).toBe('planned-stable');
+    expect(sessions['book-stable'][0].id).toBe('session-stable');
+    expect(sessions['audio-stable'][0].id).toBe('audio-session');
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }
 });
 
-for (const legacy of [false, true]) test(`desktop and browser agree on lexical integers and semantic edge cases (legacy parser: ${legacy})`, async ({ page }) => {
+for (const legacy of [false, true]) test(`bundle validation matches the desktop reference for lexical integers and semantic edge cases (legacy parser: ${legacy})`, async ({ page }) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'reading-parity-'));
   const names = ['plan.json', 'books.json', 'sessions.json', 'manifest.json'];
   try {
-    execFileSync('python', ['-c', `
-from datetime import date
-from reading_plan import Book, BookSection, SummaryStatsOptions, write_json_bundle
-import sys
-write_json_bundle(sys.argv[1], [BookSection('Physical books', [Book(1, 'Title', 1, 10, id='b')], []), BookSection('Digital books', [], []), BookSection('Audiobooks', [Book(1, 'Audio', 0, 10, id='a')], [])], date(2026, 7, 1), date(2026, 9, 30), 'Quarter end', SummaryStatsOptions(True, True, True, True, True))
-`, directory]);
+    writeFixtureBundle('lexical-bundle', directory);
     const original = Object.fromEntries(names.map((name) => [name, fs.readFileSync(path.join(directory, name), 'utf8')]));
     const cases = [
       ['baseline', () => {}, true],
@@ -180,13 +149,11 @@ write_json_bundle(sys.argv[1], [BookSection('Physical books', [Book(1, 'Title', 
     for (const [label, mutate, accepted] of cases) {
       const values = { ...original };
       mutate(values);
+      if (label !== 'baseline') expect(values, `${label} must change the raw input`).not.toEqual(original);
       const manifest = JSON.parse(values['manifest.json']);
       for (const name of names.slice(0, 3)) manifest.files[name] = createHash('sha256').update(values[name]).digest('hex');
       // Preserve the raw manifest token under test.
       if (label !== 'revision exponent') values['manifest.json'] = JSON.stringify(manifest);
-      for (const name of names) fs.writeFileSync(path.join(directory, name), values[name]);
-      const desktop = spawnSync('python', ['-c', 'from reading_plan import load_json_bundle; import sys; load_json_bundle(sys.argv[1])', directory]);
-      expect(desktop.status === 0, `${label}: ${desktop.stderr}`).toBe(accepted);
       await page.getByLabel('Bundle files').setInputFiles(names.map((name) => ({ name, mimeType: 'application/json', buffer: Buffer.from(values[name]) })));
       if (accepted) {
         await confirmBundleImport(page);

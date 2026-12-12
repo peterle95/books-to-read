@@ -2,7 +2,7 @@ const { test, expect } = require('@playwright/test');
 const { createHash, randomUUID } = require('node:crypto');
 const { addBook, arrange, openBook, saveDetail, settle } = require('./books-helper');
 const { confirmBundleImport } = require('./bundle-helper');
-const { execFileSync } = require('node:child_process');
+const { extractBackup } = require('./backup-helper');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const root = 'https://reader-test.supabase.co';
@@ -364,7 +364,7 @@ async function exportFiles(page, info) {
   const saved = page.waitForEvent('download'); await button(page,'Export bundle ZIP').click();
   const archive = info.outputPath('sync-backup.zip'), folder = info.outputPath('extracted');
   await (await saved).saveAs(archive);
-  execFileSync('python',['-c','import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])',archive,folder]);
+  extractBackup(archive, folder);
   return folder;
 }
 async function restoreFiles(page, folder) {
@@ -382,13 +382,10 @@ test('quota failure, reload and signed-out ZIP restore retain unsynced reading',
     await pc.getByText('Connection and recovery', { exact: true }).click();
     await button(pc,'Sign out on this device').click();
     const folder = await exportFiles(pc,info);
-    execFileSync('python',['-c', `
-import sys
-from pathlib import Path
-from reading_plan import load_json_bundle
-book = load_json_bundle(Path(sys.argv[1]))[0][0].books[0]
-assert book.current_page == 45 and book.reading_sessions[0].pages_read == 45
-`,folder]);
+    const book = JSON.parse(readFileSync(path.join(folder, 'books.json'))).sections[0].books[0];
+    const { sessions } = JSON.parse(readFileSync(path.join(folder, 'sessions.json')));
+    expect(book.current_page).toBe(45);
+    expect(sessions[book.id][0].pages_read).toBe(45);
     await pc.context().setOffline(true);
     await restoreFiles(pc,folder);
     delete cloud.beforeSave;

@@ -2,20 +2,14 @@ const { test, expect } = require('@playwright/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const { writeFixtureBundle } = require('./fixture-bundle');
 const { createHash } = require('node:crypto');
 const { arrange } = require('./books-helper');
 
 let directory;
 test.beforeAll(() => {
   directory = fs.mkdtempSync(path.join(os.tmpdir(), 'group-picker-legacy-'));
-  execFileSync('python', ['-c', `
-import sys
-from datetime import date
-from reading_plan import Book, BookSection, SummaryStatsOptions, write_json_bundle
-sections = [BookSection('Physical books', [Book(i+1, title, 1, 100, id=title.lower()) for i,title in enumerate('ABCD')], []), BookSection('Digital books', [], []), BookSection('Audiobooks', [], [])]
-write_json_bundle(sys.argv[1], sections, date(2030,1,1), date(2030,3,31), 'Quarter end', SummaryStatsOptions(False,False,False,False,False))
-`, directory]);
+  writeFixtureBundle('ungrouped-books', directory);
 });
 test.afterAll(() => fs.rmSync(directory, { recursive: true, force: true }));
 test.beforeEach(async ({ page }) => {
