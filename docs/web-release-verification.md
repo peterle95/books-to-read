@@ -1,7 +1,9 @@
 # Web switch verification — issue #44
 
-Status: **not approved for switching yet**. Automated Chromium checks are not
-actual Android/desktop device evidence. The native Android app has since been removed from the repository; Android references below are historical.
+**Historical record.** The status, release gates, and transfer instructions below
+describe the earlier comparison with the native Android and Python desktop apps.
+The [PWA](../web/README.md) is now the only supported app; this record does not
+establish that the outstanding device checks were completed.
 
 The deployment workflow runs the full Chromium suite on Windows before deploying
 from Ubuntu. The measured visual tests pass on Windows but fail on Ubuntu with
