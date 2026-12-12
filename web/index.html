@@ -210,6 +210,7 @@
         <dialog id="create-plan-dialog" aria-labelledby="create-plan-heading">
         <form id="create-plan-form">
           <h2 id="create-plan-heading">New plan</h2>
+          <p id="new-plan-archive-note" hidden>The published plan will be saved in Past reading plans.</p>
           <label for="create-plan-start">Start date</label><input id="create-plan-start" type="text" data-date-mode="text" required>
           <label for="create-plan-finish">Finish date</label><input id="create-plan-finish" type="text" data-date-mode="text" required>
           <h3>Books</h3>
@@ -222,6 +223,12 @@
         </dialog>
         <p id="new-plan-status" role="status" aria-live="polite"></p>
         <p id="quarter-status" data-testid="quarter-status" role="status" aria-live="polite"></p>
+        <details id="saved-plans" hidden>
+          <summary>Past reading plans</summary>
+          <p id="saved-plans-status" role="status"></p>
+          <ol id="saved-plans-list"></ol>
+          <article id="saved-plan-detail"></article>
+        </details>
       </div>
     <dialog id="rest-days-dialog" aria-labelledby="rest-days-heading">
       <h2 id="rest-days-heading">Rest days</h2>
@@ -325,8 +332,8 @@
       <div id="sync-actions"></div>
     </section>
     <section aria-labelledby="bundle-heading">
-      <h2 id="bundle-heading">Transfer desktop bundle</h2>
-      <p>Manual transfer is the browser exception: select all four JSON files (plan.json, books.json, sessions.json and manifest.json) to validate and replace the stored bundle. ZIP import is not supported here; extract the four files first. Importing a bundle replaces the reading schedule saved for the previous bundle. Export a ZIP to transfer the bundle back to desktop. Keep only one active editor, including browser tabs.</p>
+      <h2 id="bundle-heading">Back up or restore a plan</h2>
+      <p>Export a ZIP to keep a backup outside this browser. To restore, extract the ZIP first and select all four JSON files (plan.json, books.json, sessions.json and manifest.json). Importing replaces the stored bundle and its reading schedule. Sign out first if you want to restore without syncing. Keep only one active editor, including browser tabs.</p>
       <form id="bundle-form">
         <label for="bundle-files">Bundle files</label>
         <input id="bundle-files" type="file" accept=".json,application/json" multiple required>
@@ -348,7 +355,7 @@
       <button id="csv-export" type="button" hidden>Export CSV plan</button>
       <p id="csv-status" data-testid="csv-status" role="status"></p>
     </section>
-    <p class="note">Your plan stays in this browser. It does not sync with the desktop or Android app. Clearing browser data can delete it.</p>
+    <p class="note">Automatic sync links installed PWAs only. Keep a ZIP backup before clearing browser data.</p>
     </div>
   </main>
   <nav class="tab-bar" aria-label="Main navigation">

@@ -1,0 +1,28 @@
+# Reading plan history: isolated verification
+
+This is the test rollout for [#96](https://github.com/peterle95/books-to-read/issues/96), not a cutover. Do not copy real data into tests, run the migration on production, or use production connection settings.
+
+## Run the synthetic checks
+
+Use Node and Chromium. Install PGlite into a scratch directory, not into the app's dependencies. For example, from the repository root in PowerShell:
+
+```powershell
+npm.cmd ci
+npx.cmd playwright install chromium
+$scratch = Join-Path $PWD '.local-sql-runner'
+npm.cmd install --prefix $scratch --no-save --package-lock=false @electric-sql/pglite@0.3.15
+$env:NODE_PATH = Join-Path $scratch 'node_modules'
+node supabase/test-plan-history.cjs
+npm.cmd run test:web -- web-tests/plan-history.spec.js
+```
+
+The SQL check uses fresh in-memory PostgreSQL instances with synthetic `anon`, `authenticated`, and `auth.uid()` plumbing, both with and without a published snapshot. It uses no database URL. The browser check intercepts synthetic RPC requests. Neither check exercises hosted Supabase Auth or the PostgREST Data API.
+
+## Optional hosted verification in a disposable Supabase test project
+
+1. Follow [the initial sync setup](pwa-sync.md#set-up-the-intended-free-project) in the **test project only**. Publish a distinguishable synthetic plan with the existing PWA first. Then run [`reading-plan-history.sql`](../supabase/reading-plan-history.sql) once in that project's SQL editor. Keep `reading_sync` out of the Data API's exposed schemas.
+2. Start a test origin with `npm run dev`. Open `http://127.0.0.1:4173/books-to-read/?test-plan-history=1` in a fresh browser profile. Configure only the disposable project and its synthetic owner. Preview and adopt the published plan; verify it is unchanged and **Past reading plans** is empty.
+3. While synced, choose **New plan**, add a distinct book, and create it. The previous published snapshot should be in **Past reading plans**. Open it and verify its dates, books, and any synthetic reading entries. Leave the archive and confirm the new plan is still current.
+4. With only synthetic accounts, verify the owner can call `list_saved_reading_plans` and `read_saved_reading_plan`, and that neither the signed-out client nor the second signed-in account can call either read or `start_reading_plan` successfully. The private tables must not be reachable through the Data API.
+
+The existing snapshot's `lineage` is its reading plan ID, independent of the sync revision. The migration enrolls that existing snapshot as current without rewriting it or creating fictional past plans. A replacement moves the previous snapshot into the private archive in the same transaction as the compare-and-swap. Ordinary edits keep the same ID. The loopback PWA opens saved plans read-only and requires a synced connection for rollover; it does not install a new plan locally on a stale or unconfirmed write. The ordinary PWA and unmigrated backend still use the legacy path.
