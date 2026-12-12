@@ -1,6 +1,6 @@
 # Reading plan history: isolated verification
 
-This is the test rollout for [#96](https://github.com/peterle95/books-to-read/issues/96), not a cutover. Do not copy real data into tests, run the migration on production, or use production connection settings.
+This is the test rollout for [#96](https://github.com/peterle95/books-to-read/issues/96) and [#97](https://github.com/peterle95/books-to-read/issues/97), not a cutover. Do not copy real data into tests, run the migration on production, or use production connection settings.
 
 ## Run the synthetic checks
 
@@ -26,3 +26,5 @@ The SQL check uses fresh in-memory PostgreSQL instances with synthetic `anon`, `
 4. With only synthetic accounts, verify the owner can call `list_saved_reading_plans` and `read_saved_reading_plan`, and that neither the signed-out client nor the second signed-in account can call either read or `start_reading_plan` successfully. The private tables must not be reachable through the Data API.
 
 The existing snapshot's `lineage` is its reading plan ID, independent of the sync revision. The migration enrolls that existing snapshot as current without rewriting it or creating fictional past plans. A replacement moves the previous snapshot into the private archive in the same transaction as the compare-and-swap. Ordinary edits keep the same ID. The loopback PWA opens saved plans read-only and requires a synced connection for rollover; it does not install a new plan locally on a stale or unconfirmed write. The ordinary PWA and unmigrated backend still use the legacy path.
+
+On the loopback test page, open **Current plan schedule revisions**. A previously saved baseline without revision data appears as **Surviving baseline (date unknown)**, without changing the saved plan. A new plan gets a dated initial schedule. Add a rest day or change a book's deadline and open both entries to compare dates, rest days and targets. Logging a session or reopening the next day should not add an entry. After rollover, the same entries appear under **Schedule revisions** in the saved plan. Revision data is part of the checksummed `plan.json`, so it travels with the plan through sync, archival and bundle export; #97 needs no additional SQL.

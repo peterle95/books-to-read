@@ -91,7 +91,8 @@ const editorAction = async (change, status = editorStatus) => {
       .map((section) => section.label);
     if (changedLabels.length) current.books = withPlanBaselines(current.books, current.plan, changedLabels);
     await writeBundleFiles({ ...(legacy ? { 'plan.json': current.plan } : {}), 'books.json': current.books,
-      ...(JSON.stringify(current.sessions) !== originalSessions ? { 'sessions.json': current.sessions } : {}) });
+      ...(JSON.stringify(current.sessions) !== originalSessions ? { 'sessions.json': current.sessions } : {}) },
+      false, undefined, changedLabels.length ? 'baseline' : null);
     if (legacy) localStorage.removeItem(scheduleKey);
     scheduleState = null;
   } catch (error) {
