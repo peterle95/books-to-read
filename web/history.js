@@ -118,8 +118,8 @@ window.forecastReadingSessions = bundle => {
   const retained = window.ReadingPlanHistory?.retainedSessions?.(bundle.lineage);
   if (!bundle.lineage || !retained) return null;
   const rows = window.overlayReadingSessionRows(new Map(retained.map(row => [row.id, row])), bundle);
-  const positions = new Map();
-  return [...rows.values()].filter(row => !row.deleted).sort((a, b) =>
+  const positions = new Map(), erased = window.erasedReadingBooks({ erased_books: bundle.erased });
+  return [...rows.values()].filter(row => !row.deleted && !Object.hasOwn(erased, row.book_id)).sort((a, b) =>
     window.compareReadingSessions(a, b, a.position, b.position)).map(row => {
     const key = JSON.stringify([row.plan_id, row.book_id, row.format, row.start_position]);
     const before = positions.get(key) ?? row.start_position;
@@ -128,4 +128,51 @@ window.forecastReadingSessions = bundle => {
     return row.format === 'Audiobooks' ? { ...row, current_time_seconds: row.position, time_listened_seconds: amount }
       : { ...row, current_page: row.position, pages_read: amount };
   });
+};
+
+// Erased books keep only an ID and date: on this device and in each bundle
+// that mentions them, so stale sync copies and older backups lose their data.
+const erasedBooksKey = 'reading-plan-erased-books-v1';
+window.erasedReadingBooks = (file) => {
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(erasedBooksKey)) || {}; } catch { /* Bundle markers still apply. */ }
+  return { ...saved, ...file?.erased_books };
+};
+window.rememberErasedReadingBooks = (markers) => {
+  localStorage.setItem(erasedBooksKey, JSON.stringify({ ...window.erasedReadingBooks(), ...markers }));
+};
+// Clears sessions and progress but keeps the book, its range and deadlines.
+window.eraseReadingBooks = (books, file, markers = window.erasedReadingBooks(file)) => {
+  let changed = false;
+  const mark = id => {
+    if (file.erased_books?.[id]) return;
+    file.erased_books = { ...file.erased_books, [id]: markers[id] };
+    changed = true;
+  };
+  for (const section of books.sections) for (const book of section.books || []) {
+    const id = book.id.trim();
+    if (!Object.hasOwn(markers, id)) continue;
+    mark(id);
+    const key = Object.hasOwn(file.sessions, book.id) ? book.id : id;
+    if (file.sessions[key]?.length) { file.sessions[key] = []; changed = true; }
+    const audio = section.label.trim() === 'Audiobooks';
+    const [currentKey, amountKey] = audio ? ['current_time_seconds', 'time_listened_seconds'] : ['current_page', 'pages_read'];
+    if (book[currentKey] != null || book[amountKey] || book.carry_position != null || book.target_completed_date
+      || (audio && book.remaining_time_seconds != null)) {
+      book[currentKey] = null;
+      book[amountKey] = 0;
+      if (audio) book.remaining_time_seconds = null;
+      if (book.target_completed_date) book.target_completed_date = null;
+      delete book.carry_position;
+      changed = true;
+    }
+  }
+  for (const [id, row] of Object.entries(file.retained || {})) {
+    if (!Object.hasOwn(markers, row.book_id)) continue;
+    mark(row.book_id);
+    if (row.deleted && !row.position && !row.start_position && row.date === markers[row.book_id]) continue;
+    file.retained[id] = { id, book_id: row.book_id, format: row.format, date: markers[row.book_id], position: 0, start_position: 0, deleted: true };
+    changed = true;
+  }
+  return changed;
 };

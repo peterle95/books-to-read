@@ -168,7 +168,8 @@ async function validateBundleBytes(buffers) {
 
 async function repairBundleHistory(parsed, buffers) {
   const manifest = parsed['manifest.json'];
-  let repaired = false;
+  const erased = window.eraseReadingBooks(parsed['books.json'], parsed['sessions.json']);
+  let repaired = erased;
   for (const section of parsed['books.json'].sections) {
     for (const book of section.books || []) {
       repaired = window.recalculateReadingHistory(book, parsed['sessions.json'].sessions[book.id.trim()], section.label, false) || repaired;
@@ -178,6 +179,10 @@ async function repairBundleHistory(parsed, buffers) {
   if (manifest.revision === Number.MAX_SAFE_INTEGER) throw Error('Cannot increment bundle revision.');
   const encoder = new TextEncoder();
   buffers['sessions.json'] = encoder.encode(JSON.stringify(parsed['sessions.json']));
+  if (erased) {
+    buffers['books.json'] = encoder.encode(JSON.stringify(parsed['books.json']));
+    manifest.files['books.json'] = await digest(buffers['books.json']);
+  }
   manifest.revision += 1;
   manifest.last_modified = new Date().toISOString();
   manifest.modified_by = 'web app';
@@ -230,6 +235,22 @@ function renderBackupArchives() {
   }
   backupArchives.hidden = !list.childElementCount;
 }
+
+// Scrub plans archived on this device; downloaded ZIPs are scrubbed on restore.
+window.eraseArchivedReadingBooks = async () => {
+  const saved = localStorage.getItem(backupArchivesKey), archives = JSON.parse(saved) || {};
+  let changed = false;
+  for (const [id, encoded] of Object.entries(archives)) {
+    const snapshot = readBundleFiles(encoded);
+    if (!snapshot || !window.eraseReadingBooks(snapshot.books, snapshot.sessions)) continue;
+    archives[id] = { ...await encodeBundleChanges(snapshot, { 'books.json': snapshot.books, 'sessions.json': snapshot.sessions }), lineage: encoded.lineage };
+    changed = true;
+  }
+  if (!changed) return;
+  if (localStorage.getItem(backupArchivesKey) !== saved) throw Error('The archived plans changed. Try again.');
+  localStorage.setItem(backupArchivesKey, JSON.stringify(archives));
+  renderBackupArchives();
+};
 
 function chooseOlderBackupTarget(current, archives) {
   backupTarget.replaceChildren(backupTarget.querySelector('legend'));
@@ -399,6 +420,7 @@ const readBundleData = () => {
       books: booksFile,
       sessions: sessionFile.sessions || {},
       retained: sessionFile.retained,
+      erased: sessionFile.erased_books,
       lineage: encoded.lineage?.toLowerCase(),
       sections: window.ReadingSchedule.sectionsFromBooksFile(booksFile),
     };

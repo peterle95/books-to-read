@@ -14,6 +14,8 @@ Add, edit or delete physical, digital and audio books. Set a position to insert 
 
 Record a reading session using a date and page reached, or audiobook time left. History supports backdated and same-day sessions, correction and deletion. Active sessions must advance in canonical order (date, position, stable ID). Contributions are recalculated after edits; deletions retain tombstones and recalculate the remaining history. Progress updates never replace the baseline schedule. Wait for the saved message before closing or transferring.
 
+**Delete this book** offers two choices. **Remove from this plan** removes the book but keeps its reading sessions for forecasts and history. **Remove and delete book data** asks for a second confirmation and then erases the book's sessions and progress from every saved plan on this device and in sync. Forecasts no longer count them. Planned targets and deadlines are kept. A small deletion marker stays on this device and in the plan so that stale sync data or an older backup cannot bring the erased data back. Backup files you already downloaded are not rewritten and still contain the data; restoring one on this device strips the erased sessions again. Delete such files yourself if needed.
+
 ## CSV compatibility
 
 Import a CSV plan or export the current plan to CSV, including ranges, progress, rest days and simultaneous groups. Import validates before confirmation and replaces current books and history; an existing next-quarter plan is retained. CSV does not contain history, stable IDs, overrides or planned books, so it is not a complete backup. Use bundle ZIPs for complete transfers. Only open trusted CSVs in spreadsheet software, which may interpret titles as formulas.

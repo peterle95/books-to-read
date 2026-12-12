@@ -512,9 +512,11 @@ const updateBookDetail = (current) => {
   document.querySelector('#save-book').textContent = detail.bookId ? 'Save' : 'Add book';
   document.querySelector('#book-delete-area').hidden = !book;
 };
-const showDeleteConfirm = (show) => {
+const showDeleteConfirm = (show, erase = false) => {
   document.querySelector('#delete-book').hidden = show;
   document.querySelector('#book-delete-confirm').hidden = !show;
+  document.querySelector('#confirm-delete-book').hidden = document.querySelector('#erase-book').hidden = erase;
+  document.querySelector('#confirm-erase-book').hidden = !erase;
 };
 const openBookDetail = ({ label, bookId = null, beforeId = null }, trigger) => {
   const current = readBundleFiles();
@@ -625,39 +627,61 @@ document.querySelector('#complete-book').addEventListener('click', async () => {
     window.recalculateReadingHistory(book, current.sessions.sessions[book.id], section.label);
   }, detailStatus)) document.querySelector('#save-book').focus();
 });
+const deleteTitle = () => bookTitle.defaultValue || detailBook(readBundleFiles()).book?.title;
 document.querySelector('#delete-book').addEventListener('click', () => {
-  const title = bookTitle.defaultValue || detailBook(readBundleFiles()).book?.title;
-  document.querySelector('#book-delete-question').textContent = window.ReadingPlanHistory
-    ? `Remove "${title}" from the current plan? Its reading sessions will be kept.`
-    : `Delete "${title}" and its reading history?`;
+  document.querySelector('#book-delete-question').textContent = `Remove "${deleteTitle()}" from the current plan? Its reading sessions will be kept.`;
   showDeleteConfirm(true);
+  document.querySelector('#keep-book').focus();
+});
+document.querySelector('#erase-book').addEventListener('click', () => {
+  document.querySelector('#book-delete-question').textContent = `Delete all reading sessions and progress for "${deleteTitle()}" from every saved plan, on this device and in sync? Planned targets and deadlines are kept. Backup files you already downloaded are not changed.`;
+  showDeleteConfirm(true, true);
   document.querySelector('#keep-book').focus();
 });
 document.querySelector('#keep-book').addEventListener('click', () => {
   showDeleteConfirm(false);
   document.querySelector('#delete-book').focus();
 });
-document.querySelector('#confirm-delete-book').addEventListener('click', async () => {
-  const { label, bookId } = detail;
+const removeBook = async (erase) => {
+  const { label, bookId } = detail, markers = {};
   if (await editorAction((current) => {
     const section = findSection(current, label);
     const book = section?.books.find((item) => item.id === bookId);
     if (!book) throw new Error('This book changed. Close it and choose it again.');
-    if (window.ReadingPlanHistory) {
-      const rows = window.readingSessionRows(book, current.sessions.sessions[book.id.trim()] || [], section.label);
-      if (rows.length) current.sessions.retained = { ...current.sessions.retained,
-        ...Object.fromEntries(rows.map(row => [row.id, row])) };
+    const id = book.id.trim();
+    const rows = window.readingSessionRows(book, current.sessions.sessions[id] || [], section.label);
+    if (erase) {
+      // Tombstone every known copy so sync erases the sessions of older plans too.
+      for (const row of window.ReadingPlanHistory?.retainedSessions?.(current.encoded.lineage) || []) {
+        if (row.book_id === id) rows.push({ ...row, plan_id: undefined });
+      }
+      markers[id] = window.ReadingSchedule.today();
     }
+    if (rows.length) current.sessions.retained = { ...current.sessions.retained,
+      ...Object.fromEntries(rows.map(({ plan_id, ...row }) => [row.id, row])) };
     groupIds(section);
     section.books = section.books.filter((entry) => entry.id !== book.id);
     section.simultaneous_groups = section.simultaneous_groups.map((group) => group.filter((id) => id !== book.id));
     delete current.sessions.sessions[book.id];
     normalizeBookOrder(section);
+    if (!erase) return;
+    current.sessions.erased_books = { ...current.sessions.erased_books, ...markers };
+    window.eraseReadingBooks(current.books, current.sessions, window.erasedReadingBooks(current.sessions));
   }, detailStatus)) {
+    try {
+      if (erase) {
+        window.rememberErasedReadingBooks(markers);
+        await window.eraseArchivedReadingBooks();
+      }
+    } catch (error) {
+      editorStatus.textContent = `Book data could not be deleted from archived plans: ${error.message}`;
+    }
     detail.bookId = null;
     bookDetail.close();
   }
-});
+};
+document.querySelector('#confirm-delete-book').addEventListener('click', () => removeBook(false));
+document.querySelector('#confirm-erase-book').addEventListener('click', () => removeBook(true));
 
 window.renderEditor = () => {
   const current = readBundleFiles();

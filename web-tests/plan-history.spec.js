@@ -3,6 +3,10 @@ const { randomUUID } = require('node:crypto');
 const { fixtureBundle, sha256 } = require('./fixture-bundle');
 const { chooseDate } = require('./calendar-helper');
 const { openBook, saveDetail } = require('./books-helper');
+const { confirmBundleImport } = require('./bundle-helper');
+const { extractBackup } = require('./backup-helper');
+const { readFileSync } = require('node:fs');
+const path = require('node:path');
 
 const root = 'https://reading-history-test.supabase.co';
 const button = (page, name) => page.getByRole('button', { name, exact: true });
@@ -814,4 +818,58 @@ test('offline revision history joins the other device’s revisions without a co
   for (const kind of ['Initial schedule', 'Baseline recalculation', 'Deadline override']) {
     await expect(revisions.getByText(kind, { exact: true })).toBeVisible();
   }
+});
+
+test('deleting book data erases it across plans, sync and old backups while keeping targets', async ({ page, context }, info) => {
+  const cloud = await setup({ page, context });
+  const decode = name => JSON.parse(Buffer.from(cloud.published.snapshot[name], 'base64'));
+  const book = decode('books.json').sections[0].books[0];
+  cloud.retained = [{ id: 'old-plan-session', plan_id: randomUUID(), format: 'Physical books', book_id: book.id,
+    date: '2026-01-02', position: 40, start_position: 0, deleted: false }];
+  await button(page, 'Session').click();
+  await page.locator('#session-position').fill('12');
+  await button(page, 'Add session').click();
+  await expect(page.locator('#session-position')).toHaveValue('');
+  await button(page, 'Settings').click();
+  await expect(page.getByRole('status').filter({ hasText: /^Synced$/ })).toBeVisible();
+  const saved = page.waitForEvent('download');
+  await button(page, 'Export bundle ZIP').click();
+  const archive = info.outputPath('before-erase.zip'), folder = info.outputPath('before-erase');
+  await (await saved).saveAs(archive);
+  extractBackup(archive, folder);
+  expect(JSON.parse(readFileSync(path.join(folder, 'sessions.json'))).sessions[book.id]).toHaveLength(1);
+  await context.setOffline(true);
+  await button(page, 'Books').click();
+  await openBook(page, book.title);
+  await page.locator('#delete-book').click();
+  await button(page, 'Keep').click();
+  await expect(page.locator('#book-delete-confirm')).toBeHidden();
+  await page.locator('#delete-book').click();
+  await button(page, 'Remove and delete book data').click();
+  await expect(page.locator('#book-delete-question')).toContainText('from every saved plan');
+  await expect(page.locator('#book-delete-question')).toContainText('Backup files you already downloaded are not changed.');
+  await expect(button(page, 'Remove from this plan')).toBeHidden();
+  await button(page, 'Delete from all plans').click();
+  await expect(page.locator('#books-board')).not.toContainText(book.title);
+  await context.setOffline(false);
+  await expect.poll(() => decode('sessions.json').erased_books?.[book.id]).toBeTruthy();
+  const published = decode('sessions.json');
+  expect(published.sessions).toEqual({});
+  expect(Object.values(published.retained)).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: 'old-plan-session', book_id: book.id, position: 0, deleted: true }),
+  ]));
+  expect(Object.values(published.retained).every(row => row.deleted && row.position === 0)).toBe(true);
+  await button(page, 'Session').click();
+  await button(page, 'Settings').click();
+  if (!await page.locator('#sync-signout').isVisible()) await page.getByText('Connection and recovery', { exact: true }).click();
+  await button(page, 'Sign out on this device').click();
+  await page.getByLabel('Bundle files').setInputFiles(['plan.json', 'books.json', 'sessions.json', 'manifest.json']
+    .map(name => path.join(folder, name)));
+  await confirmBundleImport(page);
+  const restored = await page.evaluate(() => readBundleFiles());
+  const again = restored.books.sections[0].books.find(item => item.id === book.id);
+  expect(again).toMatchObject({ end_page: book.end_page, deadline_override: book.deadline_override ?? null });
+  expect(again.current_page ?? null).toBeNull();
+  expect(restored.sessions.sessions[book.id]).toEqual([]);
+  expect(restored.sessions.erased_books[book.id]).toBeTruthy();
 });
