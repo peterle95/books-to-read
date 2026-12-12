@@ -208,13 +208,14 @@
   };
 
   // A deadline override replaces one book's baseline without recalculating unrelated books.
-  const applyDeadlineOverride = (section, baselines, book, override, planEndIso, todayIso, restDays) => {
+  const applyDeadlineOverride = (section, baselines, book, override, planEndIso, todayIso, restDays, { persisted = false } = {}) => {
     const baseline = baselines[book.id];
     if (!baseline) throw new Error('Calculate the schedule before setting a deadline override.');
     const today = parse(todayIso), planEnd = parse(planEndIso);
     const overrideDay = override ? parse(override) : null;
     if (overrideDay != null) {
-      if (overrideDay < today) throw new Error('A deadline override cannot be before today.');
+      // A valid saved deadline becoming overdue is not an invalid edit.
+      if (!persisted && overrideDay < today) throw new Error('A deadline override cannot be before today.');
       if (overrideDay > planEnd) throw new Error('A deadline override cannot be after the plan finish date.');
     }
     const rest = normalizeRestDays(restDays);
@@ -272,7 +273,7 @@
   const applyPersistedOverrides = (sections, baselines, planEndIso, todayIso, restDays) => {
     for (const section of sections) {
       for (const book of section.books) {
-        if (book.deadlineOverride) applyDeadlineOverride(section, baselines, book, book.deadlineOverride, planEndIso, todayIso, restDays);
+        if (book.deadlineOverride) applyDeadlineOverride(section, baselines, book, book.deadlineOverride, planEndIso, todayIso, restDays, { persisted: true });
       }
       for (const book of section.books) {
         if (book.startDateOverride) applyStartOverride(book, baselines, book.startDateOverride, baselines[book.id].startDate, todayIso, restDays);
@@ -417,9 +418,9 @@
     const rest = normalizeRestDays(planFile.rest_days);
     const today = parse(todayIso), end = parse(planFile.end_date);
     const start = effectiveRemainingStart(parse(planFile.start_date), end, today, rest);
-    const live = calculateBaselines(sections, iso(start), planFile.end_date, planFile.rest_days, true);
+    const live = calculateBaselines([section], iso(start), planFile.end_date, planFile.rest_days, true);
     const sessionBaselines = section.audio ? null : savedSectionBaselines(booksFile, section) || live;
-    const baselines = applyPersistedOverrides(sections, { ...live }, planFile.end_date, todayIso, planFile.rest_days);
+    const baselines = applyPersistedOverrides([section], { ...live }, planFile.end_date, todayIso, planFile.rest_days);
     const result = {};
     for (const book of section.books) {
       const baseline = baselines[book.id];
