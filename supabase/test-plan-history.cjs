@@ -2,6 +2,7 @@
 const { PGlite } = require('@electric-sql/pglite');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
+const { fixtureBundle, sha256 } = require('../web-tests/fixture-bundle');
 const read = name => readFileSync(join(__dirname, name), 'utf8');
 
 const owner = '10000000-0000-4000-8000-000000000001';
@@ -9,10 +10,34 @@ const revision = '20000000-0000-4000-8000-000000000001';
 const first = '30000000-0000-4000-8000-000000000001';
 const second = '30000000-0000-4000-8000-000000000002';
 const third = '30000000-0000-4000-8000-000000000003';
-const snapshot = id => JSON.stringify({
-  lineage: id, 'plan.json': 'synthetic-plan', 'books.json': 'synthetic-books',
-  'sessions.json': 'synthetic-sessions', 'manifest.json': 'synthetic-manifest',
-});
+function snapshot(lineage, revision = 1, change) {
+  const files = fixtureBundle('empty-quarter');
+  const manifest = { ...JSON.parse(files['manifest.json']), revision };
+  change?.(files, manifest);
+  files['manifest.json'] = Buffer.from(JSON.stringify(manifest));
+  return JSON.stringify({ lineage, ...Object.fromEntries(
+    Object.entries(files).map(([name, bytes]) => [name, bytes.toString('base64')])
+  ) });
+}
+const invalid = [
+  ['bad base64', JSON.stringify({ ...JSON.parse(snapshot(second)), 'plan.json': '!!!' })],
+  ...[
+    ['bad UTF-8', files => { files['plan.json'] = Buffer.from([0xff]); }],
+    ['bad JSON', files => { files['plan.json'] = Buffer.from('{'); }],
+    ['wrong schema', files => { files['plan.json'] = Buffer.from('{"schema_version":3}'); }],
+    ['wrong component shape', files => { files['sessions.json'] = Buffer.from('{"schema_version":2,"sessions":[]}'); }],
+  ].map(([label, change]) => [label, snapshot(second, 1, (files, manifest) => {
+    change(files);
+    for (const name of Object.keys(manifest.files)) manifest.files[name] = sha256(files[name]);
+  })]),
+  ['wrong hash', snapshot(second, 1, (_, manifest) => { manifest.files['plan.json'] = '0'.repeat(64); })],
+  ['wrong manifest name', snapshot(second, 1, (_, manifest) => {
+    manifest.files['other.json'] = manifest.files['plan.json'];
+    delete manifest.files['plan.json'];
+  })],
+  ['wrong manifest revision type', snapshot(second, '1')],
+  ['extra envelope name', JSON.stringify({ ...JSON.parse(snapshot(second)), 'other.json': 'e30=' })],
+];
 
 async function verify(populated) {
   const db = new PGlite();
@@ -39,6 +64,7 @@ async function verify(populated) {
       declare
         initial jsonb := '${snapshot(first)}';
         next_plan jsonb := '${snapshot(second)}';
+        edited_successor jsonb := '${snapshot(second, 2)}';
         last_plan jsonb := '${snapshot(third)}';
         expected uuid := '${revision}';
         started uuid;
@@ -57,9 +83,9 @@ async function verify(populated) {
         if public.read_plan() is distinct from jsonb_build_object('revision', expected, 'snapshot', initial) then
           raise exception 'Backfill changed the published snapshot, plan identity or revision';
         end if;
-        edited := public.save_plan(expected, initial || '{"books.json":"edited"}');
+        initial := '${snapshot(first, 2)}';
+        edited := public.save_plan(expected, initial);
         if edited is null or edited = expected then raise exception 'Legacy CAS did not advance'; end if;
-        initial := initial || '{"books.json":"edited"}';
         if public.start_reading_plan(expected, next_plan) is not null then raise exception 'Stale start succeeded'; end if;
         if public.save_plan(expected, initial) is not null then raise exception 'Stale save succeeded'; end if;
         begin
@@ -67,7 +93,13 @@ async function verify(populated) {
           raise exception 'Invalid start succeeded';
         exception when invalid_parameter_value then null;
         end;
-        if public.read_plan()->'snapshot' is distinct from initial
+        ${invalid.flatMap(([label, candidate]) => ['start_reading_plan', 'save_plan'].map(writer => `
+        begin
+          perform public.${writer}(edited, '${candidate}');
+          raise exception '${writer} accepted ${label}';
+        exception when invalid_parameter_value then null;
+        end;`)).join('')}
+        if public.read_plan() is distinct from jsonb_build_object('revision', edited, 'snapshot', initial)
            or public.list_saved_reading_plans() is distinct from '[]'::jsonb then
           raise exception 'Rejected writes changed current or history';
         end if;
@@ -80,16 +112,16 @@ async function verify(populated) {
            or public.list_saved_reading_plans()->0->>'id' is distinct from '${first}' then
           raise exception 'Rollover did not preserve the old plan and switch current';
         end if;
-        if public.start_reading_plan(edited, next_plan || '{"books.json":"different request"}') is not null then
+        if public.start_reading_plan(edited, edited_successor) is not null then
           raise exception 'Accepted a mismatched retry';
         end if;
         if public.start_reading_plan(edited, next_plan) is distinct from started then raise exception 'Retry not deduplicated'; end if;
-        successor_edited := public.save_plan(started, next_plan || '{"books.json":"edited successor"}');
+        successor_edited := public.save_plan(started, edited_successor);
         if successor_edited is null or jsonb_array_length(public.list_saved_reading_plans()) <> 1 then
           raise exception 'Editing the successor created a new plan';
         end if;
         if public.save_plan(successor_edited, last_plan) is null then raise exception 'Legacy rollover failed'; end if;
-        if public.read_saved_reading_plan('${second}') is distinct from (next_plan || '{"books.json":"edited successor"}') then
+        if public.read_saved_reading_plan('${second}') is distinct from edited_successor then
           raise exception 'Legacy rollover lost the last published version';
         end if;
         if public.start_reading_plan(edited, next_plan) is distinct from started
