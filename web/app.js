@@ -676,6 +676,7 @@ currentScheduleRevisions.addEventListener('toggle', () => renderCurrentScheduleR
 // Rewrite the changed files, keep the rest byte for byte, and re-checksum the bundle.
 let bundleWritePending = false;
 function saveLocalBundle(encoded, replacement = false) {
+  window.checkOfflinePlanWrite?.(replacement);
   const previous = localStorage.getItem(bundleKey);
   let marker;
   try { marker = JSON.parse(previous)?.lineage; } catch { /* Explicit import may replace an unreadable copy. */ }
@@ -831,6 +832,9 @@ document.querySelector('#new-plan').addEventListener('click', () => {
   rolloverSource = current && window.ReadingPlanHistory ? localStorage.getItem(bundleKey) : null;
   if (current && !rolloverSource && !window.confirm('Replace the current plan? Creating the new plan will remove all existing books, reading history, rest days, and the queued quarter.')) return;
   newPlanArchiveNote.hidden = !rolloverSource;
+  if (rolloverSource) newPlanArchiveNote.textContent = navigator.onLine
+    ? 'The published plan will be saved in Past reading plans.'
+    : 'This plan will be saved on this device. Pending plans will sync when you reconnect.';
   newPlanStatus.textContent = '';
   newPlanError.textContent = '';
   newPlanBooks.replaceChildren();
