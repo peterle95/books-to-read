@@ -1,7 +1,8 @@
 const { test, expect } = require('@playwright/test');
 const { randomUUID } = require('node:crypto');
 const { fixtureBundle, sha256 } = require('./fixture-bundle');
-const { openBook } = require('./books-helper');
+const { chooseDate } = require('./calendar-helper');
+const { openBook, saveDetail } = require('./books-helper');
 
 const root = 'https://reading-history-test.supabase.co';
 const button = (page, name) => page.getByRole('button', { name, exact: true });
@@ -16,10 +17,11 @@ function changeFile(snapshot, name, edit) {
     'manifest.json': Buffer.from(JSON.stringify(manifest)).toString('base64') };
 }
 
-async function setup({ page, context }) {
-  let published = null;
+async function setup({ page, context, finish, existing }) {
+  let published = existing ? { revision: randomUUID(), snapshot: existing } : null;
   const saved = new Map(), writes = [], starts = [], receipts = new Map();
   const cloud = {
+    loseNextSave: false,
     get published() { return published; }, saved, writes, starts, startFailure: null, retained: [],
     editPublished(name, edit) {
       published = { revision: randomUUID(), snapshot: changeFile(published.snapshot, name, edit) };
@@ -48,6 +50,10 @@ async function setup({ page, context }) {
         saved.set(published.snapshot.lineage, published.snapshot);
       }
       published = { revision: randomUUID(), snapshot };
+      if (name === 'save_plan' && cloud.loseNextSave) {
+        cloud.loseNextSave = false;
+        return route.abort('connectionreset');
+      }
       if (name === 'start_reading_plan') {
         receipts.set(request, published.revision);
         if (cloud.startFailure === 'lost reply') return route.abort('connectionreset');
@@ -57,10 +63,13 @@ async function setup({ page, context }) {
     throw Error(`Unexpected RPC: ${name}`);
   });
   await page.goto('./?test-plan-history=1');
-  await button(page, 'Plan').click();
-  await draft(page, 'Archived paperback');
-  await button(page, 'Create plan').click();
-  await expect(page.getByRole('dialog', { name: 'New plan' })).toBeHidden();
+  if (!existing) {
+    await button(page, 'Plan').click();
+    await draft(page, 'Archived paperback');
+    if (finish) await page.getByLabel('Finish date').fill(finish);
+    await button(page, 'Create plan').click();
+    await expect(page.getByRole('dialog', { name: 'New plan' })).toBeHidden();
+  }
   await button(page, 'Session').click();
   await button(page, 'Settings').click();
   await page.getByText('Connection and recovery', { exact: true }).click();
@@ -70,7 +79,7 @@ async function setup({ page, context }) {
   await page.getByLabel('Password', { exact: true }).fill('synthetic');
   await button(page, 'Sign in').click();
   page.once('dialog', dialog => dialog.accept());
-  await button(page, 'Publish this plan').click();
+  await button(page, existing ? 'Adopt published plan' : 'Publish this plan').click();
   await expect(page.getByRole('status').filter({ hasText: /^Synced$/ })).toBeVisible();
   await button(page, 'Plan').click();
   return cloud;
@@ -134,6 +143,7 @@ test('activating a queued quarter keeps the same book and projects from its surv
   await expect(page.locator('#sync-status')).toHaveText('Synced');
   await button(page, 'Activate queued quarter').click();
   await expect.poll(() => files('plan.json').start_date).toBe('2026-04-01');
+  expect(files('plan.json').schedule_revisions).toMatchObject([{ kind: 'initial', start_date: '2026-04-01' }]);
   expect(files('sessions.json').sessions[book.id]).toEqual([]);
   expect(files('books.json').sections[0].books[0]).toMatchObject({ id: book.id, current_page: 30, carry_position: 30 });
   await button(page, 'Reading projections').click();
@@ -313,4 +323,146 @@ test('a saved plan shows same-day sessions by position, not file or ID order', a
     '2026-11-01 — Read to page 10',
     '2026-11-01 — Read to page 30',
   ]);
+});
+
+test('explicit schedule revisions retain the targets before progress, rest days and a deadline override', async ({ page, context }) => {
+  const created = new Date('2026-11-25T12:00:00');
+  await page.clock.setFixedTime(created);
+  const cloud = await setup({ page, context, finish: '2026-12-04' });
+  const revisions = page.locator('#current-schedule-revisions');
+  await revisions.locator('summary').first().press('Enter');
+  const initial = revisions.locator('details').filter({ has: page.getByText('Initial schedule', { exact: true }) });
+  await initial.locator('summary').press('Enter');
+  await expect(initial.locator('time')).toHaveAttribute('datetime', created.toISOString());
+  await expect(initial).toContainText('10 pages/day');
+
+  await button(page, 'Session').click();
+  await page.locator('#session-position').fill('12');
+  await button(page, 'Add session').click();
+  await expect(page.locator('#session-position')).toHaveValue('');
+  await button(page, 'Plan').click();
+  await expect(revisions.locator('details')).toHaveCount(1);
+
+  await button(page, 'Rest days').click();
+  const rest = page.getByRole('dialog', { name: 'Rest days' });
+  await chooseDate(page, rest.getByLabel('Rest-day start'), '2026-11-26');
+  await chooseDate(page, rest.getByLabel('Rest-day end'), '2026-11-26');
+  await button(page, 'Add rest-day range').click();
+  await expect(rest.locator('li')).toHaveCount(1);
+  await page.locator('#close-rest-days').click();
+
+  await button(page, 'Session').click();
+  await button(page, 'Settings').click();
+  await expect(page.locator('#sync-status')).toHaveText('Synced');
+  cloud.loseNextSave = true;
+  await button(page, 'Books').click();
+  await openBook(page, 'Archived paperback');
+  await chooseDate(page, page.getByLabel('Deadline override', { exact: true }), '2026-11-30');
+  await saveDetail(page);
+  await button(page, 'Session').click();
+  await button(page, 'Settings').click();
+  await button(page, 'Retry now').click();
+  await expect(page.locator('#sync-status')).toHaveText('Synced');
+  await button(page, 'Plan').click();
+  await expect(revisions.locator('details')).toHaveCount(3);
+  await expect(initial.getByText(/10 pages\/day/)).toBeVisible();
+  const recalculation = revisions.locator('details').filter({ has: page.getByText('Baseline recalculation', { exact: true }) });
+  await recalculation.locator('summary').press('Enter');
+  await expect(recalculation.getByText(/11\.11 pages\/day/)).toBeVisible();
+  await expect(recalculation).toContainText('Rest days: 2026-11-26');
+  const override = revisions.locator('details').filter({ has: page.getByText('Deadline override', { exact: true }) });
+  await override.locator('summary').press('Enter');
+  await expect(override.getByText(/2026-11-30; 17\.6 pages\/day/)).toBeVisible();
+  await expect(override).toContainText('Rest days: 2026-11-26');
+
+  const beforeRefresh = cloud.published;
+  await page.clock.setFixedTime(new Date('2026-11-27T12:00:00'));
+  await page.reload();
+  await button(page, 'Session').click();
+  await button(page, 'Settings').click();
+  await expect(page.locator('#sync-status')).toHaveText('Synced');
+  await button(page, 'Plan').click();
+  await revisions.locator('summary').first().press('Enter');
+  await expect(revisions.locator('details')).toHaveCount(3);
+  expect(cloud.published).toEqual(beforeRefresh);
+
+  await draft(page, 'Successor');
+  await button(page, 'Create plan').click();
+  await expect(page.getByRole('dialog', { name: 'New plan' })).toBeHidden();
+  expect(cloud.saved.size).toBe(1);
+  await page.getByText('Past reading plans', { exact: true }).press('Enter');
+  const past = page.locator('#saved-plan-detail');
+  await page.getByRole('button', { name: /^View plan saved/ }).click();
+  await expect(past.locator('summary')).toHaveText([
+    'Schedule revisions', /Initial schedule/, /Baseline recalculation/, /Deadline override/,
+  ]);
+  await past.getByText('Schedule revisions', { exact: true }).press('Enter');
+  await past.locator('summary').filter({ hasText: 'Initial schedule' }).press('Enter');
+  await expect(past.getByText(/10 pages\/day/)).toBeVisible();
+});
+
+test('a pre-existing plan shows only its undated surviving baseline until the first schedule change', async ({ page, context }) => {
+  await page.clock.setFixedTime(new Date('2026-01-20T12:00:00'));
+  const existing = { lineage: randomUUID(), ...Object.fromEntries(
+    Object.entries(fixtureBundle('schedule-baselines')).map(([name, bytes]) => [name, bytes.toString('base64')])
+  ) };
+  const cloud = await setup({ page, context, existing });
+  const revisions = page.locator('#current-schedule-revisions');
+  await revisions.getByText('Current plan schedule revisions').press('Enter');
+  const surviving = revisions.locator('summary').filter({ hasText: 'Surviving baseline (date unknown)' });
+  await surviving.press('Enter');
+  await expect(revisions.locator('details')).toHaveCount(1);
+  await expect(revisions.locator('time')).toHaveCount(0);
+  const survivingTarget = revisions.locator('li').filter({ hasText: /^First .*0\.44 pages\/day$/ });
+  await expect(survivingTarget).toBeVisible();
+  expect(cloud.published.snapshot).toEqual(existing);
+  expect(cloud.writes).toEqual([]);
+
+  await button(page, 'Rest days').click();
+  const rest = page.getByRole('dialog', { name: 'Rest days' });
+  await chooseDate(page, rest.getByLabel('Rest-day start'), '2026-02-01');
+  await chooseDate(page, rest.getByLabel('Rest-day end'), '2026-02-02');
+  await button(page, 'Add rest-day range').click();
+  await expect(rest.locator('li')).toHaveCount(1);
+  await page.locator('#close-rest-days').click();
+  await expect(revisions.locator('details')).toHaveCount(2);
+  await expect(revisions.locator('time')).toHaveCount(1);
+  await expect(survivingTarget).toBeVisible();
+  await button(page, 'Session').click();
+  await button(page, 'Settings').click();
+  await expect(page.locator('#sync-status')).toHaveText('Synced');
+
+  await page.reload();
+  await button(page, 'Plan').click();
+  await revisions.getByText('Current plan schedule revisions').press('Enter');
+  await expect(revisions.locator('summary')).toHaveText([
+    'Current plan schedule revisions', 'Surviving baseline (date unknown)', /Baseline recalculation/,
+  ]);
+});
+
+test('offline revision history joins the other device’s revisions without a conflict or a new recalculation', async ({ page, context }) => {
+  await page.clock.setFixedTime(new Date('2026-11-25T12:00:00'));
+  const cloud = await setup({ page, context, finish: '2026-12-04' });
+  await context.setOffline(true);
+  await button(page, 'Books').click();
+  await openBook(page, 'Archived paperback');
+  await chooseDate(page, page.getByLabel('Deadline override', { exact: true }), '2026-11-30');
+  await saveDetail(page);
+  cloud.editPublished('plan.json', plan => {
+    const [initial] = plan.schedule_revisions;
+    // Another device explicitly recalculated the same baseline without changing its targets.
+    plan.schedule_revisions.push({ ...initial, id: randomUUID(), kind: 'baseline',
+      at: new Date('2026-11-25T13:00:00').toISOString() });
+  });
+  await context.setOffline(false);
+  await button(page, 'Session').click();
+  await button(page, 'Settings').click();
+  await expect(page.locator('#sync-status')).toHaveText('Synced');
+  await button(page, 'Plan').click();
+  const revisions = page.locator('#current-schedule-revisions');
+  await revisions.getByText('Current plan schedule revisions').press('Enter');
+  await expect(revisions.locator('details')).toHaveCount(3);
+  for (const kind of ['Initial schedule', 'Baseline recalculation', 'Deadline override']) {
+    await expect(revisions.getByText(kind, { exact: true })).toBeVisible();
+  }
 });
