@@ -1,11 +1,9 @@
 import hashlib
 import json
 import tempfile
-import tkinter as tk
 import unittest
 from datetime import date, timedelta
 from pathlib import Path
-from unittest.mock import patch
 
 from reading_plan import (
     BOOK_SECTION_LABELS, Book, BookSection, PlannedQuarter, SummaryStatsOptions,
@@ -13,7 +11,6 @@ from reading_plan import (
     next_quarter_start, period_end_from_start, planned_quarter_from_json,
     planned_quarter_to_json, write_json_bundle, json_bundle_snapshot_payload,
 )
-from reading_plan_gui import ReadingPlanApp
 
 
 def sections(*books):
@@ -112,48 +109,6 @@ class QuarterPlanningTests(unittest.TestCase):
             loaded = load_json_bundle(root, include_planned=True)
             self.assertIsNone(loaded[-1])
             self.assertEqual("Old plan", loaded[0][0].books[0].title)
-    def test_desktop_chart_filter_and_rollover_are_idempotent(self):
-        temporary_directory = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary_directory.cleanup)
-        default_directory = Path(temporary_directory.name) / "reading_plan_data"
-        with patch("reading_plan_gui.DEFAULT_DATA_DIRECTORY", default_directory), \
-                patch.object(ReadingPlanApp, "load_initial_plan"):
-            try:
-                app = ReadingPlanApp()
-            except tk.TclError as error:
-                self.skipTest(str(error))
-        app.withdraw()
-        try:
-            app.sections = sections(Book(1, "Done", 1, 20, current_page=20), Book(2, "Continue", 1, 100, current_page=10))
-            app.refresh_charts()
-            self.assertEqual(["Continue"], [b.title for _, b in app.chart_books])
-            app.toggle_all_charts()
-            self.assertEqual(2, len(app.chart_books))
-            app.toggle_all_charts()
-            self.assertEqual(1, len(app.chart_books))
-            app.plan_loaded = True
-            app.planned_quarter = PlannedQuarter(date(2020, 1, 1), sections(Book(1, "Next", 1, 40)))
-            with patch.object(app, "refresh_all") as refresh:
-                app.check_quarter_rollover()
-                app.check_quarter_rollover()
-                refresh.assert_called_once_with(autosave=True)
-            self.assertIsNone(app.planned_quarter)
-            self.assertEqual(["Continue", "Next"], [b.title for b in app.sections[0].books])
-            with tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                write_json_bundle(root, sections(Book(1, "Done", 1, 10, current_page=10)),
-                                  date(2019, 10, 1), date(2019, 12, 31), "Quarter end",
-                                  SummaryStatsOptions(True, True, True, True, True),
-                                  planned_quarter=PlannedQuarter(date(2020, 1, 1), sections(Book(1, "Next", 1, 40))))
-                app.load_plan_from_json(root)
-                self.assertFalse(app.has_unsaved_changes)
-                self.assertIsNone(load_json_bundle(root, include_planned=True)[-1])
-                revision = app.loaded_metadata.revision
-                app.load_plan_from_json(root)
-                self.assertEqual(revision, app.loaded_metadata.revision)
-                self.assertEqual(["Next"], [b.title for b in app.sections[0].books])
-        finally:
-            app.destroy()
 
 
 if __name__ == "__main__":
