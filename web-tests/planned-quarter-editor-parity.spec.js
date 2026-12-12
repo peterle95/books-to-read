@@ -72,7 +72,7 @@ test('Add, Update and Remove change only a copy; Cancel and Escape preserve raw 
   }
 });
 
-test('one validated Save preserves other file bytes, stable IDs, positions and groups; ZIP loads on desktop', async ({ page }) => {
+test('one validated Save preserves other file bytes, stable IDs, positions and groups in the ZIP', async ({ page }) => {
   const original = await read(page);
   await page.evaluate(() => {
     window.quarterWrites = 0;
