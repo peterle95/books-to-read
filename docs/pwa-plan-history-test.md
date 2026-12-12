@@ -29,4 +29,14 @@ The existing snapshot's `lineage` is its reading plan ID, independent of the syn
 
 On the loopback test page, open **Current plan schedule revisions**. A previously saved baseline without revision data appears as **Surviving baseline (date unknown)**, without changing the saved plan. A new plan gets a dated initial schedule. Add a rest day or change a book's deadline and open both entries to compare dates, rest days and targets. Logging a session or reopening the next day should not add an entry. After rollover, the same entries appear under **Schedule revisions** in the saved plan. Revision data is part of the checksummed `plan.json`, so it travels with the plan through sync, archival and bundle export; #97 needs no additional SQL.
 
+## Retained sessions (#98)
+
+For isolated tests, apply `reading-sessions-retention.sql` after `reading-plan-history.sql` and run `node supabase/test-retained-sessions.cjs` with the same PGlite setup. No production migration or cutover is implied.
+
+The migration indexes the sessions available in saved and current snapshots by stable session ID, without modifying those snapshots. It watches successful plan writes and direct offline archive inserts. Snapshots remain point-in-time records; the private session store is the cross-plan forecast source. An explicitly deleted session is a tombstone; omission from a plan is not a deletion. When a book is removed before sync, its sessions travel with that plan outside the editable book lists.
+
+On the loopback test page, **Activate queued quarter** appears on or after the queued start. It keeps unfinished books' identities and positions but starts with empty session lists. The Metrics forecast uses retained work per format; each reading projection uses only the matching book's surviving sessions. The browser's forecast cache is scoped to the signed-in owner and project and is cleared by sign-out.
+
+## Offline activations (#99)
+
 The synthetic checks also exercise [#99](https://github.com/peterle95/books-to-read/issues/99) with [`reading-plan-offline.sql`](../supabase/reading-plan-offline.sql) applied **after** the history SQL. From a linked, synced test PWA, start two plans offline and reload before reconnecting. Earlier offline plans become read-only history; the newest becomes current only if the cloud revision still matches. If it changed, the device keeps its pending plan and shows both plans for review. Keeping the published plan archives the offline plan before installing the reviewed copy locally; choosing the device plan replaces cloud current only if the reviewed revision still matches. The queue is tied to the original project and owner.

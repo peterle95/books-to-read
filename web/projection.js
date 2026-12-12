@@ -43,7 +43,7 @@
     return session.current_page == null ? null : Number(session.current_page);
   };
 
-  const forecast = ({ book, sectionLabel, sessions = [], restDays = [], today }) => {
+  const forecast = ({ book, sectionLabel, sessions = [], restDays = [], today, recordedAmounts = false }) => {
     const audio = String(sectionLabel).trim() === AUDIOBOOKS;
     const start = audio ? Number(book.start_time_seconds ?? 0) : Number(book.start_page ?? 1);
     const { total, completed: bookCompleted } = units(book, audio);
@@ -55,6 +55,7 @@
 
     // Use the whole recorded history; ignore deleted and future-dated sessions.
     const positions = new Map();
+    const dailyAmounts = new Map();
     let futureSessions = false;
     for (const session of sessions || []) {
       if (!session || session.deleted) continue;
@@ -67,6 +68,8 @@
       if (position == null || Number.isNaN(position)) continue;
       const value = Math.max(0, Math.min(total, position - start + offset));
       positions.set(day, Math.max(positions.get(day) ?? 0, value));
+      if (recordedAmounts) dailyAmounts.set(day, (dailyAmounts.get(day) || 0)
+        + Number(audio ? session.time_listened_seconds : session.pages_read));
     }
     const days = [...positions.keys()].sort((left, right) => left - right);
     let previous = 0;
@@ -75,7 +78,8 @@
       positions.set(day, previous);
     }
     // A future-dated log must not move today's forecast anchor into the future.
-    const completed = Math.max(0, Math.min(total, futureSessions ? previous : Math.max(previous, bookCompleted)));
+    const carry = book.carry_position == null ? 0 : book.carry_position - start + offset;
+    const completed = Math.max(0, Math.min(total, futureSessions ? Math.max(previous, carry) : Math.max(previous, bookCompleted)));
 
     let count = 0;
     let mean = 0;
@@ -85,7 +89,7 @@
       // The first day's position is a baseline, not evidence of one enormous reading day.
       for (let day = days[0] + 1; day < todayDay; day += 1) {
         const position = positions.get(day) ?? prior;
-        const amount = position - prior;
+        const amount = recordedAmounts ? dailyAmounts.get(day) || 0 : position - prior;
         prior = position;
         if (!isRest(day) || amount > 0) {
           count += 1;

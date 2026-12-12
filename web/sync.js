@@ -24,6 +24,7 @@
   const history = el('saved-plans');
   const historyStatus = el('saved-plans-status'), historyList = el('saved-plans-list'), historyDetail = el('saved-plan-detail');
   let historyScope, historyRequest = 0;
+  const retainedKey = 'reading-plan-retained-sessions-v1';
   let busy = false, queued = false, nextCommand, timer, failures = 0, view, generation = 0;
   function clear() { preview.replaceChildren(); actions.replaceChildren(); el('sync-review-notice').hidden = true; view = null; }
   el('open-sync-review').onclick = () => { showScreen('settings'); preview.focus(); };
@@ -72,6 +73,36 @@
     historyDetail.replaceChildren();
   }
   const signedInScope = c => c?.refresh ? service.scope(c) : null;
+  function retainedSessions() {
+    const scope = signedInScope(service.load());
+    try {
+      if (!scope || readState().scope !== scope) return null;
+      const saved = JSON.parse(localStorage.getItem(retainedKey));
+      return saved?.scope === scope ? saved.rows : [];
+    } catch { return null; }
+  }
+  async function refreshRetainedSessions(epoch) {
+    if (!historyEnabled || !navigator.onLine || !retainedSessions()) return;
+    const scope = signedInScope(service.load());
+    const active = () => epoch === generation && scope === signedInScope(service.load());
+    try {
+      const rows = await service.rpc('read_retained_reading_sessions');
+      if (!active()) return;
+      if (!Array.isArray(rows) || rows.some(row => !uuid(row?.plan_id) || typeof row.id !== 'string'
+        || typeof row.book_id !== 'string' || typeof row.deleted !== 'boolean'
+        || !['Physical books', 'Digital books', 'Audiobooks'].includes(row.format)
+        || !Number.isSafeInteger(row.position) || !Number.isSafeInteger(row.start_position)
+        || !Number.isFinite(window.ReadingSchedule.parseDate(row.date)))) throw Error('Unreadable retained sessions.');
+      const value = JSON.stringify({ scope, rows });
+      if (value !== localStorage.getItem(retainedKey)) {
+        localStorage.setItem(retainedKey, value);
+        renderSchedule();
+      }
+    } catch (error) {
+      // The #96-only isolated backend does not have this optional RPC.
+      if (active() && error.status !== 404) text(`${status.textContent} Could not refresh retained reading sessions.`);
+    }
+  }
   function historyConnection(c) {
     if (!historyEnabled) return;
     const scope = signedInScope(c);
@@ -133,7 +164,11 @@
     heading.focus();
   }
   if (historyEnabled) {
-    addEventListener('storage', () => historyConnection(service.load()));
+    addEventListener('storage', event => {
+      const previous = historyScope;
+      historyConnection(service.load());
+      if (event.key === retainedKey || historyScope !== previous) renderSchedule();
+    });
     history.addEventListener('toggle', () => {
       clearHistory();
       if (!history.open || !historyScope) return;
@@ -162,7 +197,8 @@
         }
       });
     });
-    window.ReadingPlanHistory = { start: startPlan };
+    window.ReadingPlanHistory = { start: startPlan, retainedSessions };
+    showPlanActions();
   }
   // Journal a local installation together with its new comparison base. A
   // crash between the two localStorage writes must never imply an upload.
@@ -359,6 +395,7 @@
       if (result === 'changed') {
         throw Error('The local plan or published copy changed during rollover. Check sync before continuing.');
       }
+      await refreshRetainedSessions(epoch);
     } finally {
       busy = false;
       if (queued) { queued = false; schedule(0); }
@@ -369,6 +406,10 @@
     try { state = readState(); } catch { state = scoped(service.scope(service.load())); }
     if (state.base || state.attempt || state.recovery) store({ ...state, paused: true });
     service.signout(); connection(); showSourceStatus();
+    if (historyEnabled) {
+      localStorage.removeItem(retainedKey);
+      renderSchedule();
+    }
   }
   function display(mode, token, local, remote, conflicts = [], choices = new Map()) {
     const labels = JSON.stringify(conflicts.map(x => x.label));
@@ -635,7 +676,7 @@
     nextCommand = null;
     busy = true;
     const epoch = generation;
-    try { await cycle(command, epoch); failures = 0; }
+    try { await cycle(command, epoch); await refreshRetainedSessions(epoch); failures = 0; }
     catch (error) {
       if (epoch === generation) {
         failures++;

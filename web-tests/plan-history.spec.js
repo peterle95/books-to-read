@@ -22,7 +22,7 @@ async function setup({ page, context, finish, existing }) {
   const saved = new Map(), writes = [], starts = [], receipts = new Map();
   const cloud = {
     loseNextSave: false,
-    get published() { return published; }, saved, writes, starts, startFailure: null,
+    get published() { return published; }, saved, writes, starts, startFailure: null, retained: [],
     editPublished(name, edit) {
       published = { revision: randomUUID(), snapshot: changeFile(published.snapshot, name, edit) };
     },
@@ -38,6 +38,7 @@ async function setup({ page, context, finish, existing }) {
     const reply = json => route.fulfill({ json });
     if (name === 'token') return reply({ access_token: 'synthetic', refresh_token: 'refresh', expires_in: 3600, user: { id: cloud.owner || 'reader' } });
     if (name === 'read_plan') return reply(published);
+    if (name === 'read_retained_reading_sessions') return reply(cloud.retained);
     if (name === 'list_saved_reading_plans') return reply([...saved.keys()].map(id => ({ id, archived_at: '2026-04-01T12:00:00Z' })));
     if (name === 'read_saved_reading_plan') return reply(saved.get(plan_id) ?? null);
     if (name === 'archive_offline_reading_plan') {
@@ -119,6 +120,86 @@ async function draft(page, title) {
   await page.getByLabel('Book name').fill(title);
   await page.getByRole('dialog', { name: 'New plan' }).getByLabel('End page', { exact: true }).fill('100');
 }
+
+test('the forecast uses retained work from removed books without charging audio as pages', async ({ page, context }) => {
+  await page.clock.setFixedTime(new Date('2026-04-04T12:00:00'));
+  const cloud = await setup({ page, context });
+  const origin = cloud.published.snapshot.lineage;
+  const book = JSON.parse(Buffer.from(cloud.published.snapshot['books.json'], 'base64')).sections[0].books[0];
+  const entry = { plan_id: origin, format: 'Physical books', book_id: book.id, start_position: 0 };
+  cloud.retained = [
+    { ...entry, id: 'one', date: '2026-04-01', position: 15, deleted: false },
+    { ...entry, id: 'two', date: '2026-04-02', position: 40, deleted: true },
+    { ...entry, id: 'three', date: '2026-04-03', position: 30, deleted: false },
+    { ...entry, id: 'audio', book_id: 'audiobook', format: 'Audiobooks', date: '2026-04-03', position: 2400, deleted: false },
+  ];
+  await draft(page, 'New paperback');
+  await button(page, 'Create plan').click();
+  await expect(page.getByRole('dialog', { name: 'New plan' })).toBeHidden();
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await button(page, 'Charts').click();
+  const metrics = page.locator('#metrics-panel');
+  await metrics.getByRole('tab', { name: 'Forecast' }).click();
+  await expect(metrics.getByRole('slider', { name: 'Physical books daily pace' })).toHaveAttribute('aria-valuetext', '2.7 p');
+  await expect(metrics.getByRole('slider', { name: 'Audiobooks daily pace' })).toHaveCount(0);
+});
+
+test('activating a queued quarter keeps the same book and projects from its surviving sessions', async ({ page, context }) => {
+  await page.clock.setFixedTime(new Date('2026-03-29T12:00:00'));
+  const cloud = await setup({ page, context });
+  const origin = cloud.published.snapshot.lineage;
+  await button(page, 'Session').click();
+  await page.locator('#session-position').fill('10');
+  await button(page, 'Add session').click();
+  await expect(page.locator('#session-position')).toHaveValue('');
+  await page.clock.setFixedTime(new Date('2026-03-30T12:00:00'));
+  await page.locator('#session-date').fill('2026-03-30');
+  await page.locator('#session-position').fill('30');
+  await button(page, 'Add session').click();
+  await expect(page.locator('#session-position')).toHaveValue('');
+  await button(page, 'Plan').click();
+  await button(page, 'Plan next quarter').click();
+  await button(page, 'Save plan').click();
+  const files = name => JSON.parse(Buffer.from(cloud.published.snapshot[name], 'base64'));
+  await expect.poll(() => files('books.json').planned_quarter?.start_date).toBe('2026-04-01');
+  const book = files('books.json').sections[0].books[0];
+  cloud.retained = files('sessions.json').sessions[book.id].map(({ id, date, current_page }) => ({
+    id, date, position: current_page, start_position: 0, deleted: false, book_id: book.id, plan_id: origin, format: 'Physical books',
+  }));
+  await page.clock.setFixedTime(new Date('2026-04-01T12:00:00'));
+  await page.reload();
+  await button(page, 'Plan').click();
+  await expect(page.locator('#sync-status')).toHaveText('Synced');
+  await button(page, 'Activate queued quarter').click();
+  await expect.poll(() => files('plan.json').start_date).toBe('2026-04-01');
+  expect(files('plan.json').schedule_revisions).toMatchObject([{ kind: 'initial', start_date: '2026-04-01' }]);
+  expect(files('sessions.json').sessions[book.id]).toEqual([]);
+  expect(files('books.json').sections[0].books[0]).toMatchObject({ id: book.id, current_page: 30, carry_position: 30 });
+  await button(page, 'Reading projections').click();
+  await expect(page.locator('#projection-rows').getByRole('row', { name: /Archived paperback/ })).toContainText('08/04');
+});
+
+test('removing a book before its latest session syncs preserves that session for upload', async ({ page, context }) => {
+  const cloud = await setup({ page, context });
+  const book = JSON.parse(Buffer.from(cloud.published.snapshot['books.json'], 'base64')).sections[0].books[0];
+  await context.setOffline(true);
+  await button(page, 'Session').click();
+  await page.locator('#session-position').fill('12');
+  await button(page, 'Add session').click();
+  await expect(page.locator('#session-position')).toHaveValue('');
+  await button(page, 'Books').click();
+  await openBook(page, book.title);
+  await page.locator('#delete-book').click();
+  await expect(page.locator('#book-delete-question')).toContainText('Its reading sessions will be kept.');
+  await page.locator('#confirm-delete-book').click();
+  await expect(page.locator('#books-board')).not.toContainText(book.title);
+  await context.setOffline(false);
+  const sessionsFile = () => JSON.parse(Buffer.from(cloud.published.snapshot['sessions.json'], 'base64'));
+  await expect.poll(() => Object.values(sessionsFile().retained || {})).toMatchObject([
+    { book_id: book.id, format: 'Physical books', position: 12, start_position: 0, deleted: false },
+  ]);
+  expect(sessionsFile().sessions).toEqual({});
+});
 
 test('an explicit rollover keeps the prior plan browsable without making it current', async ({ page, context }) => {
   const cloud = await setup({ page, context });
