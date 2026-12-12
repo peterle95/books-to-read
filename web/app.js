@@ -664,7 +664,7 @@ function saveLocalBundle(encoded, replacement = false) {
   localStorage.setItem(bundleKey, JSON.stringify(encoded));
   window.dispatchEvent(new Event('reading-plan-saved'));
 }
-const writeBundleFiles = async (updates, replacement = false) => {
+const writeBundleFiles = async (updates, replacement = false, publish) => {
   if (bundleWritePending) throw new Error('A save is already in progress. Wait for it to finish.');
   bundleWritePending = true;
   const controls = [...document.querySelectorAll('button, input, select')].filter((control) => !control.disabled);
@@ -694,7 +694,9 @@ const writeBundleFiles = async (updates, replacement = false) => {
       'books.json': updates['books.json'] || current.books,
       'sessions.json': updates['sessions.json'] || current.sessions }, new WeakMap());
     if (localStorage.getItem(bundleKey) !== original) throw new Error('The plan changed during this save. Try again.');
-    saveLocalBundle(Object.fromEntries(bundleNames.map((name) => [name, encodeFile(data[name])])), replacement);
+    const encoded = Object.fromEntries(bundleNames.map((name) => [name, encodeFile(data[name])]));
+    if (publish) await publish(original, encoded);
+    else saveLocalBundle(encoded, replacement);
     showExports();
   } finally {
     bundleWritePending = false;
@@ -743,7 +745,9 @@ const newPlanDialog = document.querySelector('#create-plan-dialog');
 const newPlanBooks = document.querySelector('#new-plan-books');
 const newPlanError = document.querySelector('#new-plan-error');
 const newPlanAddBook = document.querySelector('#new-plan-add-book');
+const newPlanArchiveNote = document.querySelector('#new-plan-archive-note');
 let creatingPlan = false;
+let rolloverSource;
 document.querySelector('#cancel-new-plan').addEventListener('click', () => {
   if (!creatingPlan) newPlanDialog.close();
 });
@@ -777,7 +781,10 @@ newPlanAddBook.addEventListener('click', () => {
 });
 
 document.querySelector('#new-plan').addEventListener('click', () => {
-  if (readBundleFiles() && !window.confirm('Replace the current plan? Creating the new plan will remove all existing books, reading history, rest days, and the queued quarter.')) return;
+  const current = readBundleFiles();
+  rolloverSource = current && window.ReadingPlanHistory ? localStorage.getItem(bundleKey) : null;
+  if (current && !rolloverSource && !window.confirm('Replace the current plan? Creating the new plan will remove all existing books, reading history, rest days, and the queued quarter.')) return;
+  newPlanArchiveNote.hidden = !rolloverSource;
   newPlanStatus.textContent = '';
   newPlanError.textContent = '';
   newPlanBooks.replaceChildren();
@@ -822,7 +829,10 @@ newPlanForm.addEventListener('submit', async (event) => {
       'plan.json': plan,
       'books.json': withPlanBaselines({ schema_version: 2, sections }, plan),
        'sessions.json': { schema_version: 2, sessions },
-    }, true);
+    }, true, rolloverSource ? (source, encoded) => {
+      if (source !== rolloverSource) throw Error('The local plan changed. Reopen New plan and try again.');
+      return window.ReadingPlanHistory.start(source, encoded);
+    } : undefined);
     newPlanDialog.close();
     localStorage.removeItem(scheduleKey);
     scheduleState = null;

@@ -12,6 +12,13 @@
   const same = (a, b) => !!a && !!b && a.lineage === b.lineage && bundleNames.every(n => a[n] === b[n]);
   const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value);
   const text = message => { status.textContent = message; };
+  // Deliberate opt-in on a loopback test installation only. Deployed pages
+  // must not start calling history RPCs before a separate cutover.
+  const historyEnabled = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
+    && new URLSearchParams(location.search).get('test-plan-history') === '1';
+  const history = el('saved-plans');
+  const historyStatus = el('saved-plans-status'), historyList = el('saved-plans-list'), historyDetail = el('saved-plan-detail');
+  let historyScope, historyRequest = 0;
   let busy = false, queued = false, nextCommand, timer, failures = 0, view, generation = 0;
   function clear() { preview.replaceChildren(); actions.replaceChildren(); el('sync-review-notice').hidden = true; view = null; }
   el('open-sync-review').onclick = () => { showScreen('settings'); preview.focus(); };
@@ -25,6 +32,7 @@
   }
   function connection() {
     const c = service.load();
+    historyConnection(c);
     form.hidden = !!c?.refresh;
     el('sync-signout').hidden = !c?.refresh;
     el('sync-dashboard').hidden = !c?.project;
@@ -52,6 +60,105 @@
     const history = Object.values(data['sessions.json'].sessions).flat().filter(s => !s.deleted);
     return `${plan.start_date} – ${plan.end_date}; ${books.length} books: ${books.map(b => b.title).join(', ')}; ${history.length} reading sessions`;
   }
+  function clearHistory() {
+    historyRequest++;
+    historyStatus.textContent = '';
+    historyList.replaceChildren();
+    historyDetail.replaceChildren();
+  }
+  const signedInScope = c => c?.refresh ? service.scope(c) : null;
+  function historyConnection(c) {
+    if (!historyEnabled) return;
+    const scope = signedInScope(c);
+    if (scope === historyScope) return;
+    historyScope = scope;
+    history.open = false;
+    history.hidden = !scope;
+    clearHistory();
+  }
+  async function readHistory(read, display) {
+    const scope = historyScope, request = ++historyRequest;
+    const active = () => history.open && scope && scope === signedInScope(service.load()) && request === historyRequest;
+    try {
+      const value = await read();
+      if (active()) display(value);
+    } catch (error) {
+      if (active()) historyStatus.textContent = error.message;
+    }
+  }
+  function showSavedPlan(data) {
+    const heading = document.createElement('h3'), period = document.createElement('p');
+    const plan = data['plan.json'], sessions = data['sessions.json'].sessions;
+    heading.textContent = 'Saved plan (read-only)';
+    heading.tabIndex = -1;
+    period.textContent = `${plan.start_date} to ${plan.end_date}`;
+    historyDetail.append(heading, period);
+    if (plan.rest_days?.length) {
+      const restDays = document.createElement('p');
+      restDays.textContent = `Rest days: ${plan.rest_days.map(range => `${range.start_date} to ${range.end_date}`).join(', ')}`;
+      historyDetail.append(restDays);
+    }
+    const books = document.createElement('ul');
+    for (const section of data['books.json'].sections) {
+      for (const book of section.books || []) {
+        const row = document.createElement('li'), entries = document.createElement('ul');
+        row.textContent = `${book.title} (${section.label})`;
+        const log = sessions[book.id.trim()];
+        const deleted = new Set(log.filter(entry => entry.deleted).map(entry => entry.id.trim()));
+        for (const entry of log) {
+          const id = entry.id.trim();
+          if (deleted.has(id)) continue;
+          deleted.add(id); // Ignore duplicate legacy copies of the same session.
+          const item = document.createElement('li');
+          const position = entry.current_page != null ? ` — Read to page ${entry.current_page}`
+            : entry.current_time_seconds != null ? ` — Listened to ${window.formatReadingTime(entry.current_time_seconds)}` : '';
+          item.textContent = `${entry.date}${position}`;
+          entries.append(item);
+        }
+        if (entries.childElementCount) row.append(entries);
+        books.append(row);
+      }
+    }
+    if (books.childElementCount) historyDetail.append(books);
+    else {
+      const empty = document.createElement('p');
+      empty.textContent = 'No books in this plan.';
+      historyDetail.append(empty);
+    }
+    heading.focus();
+  }
+  if (historyEnabled) {
+    addEventListener('storage', () => historyConnection(service.load()));
+    history.addEventListener('toggle', () => {
+      clearHistory();
+      if (!history.open || !historyScope) return;
+      readHistory(() => service.rpc('list_saved_reading_plans'), plans => {
+        if (!Array.isArray(plans) || plans.some(plan => !uuid(plan?.id) || !Number.isFinite(Date.parse(plan.archived_at)))) {
+          throw Error('Could not read the list of past plans.');
+        }
+        historyStatus.textContent = plans.length ? '' : 'No past reading plans.';
+        for (const [index, plan] of plans.entries()) {
+          const item = document.createElement('li'), open = document.createElement('button');
+          open.type = 'button';
+          open.textContent = `View plan saved ${new Date(plan.archived_at).toLocaleString()}`;
+          open.setAttribute('aria-label', `${open.textContent} (${index + 1} of ${plans.length})`);
+          open.addEventListener('click', () => {
+            historyStatus.textContent = '';
+            historyDetail.replaceChildren();
+            readHistory(async () => {
+              const snapshot = await service.rpc('read_saved_reading_plan', { plan_id: plan.id });
+              if (!uuid(snapshot?.lineage) || snapshot.lineage.toLowerCase() !== plan.id.toLowerCase()) {
+                throw Error('Could not read this saved plan.');
+              }
+              return validate(snapshot);
+            }, showSavedPlan);
+          });
+          item.append(open); historyList.append(item);
+        }
+      });
+    });
+    window.ReadingPlanHistory = { start: startPlan };
+  }
   // Journal a local installation together with its new comparison base. A
   // crash between the two localStorage writes must never imply an upload.
   function finish(state) {
@@ -70,6 +177,37 @@
     if (same(JSON.parse(from), candidate)) { store(next); return; }
     const state = { ...next, apply: { from, to: JSON.stringify(candidate) } };
     store(state); finish(state);
+  }
+  async function startPlan(source, encoded) {
+    if (busy) throw Error('Sync is checking the current plan. Try again when it finishes.');
+    const scope = signedInScope(service.load()), state = readState(), base = state.base;
+    if (!navigator.onLine || !scope || state.scope !== scope || state.paused || state.review
+        || state.attempt || state.rebase || state.recovery || state.apply || !uuid(base?.revision)
+        || !same(JSON.parse(source), base.snapshot) || localStorage.getItem(scheduleKey)) {
+      throw Error('Sign in and sync the current plan before starting a new one.');
+    }
+    busy = true;
+    try {
+      const candidate = { ...encoded, lineage: crypto.randomUUID() };
+      await validate(candidate);
+      if (raw() !== source || scope !== signedInScope(service.load())) throw Error('The local plan or connection changed.');
+      let revision;
+      try { revision = await service.rpc('start_reading_plan', { expected: base.revision, snapshot: candidate }); }
+      catch { throw Error('Could not confirm the new plan. Check sync before trying again.'); }
+      if (revision === null) throw Error('The published plan changed. Check sync before starting a new plan.');
+      if (!uuid(revision) || revision === base.revision) throw Error('Could not confirm the new plan. Check sync before trying again.');
+      if (raw() !== source || scope !== signedInScope(service.load())) {
+        throw Error('The new plan was published, but the local plan or connection changed. Check sync before continuing.');
+      }
+      const next = { scope, base: { revision, snapshot: candidate }, apply: { from: source, to: JSON.stringify(candidate) } };
+      store(next); finish(next);
+      history.open = false;
+      clearHistory();
+      clear(); text('Synced');
+    } finally {
+      busy = false;
+      if (queued) { queued = false; schedule(0); }
+    }
   }
   function pauseConnection() {
     let state;
@@ -114,7 +252,7 @@
     } else {
       const backup = 'Have you backed up each existing plan and checked all four files? ';
       if (local && !remote) choose('Publish this plan', 'publish', backup + 'Use this device’s whole plan as the published copy?');
-      if (mode === 'recover' && remote) line('To start over from your local backup instead, first back up the published copy and explicitly clear the project snapshot in the dashboard.');
+      if (mode === 'recover' && remote && !historyEnabled) line('To start over from your local backup instead, first back up the published copy and explicitly clear the project snapshot in the dashboard.');
       if (remote) choose('Adopt published plan', 'adopt', backup + 'Replace this device’s plan with the published copy?');
     }
   }
