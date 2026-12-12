@@ -142,11 +142,11 @@
     }
     return baselines;
   };
-  const chart = (book, label, sessions, state, baselines) => {
+  const chart = (book, label, sessions, state, baselines, recordedAmounts) => {
     const today = window.ReadingSchedule.today(), day = parseDate(today);
     const audio = label.trim() === 'Audiobooks';
     const progress = units(book, audio);
-    const forecast = window.ReadingProjection.forecast({ book, sectionLabel: label, sessions, restDays: state.restDays, today });
+    const forecast = window.ReadingProjection.forecast({ book, sectionLabel: label, sessions, restDays: state.restDays, today, recordedAmounts });
     const baseline = baselines[String(book.id).trim()];
     const scheduledStart = parseDate(baseline?.startDate || state.startDate);
     const deadline = parseDate(baseline?.deadline || state.endDate);
@@ -356,6 +356,7 @@
     cancelAnimationFrame(chartFrame);
     const bundle = readBundleData();
     const choices = [];
+    const retained = bundle && window.forecastReadingSessions(bundle);
     if (bundle) {
       const state = scheduleState || loadSchedule(bundle);
       const baselines = { ...remainingBaselines(bundle), ...state.baselines };
@@ -365,7 +366,10 @@
         const baseline = baselines[String(book.id).trim()];
         const readingToday = progress.remaining > 0 && baseline && baseline.startDate <= today && today <= baseline.deadline;
         if (progress.total > 0 && (all.dataset.show === 'all' || readingToday)) {
-          choices.push({ book, label: section.label, sessions: bundle.sessions[String(book.id).trim()] || [], state, baselines });
+          const sessions = retained ? retained.filter(row =>
+            row.book_id === book.id.trim() && (row.format === 'Audiobooks') === (section.label.trim() === 'Audiobooks'))
+            : bundle.sessions[String(book.id).trim()] || [];
+          choices.push({ book, label: section.label, sessions, state, baselines });
         }
       }
     }
@@ -403,7 +407,7 @@
         return group;
       }));
       const selected = choices.find(({ book }) => book.id === selectedBook);
-      chartContainer.replaceChildren(chart(selected.book, selected.label, selected.sessions, selected.state, selected.baselines));
+      chartContainer.replaceChildren(chart(selected.book, selected.label, selected.sessions, selected.state, selected.baselines, !!retained));
       document.querySelector('#chart-book-summary').textContent = selected.book.title;
     } else {
       chartContainer.replaceChildren(text('p', bundle ? 'No currently reading books. Tap Reading Now in the chart menu\'s Book section to switch to All.' : 'Import a bundle to see charts.'));
@@ -606,17 +610,18 @@
       const day = nthReadingDay(from, count, rest);
       return day <= LAST_DAY ? day : null;
     };
+    const retained = window.forecastReadingSessions(bundle);
     const formats = sections.filter((section) => section.books.length).map((section) => {
       const log = new Map();
       let readToday = false;
-      for (const book of section.books) {
-        for (const session of bundle.sessions[String(book.id).trim()] || []) {
-          if (session.deleted) continue;
-          const day = parseDate(session.date), value = Number(section.audio ? session.time_listened_seconds : session.pages_read) || 0;
-          if (day > today) continue;
-          if (day === today && value > 0) readToday = true;
-          log.set(day, (log.get(day) || 0) + value);
-        }
+      const sessions = retained ? retained.filter(row => row.format === section.label)
+        : section.books.flatMap(book => bundle.sessions[String(book.id).trim()] || []);
+      for (const session of sessions) {
+        if (session.deleted) continue;
+        const day = parseDate(session.date), value = Number(section.audio ? session.time_listened_seconds : session.pages_read) || 0;
+        if (day > today) continue;
+        if (day === today && value > 0) readToday = true;
+        log.set(day, (log.get(day) || 0) + value);
       }
       const from = Math.max(planStart, readToday ? today + 1 : today);
       const paces = pacesOf(log);

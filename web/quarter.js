@@ -117,7 +117,7 @@
   };
 
   // Unfinished books carry forward in order; finished books and their history leave the plan.
-  const activate = (booksFile, todayIso) => {
+  const activate = (booksFile, todayIso, { retainHistory = false } = {}) => {
     const planned = plannedFromBundle(booksFile);
     if (!planned) return null;
     if (parseDate(todayIso) < parseDate(planned.startDate)) return null;
@@ -132,6 +132,15 @@
           const id = String(book.id).trim();
           if ((remaining.get(id) ?? 0) <= 0) continue;
           const copied = { ...book, number: merged.books.length + 1 };
+          if (retainHistory && source === booksFile.sections) {
+            copied.start_date_override = copied.deadline_override = copied.target_completed_date = null;
+            const audio = target.label === AUDIOBOOKS;
+            const { completed } = window.ReadingSchedule.units(book, audio);
+            if (completed > 0) {
+              const start = Number(audio ? book.start_time_seconds ?? 0 : book.start_page ?? 1);
+              copied.carry_position = start + completed - (audio ? 0 : 1);
+            }
+          }
           numbers.set(index + 1, copied.number);
           numbers.set(id, copied.number);
           merged.books.push(copied);
@@ -147,7 +156,9 @@
       }
       return merged;
     });
-    return { sections, start, end: periodEnd(start) };
+    const sessions = retainHistory ? Object.fromEntries(sections.flatMap(section =>
+      section.books.map(book => [book.id.trim(), []]))) : undefined;
+    return { sections, start, end: periodEnd(start), ...(retainHistory && { sessions }) };
   };
 
   window.ReadingQuarter = {
