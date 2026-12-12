@@ -2,31 +2,16 @@ const { test, expect } = require('@playwright/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
 
 const raw = (page) => page.evaluate(() => localStorage.getItem('reading-plan-bundle-v1'));
 const read = (page) => page.evaluate(() => readBundleFiles());
-const desktopCsv = (file) => execFileSync('python', ['-c', `
-import sys
-from datetime import date
-from reading_plan import Book, BookSection, SummaryStatsOptions, build_section_plans, write_csv
-s = [
-    BookSection('Physical books', [Book(1, 'Zero start paper', 0, 100, current_page=10)], []),
-    BookSection('Digital books', [Book(1, 'Zero start digital', 0, 0)], []),
-    BookSection('Audiobooks', [], []),
-]
-plans, total, pace, status = build_section_plans(s, date(2026, 10, 1), date(2026, 12, 31), [])
-write_csv(sys.argv[1], plans, date(2026, 10, 1), date(2026, 12, 31), total, pace, status, 'Quarter end',
-          SummaryStatsOptions(True, True, True, True, True), [])
-`, file]);
 
 test('page-zero physical and digital books survive CSV import, export and reimport', async ({ page }) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'csv-zero-'));
   try {
     await page.goto('./');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
-    const desktop = path.join(directory, 'desktop.csv');
-    desktopCsv(desktop);
+    const desktop = path.join(__dirname, 'fixtures', 'page-zero.csv');
     await page.getByLabel('CSV plan file').setInputFiles(desktop);
     page.once('dialog', (dialog) => dialog.accept());
     const firstRevision = await page.evaluate(() => readBundleFiles()?.manifest.revision ?? -1);
@@ -44,13 +29,10 @@ test('page-zero physical and digital books survive CSV import, export and reimpo
     await page.getByRole('button', { name: 'Export CSV plan', exact: true }).click();
     const exported = path.join(directory, 'web.csv');
     await (await download).saveAs(exported);
-    execFileSync('python', ['-c', `
-import sys
-from reading_plan import load_csv_plan
-sections = load_csv_plan(sys.argv[1])[0]
-assert [(b.title, b.start_page, b.end_page, b.current_page) for b in sections[0].books] == [('Zero start paper', 0, 100, 10)]
-assert [(b.title, b.start_page, b.end_page, b.current_page) for b in sections[1].books] == [('Zero start digital', 0, 0, None)]
-`, exported]);
+    expect(fs.readFileSync(exported, 'utf8').split(/\r?\n/)).toEqual(expect.arrayContaining([
+      '"1","Zero start paper","0","100","10","101","11"',
+      '"1","Zero start digital","0","0","","1","0"',
+    ]));
 
     // The app must accept the CSV it just wrote for a page-zero book.
     await page.getByLabel('CSV plan file').setInputFiles(exported);

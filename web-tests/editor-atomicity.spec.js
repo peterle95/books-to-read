@@ -2,25 +2,17 @@ const { test, expect } = require('@playwright/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const { writeFixtureBundle, setFixtureTime } = require('./fixture-bundle');
 
 let directory;
 test.beforeAll(() => {
   directory = fs.mkdtempSync(path.join(os.tmpdir(), 'reading-editor-atomicity-'));
-  execFileSync('python', ['-c', `
-import sys
-from datetime import date, timedelta
-from reading_plan import Book, BookSection, SummaryStatsOptions, add_reading_session, write_json_bundle
-today = date.today()
-paper = Book(1, 'Paper', 1, 100, id='paper')
-add_reading_session(paper, today, 20)
-sections = [BookSection('Physical books', [paper, Book(2, 'Other', 1, 100, id='other')], []), BookSection('Digital books', [], []), BookSection('Audiobooks', [], [])]
-write_json_bundle(sys.argv[1], sections, today - timedelta(days=5), today + timedelta(days=30), 'Quarter end', SummaryStatsOptions(True, True, True, True, True))
-`, directory]);
+  writeFixtureBundle('editor-atomicity', directory);
 });
 test.afterAll(() => fs.rmSync(directory, { recursive: true, force: true }));
 
 test.beforeEach(async ({ page }) => {
+  await setFixtureTime(page);
   await page.goto('./');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByLabel('Bundle files').setInputFiles(['plan.json', 'books.json', 'sessions.json', 'manifest.json'].map((name) => path.join(directory, name)));

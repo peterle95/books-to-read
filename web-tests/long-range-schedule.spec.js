@@ -1,6 +1,6 @@
 const { test, expect } = require('@playwright/test');
 const { createHash } = require('node:crypto');
-const { execFileSync } = require('node:child_process');
+const { readingDayCounts } = require('./fixtures/desktop-oracles.json');
 
 test.use({ timezoneId: 'UTC' });
 
@@ -27,17 +27,6 @@ const longRangeBundle = () => {
   return files;
 };
 
-const desktopCounts = `
-import json, sys
-from datetime import date
-from reading_plan import available_reading_days_count, rest_day_ranges_from_json
-sys.stdout.write(json.dumps([
-    available_reading_days_count(date.fromisoformat(item['start']), date.fromisoformat(item['end']),
-                                 rest_day_ranges_from_json(item['restDays']))
-    for item in json.loads(sys.stdin.read())
-]))
-`;
-
 test('reading-day counts match listed days and the desktop model', async ({ page }) => {
   await page.goto('./');
   const cases = [
@@ -49,13 +38,12 @@ test('reading-day counts match listed days and the desktop model', async ({ page
     { start: '0099-12-31', end: '0100-01-01', restDays: [] },
     { start: '2024-02-28', end: '2024-03-01', restDays: [{ start_date: '2024-02-29', end_date: '2024-02-29' }] },
   ];
-  const expected = JSON.parse(execFileSync('python', ['-c', desktopCounts], { input: JSON.stringify(cases) }).toString());
   const actual = await page.evaluate((items) => items.map((item) => {
     const api = window.ReadingSchedule;
     const list = api.availableReadingDays(item.start, item.end, item.restDays);
     return { count: api.availableDayCount(item.start, item.end, item.restDays), length: list.length, first: list[0], last: list.at(-1) };
   }), cases);
-  expect(actual.map((item) => item.count)).toEqual(expected);
+  expect(actual.map((item) => item.count)).toEqual(readingDayCounts);
   for (const [index, item] of actual.entries()) expect(item.count, cases[index].start).toBe(item.length);
   expect(actual[2]).toEqual({ count: 2, length: 2, first: '0099-12-31', last: '0100-01-01' });
   expect(actual[3]).toEqual({ count: 2, length: 2, first: '2024-02-28', last: '2024-03-01' });

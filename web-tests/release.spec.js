@@ -5,7 +5,8 @@ const { addBook, arrange, openBook, saveDetail } = require('./books-helper');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const { writeFixtureBundle, setFixtureTime } = require('./fixture-bundle');
+const { readBackup } = require('./backup-helper');
 
 const names = ['plan.json', 'books.json', 'sessions.json', 'manifest.json'];
 const tab = (page, name) => page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name, exact: true }).click();
@@ -13,13 +14,8 @@ const editBook = openBook;
 async function withPlan(page, run) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'reading-release-'));
   try {
-    await page.clock.setFixedTime(new Date('2026-11-25T12:00:00'));
-    execFileSync('python', ['-c', `
-from datetime import date
-from reading_plan import Book, BookSection, SummaryStatsOptions, write_json_bundle
-import sys
-write_json_bundle(sys.argv[1], [BookSection(label, [], []) for label in ['Physical books', 'Digital books', 'Audiobooks']], date(2026, 10, 1), date(2026, 12, 31), 'Quarter end', SummaryStatsOptions(True, True, True, True, True))
-`, directory]);
+    await setFixtureTime(page);
+    writeFixtureBundle('empty-quarter', directory);
     await page.goto('./');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByLabel('Bundle files').setInputFiles(names.map((name) => path.join(directory, name)));
@@ -30,29 +26,24 @@ write_json_bundle(sys.argv[1], [BookSection(label, [], []) for label in ['Physic
   }
 }
 
-async function checkExport(page, directory, assertions) {
-  await page.getByRole('button', { name: 'Session', exact: true }).click();
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+async function downloadBackup(page) {
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export bundle ZIP' }).click();
-  const zip = path.join(directory, 'backup.zip');
-  await (await download).saveAs(zip);
-  execFileSync('python', ['-c', `
-import sys, zipfile
-from pathlib import Path
-from reading_plan import load_json_bundle, SummaryStatsOptions
-destination = Path(sys.argv[1]) / 'exported'
-destination.mkdir(exist_ok=True)
-with zipfile.ZipFile(sys.argv[2]) as archive:
-    assert sorted(archive.namelist()) == sorted(['plan.json', 'books.json', 'sessions.json', 'manifest.json'])
-    archive.extractall(destination)
-sections, start, end, label, name, options, rest, planned = load_json_bundle(destination, include_planned=True)
-${assertions}
-`, directory, zip]);
+  const files = readBackup(await (await download).path());
+  const plan = JSON.parse(Buffer.from(files['plan.json']));
+  const books = JSON.parse(Buffer.from(files['books.json']));
+  const { sessions } = JSON.parse(Buffer.from(files['sessions.json']));
+  return { files, plan, books, sessions };
 }
 
-test('saved web plan dates and rest days transfer to desktop', async ({ page }) => {
-  await withPlan(page, async (directory) => {
+async function backupFromSessionSettings(page) {
+  await page.getByRole('button', { name: 'Session', exact: true }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  return downloadBackup(page);
+}
+
+test('saved web plan dates and rest days are included in the backup', async ({ page }) => {
+  await withPlan(page, async () => {
     await tab(page, 'Plan');
     page.once('dialog', (dialog) => dialog.accept());
     await page.getByRole('button', { name: 'New plan', exact: true }).click();
@@ -71,13 +62,15 @@ test('saved web plan dates and rest days transfer to desktop', async ({ page }) 
     await page.reload();
     await tab(page, 'Plan');
     await expect(page.locator('#plan-period-dates')).toHaveText('Oct 1 – Dec 20');
-    await checkExport(page, directory, `assert end.isoformat() == '2026-12-20'
-assert len(rest) == 1 and rest[0].start_date.isoformat() == '2026-11-10'`);
+    const { plan } = await backupFromSessionSettings(page);
+    expect(plan).toMatchObject({
+      end_date: '2026-12-20', rest_days: [{ start_date: '2026-11-10', end_date: '2026-11-11' }],
+    });
   });
 });
 
-test('books in all formats can be created and edited offline, then opened on desktop', async ({ page, context }) => {
-  await withPlan(page, async (directory) => {
+test('books in all formats can be created and edited offline, then exported', async ({ page, context }) => {
+  await withPlan(page, async () => {
     await tab(page, 'Books');
     await page.evaluate(() => navigator.serviceWorker.ready);
     await context.setOffline(true);
@@ -101,34 +94,18 @@ test('books in all formats can be created and edited offline, then opened on des
     await page.getByRole('button', { name: 'Add session', exact: true }).click();
     await expect(page.getByTestId('editor-status')).toBeEmpty();
     await page.waitForFunction(() => typeof bundleWritePending === 'undefined' || !bundleWritePending);
-    await checkExport(page, directory, `assert [s.books[0].title for s in sections] == ['Paper revised', 'Digital', 'Audio']
-assert sections[1].books[0].start_page == 10
-assert sections[2].books[0].end_page == 3600
-assert sections[2].books[0].current_page == 600
-assert sections[2].books[0].reading_sessions[0].pages_read == 600`);
+    const { books, sessions } = await backupFromSessionSettings(page);
+    const [paper, digital, audio] = books.sections.map((section) => section.books[0]);
+    expect([paper.title, digital.title, audio.title]).toEqual(['Paper revised', 'Digital', 'Audio']);
+    expect(digital.start_page).toBe(10);
+    expect(audio).toMatchObject({ end_time_seconds: 3600, current_time_seconds: 600 });
+    expect(sessions[audio.id][0].time_listened_seconds).toBe(600);
   });
 });
 
 test('positive imported chain mismatches self-heal and export canonical history', async ({ page }) => {
   await withPlan(page, async (directory) => {
-    execFileSync('python', ['-c', `
-from datetime import date
-from pathlib import Path
-import sys, json, hashlib
-from reading_plan import Book, BookSection, SummaryStatsOptions, add_reading_session, write_json_bundle, read_json_bundle_metadata
-p = Path(sys.argv[1])
-b = Book(1, 'Repair', 1, 100, id='repair')
-add_reading_session(b, date(2026,11,1), 10)
-add_reading_session(b, date(2026,11,2), 30)
-write_json_bundle(p, [BookSection('Physical books', [b], []), BookSection('Digital books', [], []), BookSection('Audiobooks', [], [])], date(2026,10,1), date(2026,12,31), 'Quarter end', SummaryStatsOptions(True,True,True,True,True), metadata=read_json_bundle_metadata(p))
-s = json.loads((p/'sessions.json').read_text())
-s['sessions']['repair'].reverse()
-for event in s['sessions']['repair']: event['pages_read'] = 1
-(p/'sessions.json').write_text(json.dumps(s))
-m = json.loads((p/'manifest.json').read_text())
-m['files']['sessions.json'] = hashlib.sha256((p/'sessions.json').read_bytes()).hexdigest()
-(p/'manifest.json').write_text(json.dumps(m))
-`, directory]);
+    writeFixtureBundle('mismatched-history', directory);
     await page.getByLabel('Bundle files').setInputFiles(names.map((name) => path.join(directory, name)));
     await confirmBundleImport(page);
     await page.reload();
@@ -136,52 +113,25 @@ m['files']['sessions.json'] = hashlib.sha256((p/'sessions.json').read_bytes()).h
     await page.getByRole('button', { name: 'Entries', exact: true }).click();
     await expect(page.getByRole('list', { name: 'Reading history', exact: true })).toContainText('contribution 20');
     await page.getByRole('button', { name: 'Close', exact: true }).click();
-    await checkExport(page, directory, `assert [s.pages_read for s in sections[0].books[0].reading_sessions] == [10, 20]`);
+    const { sessions } = await backupFromSessionSettings(page);
+    expect(sessions.repair.map((session) => session.pages_read)).toEqual([10, 20]);
   });
 });
 
 test('import canonicalizes reversed history even when its contributions already match', async ({ page }) => {
   await withPlan(page, async (directory) => {
     const files = names.map((name) => path.join(directory, name));
-    execFileSync('python', ['-c', `
-from datetime import date
-from pathlib import Path
-import sys, json, hashlib
-from reading_plan import Book, BookSection, SummaryStatsOptions, add_reading_session, write_json_bundle, read_json_bundle_metadata
-p = Path(sys.argv[1]); b = Book(1, 'Ordered', 1, 100, id='ordered')
-add_reading_session(b, date(2026,11,1), 10); add_reading_session(b, date(2026,11,2), 30)
-write_json_bundle(p, [BookSection('Physical books', [b], []), BookSection('Digital books', [], []), BookSection('Audiobooks', [], [])], date(2026,10,1), date(2026,12,31), 'Quarter end', SummaryStatsOptions(True,True,True,True,True), metadata=read_json_bundle_metadata(p))
-s = json.loads((p/'sessions.json').read_text()); s['sessions']['ordered'].reverse()
-(p/'sessions.json').write_text(json.dumps(s)); m = json.loads((p/'manifest.json').read_text())
-m['files']['sessions.json'] = hashlib.sha256((p/'sessions.json').read_bytes()).hexdigest()
-(p/'manifest.json').write_text(json.dumps(m))
-`, directory]);
+    writeFixtureBundle('reversed-history', directory);
     await page.getByLabel('Bundle files').setInputFiles(files);
     await confirmBundleImport(page);
-    const download = page.waitForEvent('download');
-    await page.getByRole('button', { name: 'Export bundle ZIP' }).click();
-    const zip = path.join(directory, 'ordered.zip'); await (await download).saveAs(zip);
-    execFileSync('python', ['-c', `
-import sys, zipfile, json
-with zipfile.ZipFile(sys.argv[1]) as archive: events = json.loads(archive.read('sessions.json'))['sessions']['ordered']
-assert [s['current_page'] for s in events] == [10,30]
-assert [s['pages_read'] for s in events] == [10,20]
-`, zip]);
+    const { sessions } = await downloadBackup(page);
+    expect(sessions.ordered.map(({ current_page, pages_read }) => [current_page, pages_read])).toEqual([[10, 10], [30, 20]]);
   });
 });
 
 test('renaming imported books retains progress represented without a current-position field', async ({ page }) => {
   await withPlan(page, async (directory) => {
-    execFileSync('python', ['-c', `
-from datetime import date
-from pathlib import Path
-import sys, json, hashlib
-from reading_plan import Book, BookSection, SummaryStatsOptions, write_json_bundle, read_json_bundle_metadata
-p=Path(sys.argv[1])
-write_json_bundle(p,[BookSection('Physical books',[Book(1,'Implicit paper',1,100,current_page=40,id='paper')],[]),BookSection('Digital books',[],[]),BookSection('Audiobooks',[Book(1,'Implicit audio',0,3600,current_page=600,id='audio')],[])],date(2026,10,1),date(2026,12,31),'Quarter end',SummaryStatsOptions(True,True,True,True,True),metadata=read_json_bundle_metadata(p))
-b=json.loads((p/'books.json').read_text()); del b['sections'][0]['books'][0]['current_page']; del b['sections'][2]['books'][0]['current_time_seconds']
-(p/'books.json').write_text(json.dumps(b)); m=json.loads((p/'manifest.json').read_text()); m['files']['books.json']=hashlib.sha256((p/'books.json').read_bytes()).hexdigest(); (p/'manifest.json').write_text(json.dumps(m))
-`, directory]);
+    writeFixtureBundle('implicit-progress', directory);
     await page.getByLabel('Bundle files').setInputFiles(names.map((name) => path.join(directory, name)));
     await confirmBundleImport(page);
     await tab(page, 'Books');
@@ -191,13 +141,14 @@ b=json.loads((p/'books.json').read_text()); del b['sections'][0]['books'][0]['cu
       await saveDetail(page);
     }
     await page.reload();
-    await checkExport(page, directory, `assert sections[0].books[0].current_page == 40
-assert sections[2].books[0].current_page == 600`);
+    const { books } = await backupFromSessionSettings(page);
+    expect(books.sections[0].books[0]).toMatchObject({ title: 'Implicit paper revised', current_page: 40 });
+    expect(books.sections[2].books[0]).toMatchObject({ title: 'Implicit audio revised', current_time_seconds: 600 });
   });
 });
 
 test('backdated history can be recorded, corrected and deleted without changing the baseline', async ({ page, context }) => {
-  await withPlan(page, async (directory) => {
+  await withPlan(page, async () => {
     await tab(page, 'Books');
     await addBook(page, 'Physical books', { title: 'History', from: '1', to: '100' });
     await page.evaluate(() => navigator.serviceWorker.ready);
@@ -226,10 +177,10 @@ test('backdated history can be recorded, corrected and deleted without changing 
     await expect(page.getByTestId('editor-status')).toContainText('advance');
     await page.locator('#session-entry-cancel').click();
     await page.locator('#close-entries').click();
-    await checkExport(page, directory, `book = sections[0].books[0]
-assert book.current_page == 30
-assert [s.pages_read for s in book.reading_sessions] == [15, 15]
-assert book.baseline_schedule.daily_target == 100 / 92`);
+    const corrected = await backupFromSessionSettings(page);
+    const book = corrected.books.sections[0].books[0];
+    expect(book).toMatchObject({ current_page: 30, baseline_schedule: { daily_target: 100 / 92 } });
+    expect(corrected.sessions[book.id].map((session) => session.pages_read)).toEqual([15, 15]);
     await tab(page, 'Session');
     await page.getByRole('button', { name: 'Entries', exact: true }).click();
     await page.getByRole('button', { name: 'Delete session History 2026-11-01', exact: true }).click();
@@ -237,33 +188,23 @@ assert book.baseline_schedule.daily_target == 100 / 92`);
     await expect(page.getByTestId('editor-status')).toBeEmpty();
     await page.waitForFunction(() => typeof bundleWritePending === 'undefined' || !bundleWritePending);
     await page.getByRole('button', { name: 'Close', exact: true }).click();
-    await checkExport(page, directory, `book = sections[0].books[0]
-assert book.current_page == 30
-assert [s.pages_read for s in book.reading_sessions if not s.deleted] == [30]
-assert sum(s.deleted for s in book.reading_sessions) == 1`);
+    const deleted = await backupFromSessionSettings(page);
+    expect(deleted.books.sections[0].books[0].current_page).toBe(30);
+    expect(deleted.sessions[book.id].filter((session) => !session.deleted).map((session) => session.pages_read)).toEqual([30]);
+    expect(deleted.sessions[book.id].filter((session) => session.deleted)).toHaveLength(1);
   });
 });
 
-test('a synthetic reading plan transfers desktop to web and back without losing history', async ({ page }) => {
+test('a desktop fixture imports, exports and restores without losing history', async ({ page }) => {
   await withPlan(page, async (directory) => {
     const source = path.join(directory, 'source');
-    execFileSync('python', ['-c', `
-from datetime import date
-import sys
-from reading_plan import Book, BookSection, SummaryStatsOptions, add_reading_session, write_json_bundle
-sections = [
-    BookSection('Physical books', [Book(1, 'Paper history', 1, 100, id='paper'), Book(2, 'Paper companion', 1, 80, id='paper-companion')], [(1, 2)]),
-    BookSection('Digital books', [Book(1, 'Digital history', 1, 120, id='digital'), Book(2, 'Digital companion', 1, 60, id='digital-companion')], []),
-    BookSection('Audiobooks', [Book(1, 'Audio history', 0, 3600, id='audio'), Book(2, 'Audio companion', 0, 7200, id='audio-companion')], []),
-]
-add_reading_session(sections[0].books[0], date(2026, 11, 1), 10)
-add_reading_session(sections[0].books[0], date(2026, 11, 2), 30)
-add_reading_session(sections[1].books[0], date(2026, 11, 1), 20, 'Digital books')
-add_reading_session(sections[2].books[0], date(2026, 11, 1), 3000, 'Audiobooks')
-write_json_bundle(sys.argv[1], sections, date(2026, 10, 1), date(2026, 12, 31), 'Quarter end', SummaryStatsOptions(True, True, True, True, True))
-`, source]);
+    writeFixtureBundle('history-transfer', source);
     const original = Object.fromEntries(names.map((name) => [name, fs.readFileSync(path.join(source, name))]));
-    const first = JSON.parse(original['books.json']).sections[0].books[0];
+    const expectedBooks = JSON.parse(original['books.json']);
+    const expectedSessions = JSON.parse(original['sessions.json']).sessions;
+    const first = expectedBooks.sections[0].books[0];
+    expect(expectedBooks.sections.flatMap((section) => section.books)).toHaveLength(6);
+    expect(Object.values(expectedSessions).flat()).toHaveLength(4);
     await page.getByLabel('Bundle files').setInputFiles(names.map((name) => ({ name, mimeType: 'application/json', buffer: original[name] })));
     page.once('dialog', (dialog) => dialog.accept());
     await page.getByRole('button', { name: 'Import bundle' }).click();
@@ -272,31 +213,25 @@ write_json_bundle(sys.argv[1], sections, date(2026, 10, 1), date(2026, 12, 31), 
     await editBook(page, first.title);
     await page.locator('#book-title').fill(`${first.title} — web transfer check`);
     await saveDetail(page);
-    await checkExport(page, directory, `from shutil import copy2
-from reading_plan import write_json_bundle, read_json_bundle_metadata
-source = Path(sys.argv[1]) / 'source'
-baseline = Path(sys.argv[1]) / 'baseline'
-baseline.mkdir()
-for filename in ['plan.json', 'books.json', 'sessions.json', 'manifest.json']: copy2(source / filename, baseline / filename)
-expected, *details = load_json_bundle(baseline, include_planned=True)
-assert sum(len(section.books) for section in expected) == 6
-assert sum(len(book.reading_sessions) for section in expected for book in section.books) == 4
-expected[0].books[0].title += ' — web transfer check'
-assert sections == expected
-assert [start, end, label, name, options, rest, planned] == details
-write_json_bundle(destination, sections, start, end, label, options, rest, planned_quarter=planned, metadata=read_json_bundle_metadata(destination))`);
-    // Complete the second desktop → web leg using the desktop-written generation.
-    await page.getByLabel('Bundle files').setInputFiles(names.map((name) => path.join(directory, 'exported', name)));
+    const backup = await backupFromSessionSettings(page);
+    const revised = `${first.title} — web transfer check`;
+    first.title = revised;
+    expect(backup.books).toEqual(expectedBooks);
+    expect(backup.sessions).toEqual(expectedSessions);
+    expect(backup.plan).toEqual(JSON.parse(original['plan.json']));
+    await page.getByLabel('Bundle files').setInputFiles(names.map((name) => ({
+      name, mimeType: 'application/json', buffer: Buffer.from(backup.files[name]),
+    })));
     await confirmBundleImport(page);
     await tab(page, 'Books');
-    await editBook(page, `${first.title} — web transfer check`);
-    await expect(page.locator('#book-title')).toHaveValue(`${first.title} — web transfer check`);
+    await editBook(page, revised);
+    await expect(page.locator('#book-title')).toHaveValue(revised);
     for (const name of names) expect(fs.readFileSync(path.join(source, name))).toEqual(original[name]);
   });
 });
 
 test('clock input, start-date overrides, preserved summary settings and planned-book edits transfer', async ({ page }) => {
-  await withPlan(page, async (directory) => {
+  await withPlan(page, async () => {
     await tab(page, 'Books');
     await addBook(page, 'Audiobooks', { title: 'Clock audio', from: '0:00', to: '2:00:30' });
     await editBook(page, 'Clock audio');
@@ -306,10 +241,7 @@ test('clock input, start-date overrides, preserved summary settings and planned-
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Save summary settings' })).toHaveCount(0);
     await tab(page, 'Plan');
-    const [expectedStart, expectedEnd] = await page.evaluate(() => {
-      const start = ReadingQuarter.nextQuarterStart(ReadingSchedule.today());
-      return [start, ReadingQuarter.periodEnd(start)];
-    });
+    const [expectedStart, expectedEnd] = ['2027-01-01', '2027-03-31'];
     await page.getByRole('button', { name: 'Plan next quarter', exact: true }).click();
     await expect(page.locator('#quarter-dialog-heading')).toHaveText(`Next quarter — ${expectedStart} to ${expectedEnd}`);
     await page.locator('#quarter-dialog').getByRole('combobox', { name: 'Format', exact: true }).click();
@@ -324,29 +256,21 @@ test('clock input, start-date overrides, preserved summary settings and planned-
     await page.locator('#save-quarter').click();
     await expect(page.locator('#planned-quarter-summary')).toContainText(`Queued: ${expectedStart} to ${expectedEnd}`);
     await page.reload();
-    await checkExport(page, directory, `book = sections[2].books[0]
-assert book.end_page == 7230
-assert book.start_date_override.isoformat() == '2026-11-10'
-assert book.baseline_schedule.start_date.isoformat() == '2026-11-10'
-assert options == SummaryStatsOptions(True, True, True, True, True)
-assert planned.start_date.isoformat() == '${expectedStart}'
-assert planned.sections[2].books[0].title == 'Next revised'
-assert planned.sections[2].books[0].end_page == 3600`);
+    const { plan, books } = await backupFromSessionSettings(page);
+    expect(books.sections[2].books[0]).toMatchObject({
+      end_time_seconds: 7230, start_date_override: '2026-11-10', baseline_schedule: { start_date: '2026-11-10' },
+    });
+    expect(plan.stats_options).toEqual({
+      book_counts: true, page_share: true, average_pages: true, reading_period: true, pace_driver: true,
+    });
+    expect(books.planned_quarter.start_date).toBe(expectedStart);
+    expect(books.planned_quarter.sections[2].books[0]).toMatchObject({ title: 'Next revised', end_time_seconds: 3600 });
   });
 });
 
 test('desktop CSV imports and web CSV exports preserve ranges, groups, rest days and progress', async ({ page }) => {
   await withPlan(page, async (directory) => {
-    const csv = path.join(directory, 'desktop.csv');
-    execFileSync('python', ['-c', `
-import sys
-from datetime import date
-from reading_plan import Book, BookSection, SummaryStatsOptions, RestDayRange, build_section_plans, write_csv
-s = [BookSection('Physical books', [Book(1, 'Quoted, "title"', 5, 104, current_page=20), Book(2, 'Companion', 1, 50)], [(1,2)]), BookSection('Digital books', [Book(1, 'Digital', 1, 20)], []), BookSection('Audiobooks', [Book(1, 'Audio', 0, 7230, current_page=600)], [])]
-r = [RestDayRange(date(2026,11,10), date(2026,11,11))]
-plans, total, pace, status = build_section_plans(s, date(2026,10,1), date(2026,12,31), r)
-write_csv(sys.argv[1], plans, date(2026,10,1), date(2026,12,31), total, pace, status, 'Quarter end', SummaryStatsOptions(True,True,True,True,True), r)
-`, csv]);
+    const csv = path.join(__dirname, 'fixtures', 'transfer.csv');
     await page.getByLabel('CSV plan file').setInputFiles(csv);
     page.once('dialog', (dialog) => dialog.accept());
     const csvRevision = await page.evaluate(() => readBundleFiles()?.manifest.revision ?? -1);
@@ -357,15 +281,23 @@ write_csv(sys.argv[1], plans, date(2026,10,1), date(2026,12,31), total, pace, st
     await page.getByRole('button', { name: 'Export CSV plan', exact: true }).click();
     const exported = path.join(directory, 'web.csv');
     await (await download).saveAs(exported);
-    execFileSync('python', ['-c', `
-import sys
-from reading_plan import load_csv_plan
-expected = load_csv_plan(sys.argv[1]); actual = load_csv_plan(sys.argv[2])
-assert actual[1:] == expected[1:]
-for a, e in zip(actual[0], expected[0]):
-    assert a.label == e.label and a.simultaneous_groups == e.simultaneous_groups
-    assert [(b.title,b.start_page,b.end_page,b.current_page) for b in a.books] == [(b.title,b.start_page,b.end_page,b.current_page) for b in e.books]
-`, csv, exported]);
+    // Check the CSV itself so a matching import and export bug cannot hide data loss.
+    const rows = fs.readFileSync(exported, 'utf8').split(/\r?\n/);
+    expect(rows.slice(0, 4)).toEqual([
+      '"Reading plan"', '"Start date","2026-10-01"', '"Quarter end","2026-12-31"', '"Rest days","2026-11-10/2026-11-11"',
+    ]);
+    expect(rows.slice(5)).toEqual([
+      '"Physical books"', '"Daily pace",""', '"Simultaneous groups","1,2"',
+      '"Book","Title","Start page","End page","Current page","Pages","Read pages"',
+      '"1","Quoted, ""title""","5","104","20","100","16"',
+      '"2","Companion","1","50","","50","0"',
+      '', '"Digital books"', '"Daily pace",""', '"Simultaneous groups",""',
+      '"Book","Title","Start page","End page","Current page","Pages","Read pages"',
+      '"1","Digital","1","20","","20","0"',
+      '', '"Audiobooks"', '"Daily pace",""', '"Simultaneous groups",""',
+      '"Book","Title","Start time","End time","Remaining time","Duration"',
+      '"1","Audio","0:00:00","2:00:30","1:50:30","2:00:30"',
+    ]);
   });
 });
 
@@ -405,14 +337,15 @@ test('charts default to unfinished reading, All includes finished books, and met
 });
 
 test('book positions and deletion persist, while invalid range edits leave the saved book intact', async ({ page }) => {
-  await withPlan(page, async (directory) => {
+  await withPlan(page, async () => {
     await tab(page, 'Books');
     for (const title of ['First', 'Second']) await addBook(page, 'Physical books', { title, from: '1', to: '50' });
     const physical = await arrange(page, 'Physical books');
     await physical.getByRole('button', { name: 'Move Second up', exact: true }).click();
     await expect(page.getByTestId('editor-status')).toBeEmpty();
     await page.waitForFunction(() => typeof bundleWritePending === 'undefined' || !bundleWritePending);
-    await checkExport(page, directory, `assert [b.title for b in sections[0].books] == ['Second', 'First']`);
+    const reordered = await backupFromSessionSettings(page);
+    expect(reordered.books.sections[0].books.map((book) => book.title)).toEqual(['Second', 'First']);
     await tab(page, 'Books');
     await editBook(page, 'Second');
     await page.locator('#book-to').fill('0');
@@ -427,8 +360,8 @@ test('book positions and deletion persist, while invalid range edits leave the s
     await expect(page.locator('#book-detail')).toBeHidden();
     await expect(page.getByTestId('editor-status')).toBeEmpty();
     await page.waitForFunction(() => typeof bundleWritePending === 'undefined' || !bundleWritePending);
-    await checkExport(page, directory, `assert len(sections[0].books) == 1
-assert sections[0].books[0].title == 'Second' and sections[0].books[0].end_page == 50`);
+    const deleted = await backupFromSessionSettings(page);
+    expect(deleted.books.sections[0].books).toEqual([expect.objectContaining({ title: 'Second', end_page: 50 })]);
   });
 });
 const { openChartPanel, chartBookOption, toggleChartAll, chartBookEntries } = require('./chart-menu-helpers');

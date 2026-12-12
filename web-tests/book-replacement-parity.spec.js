@@ -2,7 +2,8 @@ const { test, expect } = require('@playwright/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const { writeFixtureBundle, setFixtureTime } = require('./fixture-bundle');
+const { extractBackup } = require('./backup-helper');
 const { confirmBundleImport } = require('./bundle-helper');
 const { openBook, saveDetail } = require('./books-helper');
 
@@ -18,22 +19,8 @@ for (const audio of [false, true]) {
     test(`${audio ? 'audio' : 'page'} replacement: ${change.name}`, async ({ page }) => {
       const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'book-replacement-'));
       try {
-        execFileSync('python', ['-c', `
-import sys
-from datetime import date, timedelta
-from reading_plan import BaselineSchedule, Book, BookSection, ReadingSession, SummaryStatsOptions, write_json_bundle
-today = date.today()
-sections = []
-for label in ['Physical books', 'Digital books', 'Audiobooks']:
-    audio = label == 'Audiobooks'
-    book = Book(1, label, 10, 30, id=label, current_page=20,
-                reading_sessions=[ReadingSession(today, 20, 10 if audio else 11, id=label + '-session')],
-                baseline_schedule=BaselineSchedule(today, today + timedelta(days=10), 2),
-                target_completed_date=today)
-    sections.append(BookSection(label, [book, Book(2, 'Partner', 10, 30, id=label + '-partner',
-        baseline_schedule=BaselineSchedule(today, today + timedelta(days=10), 2))], [(1, 2)]))
-write_json_bundle(sys.argv[1], sections, today, today + timedelta(days=10), 'Quarter end', SummaryStatsOptions(True, True, True, True, True))
-`, directory]);
+        writeFixtureBundle('book-replacement', directory);
+        await setFixtureTime(page);
         await page.goto('./');
         await page.getByRole('button', { name: 'Settings', exact: true }).click();
         const importBundle = async () => {
@@ -87,7 +74,7 @@ write_json_bundle(sys.argv[1], sections, today, today + timedelta(days=10), 'Qua
         const downloadPromise = page.waitForEvent('download');
         await page.getByRole('button', { name: 'Export bundle ZIP' }).click();
         const download = await downloadPromise;
-        execFileSync('python', ['-c', 'import sys,zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])', await download.path(), directory]);
+        extractBackup(await download.path(), directory);
         await importBundle();
         const imported = await snapshot();
         expect(imported.books).toEqual(after.books);

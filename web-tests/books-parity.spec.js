@@ -2,23 +2,16 @@ const { test, expect } = require('@playwright/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const { writeFixtureBundle, setFixtureTime } = require('./fixture-bundle');
+const { extractBackup } = require('./backup-helper');
 const { arrange, openBook, fillBook, saveDetail, settle, detail } = require('./books-helper');
 const { chooseDate } = require('./calendar-helper');
 
 test('Books Arrange moves groups as blocks, never splits them, completes audio and round-trips', async ({ page }) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'books-parity-'));
   try {
-    execFileSync('python', ['-c', `
-import sys
-from datetime import date, timedelta
-from reading_plan import Book, BookSection, SummaryStatsOptions, write_json_bundle
-today = date.today()
-sections = [BookSection('Physical books', [Book(1, 'A', 1, 8, id='a'), Book(2, 'B', 1, 8, id='b'), Book(3, 'C', 1, 8, id='c')], [(1, 2)]),
-            BookSection('Digital books', [Book(1, 'Digital', 1, 4, id='digital')], []),
-            BookSection('Audiobooks', [Book(1, 'Audio', 0, 8, id='audio')], [])]
-write_json_bundle(sys.argv[1], sections, today, today + timedelta(days=3), 'Quarter end', SummaryStatsOptions(True, True, True, True, True))
-`, directory]);
+    writeFixtureBundle('arrange-books', directory);
+    await setFixtureTime(page);
     await page.goto('./');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByLabel('Bundle files').setInputFiles(['plan.json', 'books.json', 'sessions.json', 'manifest.json'].map((name) => path.join(directory, name)));
@@ -70,7 +63,7 @@ write_json_bundle(sys.argv[1], sections, today, today + timedelta(days=3), 'Quar
     const downloadPromise = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Export bundle ZIP' }).click();
     const download = await downloadPromise;
-    execFileSync('python', ['-c', 'import sys,zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])', await download.path(), directory]);
+    extractBackup(await download.path(), directory);
     await page.getByLabel('Bundle files').setInputFiles(['plan.json', 'books.json', 'sessions.json', 'manifest.json'].map((name) => path.join(directory, name)));
     page.once('dialog', (dialog) => dialog.accept());
     await page.getByRole('button', { name: 'Import bundle' }).click();

@@ -5,7 +5,7 @@ const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const { extractBackup } = require('./backup-helper');
 
 const options = { book_counts: false, page_share: true, average_pages: false, reading_period: true, pace_driver: false };
 const names = ['plan.json', 'books.json', 'sessions.json', 'manifest.json'];
@@ -111,7 +111,7 @@ test('imported summary options survive book edits and manual ZIP round-trip with
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     const download = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Export bundle ZIP' }).click();
-    execFileSync('python', ['-c', 'import sys,zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])', await (await download).path(), directory]);
+    extractBackup(await (await download).path(), directory);
     expect(JSON.parse(fs.readFileSync(path.join(directory, 'plan.json'))).stats_options).toEqual(options);
     await importFiles(page, names.map((name) => path.join(directory, name)));
     expect(await page.evaluate(() => readBundleFiles().plan.stats_options)).toEqual(options);

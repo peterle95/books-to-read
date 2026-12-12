@@ -1,0 +1,550 @@
+{
+  "earlyQuarter": {
+    "0001-01-01": {
+      "start": "0001-01-01",
+      "next": "0001-04-01",
+      "end": "0001-03-31",
+      "days": 90
+    },
+    "0001-03-31": {
+      "start": "0001-01-01",
+      "next": "0001-04-01",
+      "end": "0001-03-31",
+      "days": 90
+    },
+    "0001-10-01": {
+      "start": "0001-10-01",
+      "next": "0002-01-01",
+      "end": "0001-12-31",
+      "days": 92
+    },
+    "0001-12-31": {
+      "start": "0001-10-01",
+      "next": "0002-01-01",
+      "end": "0001-12-31",
+      "days": 92
+    },
+    "0099-10-01": {
+      "start": "0099-10-01",
+      "next": "0100-01-01",
+      "end": "0099-12-31",
+      "days": 92
+    },
+    "0099-12-31": {
+      "start": "0099-10-01",
+      "next": "0100-01-01",
+      "end": "0099-12-31",
+      "days": 92
+    },
+    "0100-01-01": {
+      "start": "0100-01-01",
+      "next": "0100-04-01",
+      "end": "0100-03-31",
+      "days": 90
+    },
+    "0100-02-28": {
+      "start": "0100-01-01",
+      "next": "0100-04-01",
+      "end": "0100-03-31",
+      "days": 90
+    },
+    "0100-03-01": {
+      "start": "0100-01-01",
+      "next": "0100-04-01",
+      "end": "0100-03-31",
+      "days": 90
+    },
+    "0004-02-29": {
+      "start": "0004-01-01",
+      "next": "0004-04-01",
+      "end": "0004-03-31",
+      "days": 91
+    },
+    "0400-02-29": {
+      "start": "0400-01-01",
+      "next": "0400-04-01",
+      "end": "0400-03-31",
+      "days": 91
+    },
+    "2026-01-01": {
+      "start": "2026-01-01",
+      "next": "2026-04-01",
+      "end": "2026-03-31",
+      "days": 90
+    },
+    "2026-10-01": {
+      "start": "2026-10-01",
+      "next": "2027-01-01",
+      "end": "2026-12-31",
+      "days": 92
+    },
+    "2026-12-31": {
+      "start": "2026-10-01",
+      "next": "2027-01-01",
+      "end": "2026-12-31",
+      "days": 92
+    },
+    "9999-07-01": {
+      "start": "9999-07-01",
+      "next": "9999-10-01",
+      "end": "9999-09-30",
+      "days": 92
+    }
+  },
+  "readingDayCounts": [
+    31,
+    359,
+    2,
+    2
+  ],
+  "rollover": {
+    "unfinished books carry forward, finished books leave, groups shrink": {
+      "start": "2026-10-01",
+      "end": "2026-12-31",
+      "sections": [
+        {
+          "label": "Physical books",
+          "groups": [],
+          "books": [
+            {
+              "id": "ongoing",
+              "number": 1,
+              "title": "Ongoing",
+              "remaining": 60,
+              "baseline": {
+                "startDate": "2026-10-01",
+                "deadline": "2026-10-28",
+                "dailyTarget": 2.142857142857143
+              }
+            },
+            {
+              "id": "companion",
+              "number": 2,
+              "title": "Companion",
+              "remaining": 60,
+              "baseline": {
+                "startDate": "2026-10-29",
+                "deadline": "2026-11-25",
+                "dailyTarget": 2.142857142857143
+              }
+            },
+            {
+              "id": "next-story",
+              "number": 3,
+              "title": "Next story",
+              "remaining": 80,
+              "baseline": {
+                "startDate": "2026-11-26",
+                "deadline": "2026-12-31",
+                "dailyTarget": 2.2222222222222223
+              }
+            }
+          ]
+        },
+        {
+          "label": "Digital books",
+          "groups": [],
+          "books": [
+            {
+              "id": "next-digital",
+              "number": 1,
+              "title": "Next digital",
+              "remaining": 40,
+              "baseline": {
+                "startDate": "2026-10-01",
+                "deadline": "2026-12-31",
+                "dailyTarget": 0.43478260869565216
+              }
+            }
+          ]
+        },
+        {
+          "label": "Audiobooks",
+          "groups": [],
+          "books": [
+            {
+              "id": "audio",
+              "number": 1,
+              "title": "Audio",
+              "remaining": 2400,
+              "baseline": {
+                "startDate": "2026-10-01",
+                "deadline": "2026-12-13",
+                "dailyTarget": 32.432432432432435
+              }
+            },
+            {
+              "id": "next-audio",
+              "number": 2,
+              "title": "Next audio",
+              "remaining": 600,
+              "baseline": {
+                "startDate": "2026-12-14",
+                "deadline": "2026-12-31",
+                "dailyTarget": 33.333333333333336
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "late launch activates the quarter containing today": {
+      "start": "2027-01-01",
+      "end": "2027-03-31",
+      "sections": [
+        {
+          "label": "Physical books",
+          "groups": [],
+          "books": [
+            {
+              "id": "next",
+              "number": 1,
+              "title": "Next",
+              "remaining": 100,
+              "baseline": {
+                "startDate": "2027-01-01",
+                "deadline": "2027-03-31",
+                "dailyTarget": 1.1111111111111112
+              }
+            }
+          ]
+        },
+        {
+          "label": "Digital books",
+          "groups": [],
+          "books": [
+            {
+              "id": "left",
+              "number": 1,
+              "title": "Left",
+              "remaining": 40,
+              "baseline": {
+                "startDate": "2027-01-01",
+                "deadline": "2027-03-31",
+                "dailyTarget": 0.4444444444444445
+              }
+            }
+          ]
+        },
+        {
+          "label": "Audiobooks",
+          "groups": [],
+          "books": []
+        }
+      ]
+    },
+    "the quarter has not started yet": null,
+    "rest days reduce the recalculated baseline without moving its dates": {
+      "start": "2028-01-01",
+      "end": "2028-03-31",
+      "sections": [
+        {
+          "label": "Physical books",
+          "groups": [],
+          "books": [
+            {
+              "id": "ongoing",
+              "number": 1,
+              "title": "Ongoing",
+              "remaining": 75,
+              "baseline": {
+                "startDate": "2028-01-01",
+                "deadline": "2028-02-16",
+                "dailyTarget": 1.785714285714286
+              }
+            },
+            {
+              "id": "next",
+              "number": 2,
+              "title": "Next",
+              "remaining": 80,
+              "baseline": {
+                "startDate": "2028-02-17",
+                "deadline": "2028-03-31",
+                "dailyTarget": 1.818181818181818
+              }
+            }
+          ]
+        },
+        {
+          "label": "Digital books",
+          "groups": [],
+          "books": []
+        },
+        {
+          "label": "Audiobooks",
+          "groups": [],
+          "books": [
+            {
+              "id": "audio",
+              "number": 1,
+              "title": "Audio",
+              "remaining": 7200,
+              "baseline": {
+                "startDate": "2028-01-01",
+                "deadline": "2028-03-31",
+                "dailyTarget": 83.72093023255815
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "a plan with only finished work keeps the planned books": {
+      "start": "2026-07-01",
+      "end": "2026-09-30",
+      "sections": [
+        {
+          "label": "Physical books",
+          "groups": [],
+          "books": [
+            {
+              "id": "one",
+              "number": 1,
+              "title": "One",
+              "remaining": 30,
+              "baseline": {
+                "startDate": "2026-07-01",
+                "deadline": "2026-08-15",
+                "dailyTarget": 0.6521739130434783
+              }
+            },
+            {
+              "id": "two",
+              "number": 2,
+              "title": "Two",
+              "remaining": 30,
+              "baseline": {
+                "startDate": "2026-08-16",
+                "deadline": "2026-09-30",
+                "dailyTarget": 0.6521739130434783
+              }
+            }
+          ]
+        },
+        {
+          "label": "Digital books",
+          "groups": [],
+          "books": []
+        },
+        {
+          "label": "Audiobooks",
+          "groups": [],
+          "books": []
+        }
+      ]
+    }
+  },
+  "schedules": {
+    "pages, seconds, finished and unstarted work": {
+      "pages": {
+        "startDate": "2026-01-01",
+        "deadline": "2026-03-01",
+        "dailyTarget": 1.666666666666667,
+        "required": 3.75
+      },
+      "fresh": {
+        "startDate": "2026-03-02",
+        "deadline": "2026-03-31",
+        "dailyTarget": 1.666666666666667,
+        "required": 1.6666666666666667
+      },
+      "done": {
+        "startDate": "2026-01-01",
+        "deadline": "2026-03-31",
+        "dailyTarget": 0.3333333333333333,
+        "required": 0
+      },
+      "audio": {
+        "startDate": "2026-01-01",
+        "deadline": "2026-03-31",
+        "dailyTarget": 40,
+        "required": 54
+      }
+    },
+    "overlapping rest days merge and only reduce pace": {
+      "pages": {
+        "startDate": "2026-01-01",
+        "deadline": "2026-03-29",
+        "dailyTarget": 1.2658227848101267,
+        "required": 5
+      },
+      "short": {
+        "startDate": "2026-03-30",
+        "deadline": "2026-03-31",
+        "dailyTarget": 3,
+        "required": 1
+      },
+      "digital": {
+        "startDate": "2026-01-01",
+        "deadline": "2026-03-31",
+        "dailyTarget": 0.5,
+        "required": 1.875
+      },
+      "audio": {
+        "startDate": "2026-01-01",
+        "deadline": "2026-03-31",
+        "dailyTarget": 90,
+        "required": 337.5
+      }
+    },
+    "simultaneous groups share a start and finish": {
+      "first": {
+        "startDate": "2026-01-01",
+        "deadline": "2026-03-01",
+        "dailyTarget": 1,
+        "required": 1.3793103448275863
+      },
+      "companion": {
+        "startDate": "2026-01-01",
+        "deadline": "2026-03-01",
+        "dailyTarget": 0.6666666666666667,
+        "required": 1.3793103448275863
+      },
+      "later": {
+        "startDate": "2026-03-02",
+        "deadline": "2026-03-31",
+        "dailyTarget": 1.666666666666667,
+        "required": 1.6666666666666667
+      }
+    },
+    "one-day plan and empty sections": {
+      "small": {
+        "startDate": "2026-05-01",
+        "deadline": "2026-05-01",
+        "dailyTarget": 10,
+        "required": 10
+      },
+      "tiny": {
+        "startDate": "2026-05-01",
+        "deadline": "2026-05-01",
+        "dailyTarget": 10,
+        "required": 10
+      }
+    },
+    "today after the plan finish": {
+      "pages": {
+        "startDate": "2026-01-01",
+        "deadline": "2026-03-31",
+        "dailyTarget": 1.1363636363636365,
+        "required": 0
+      },
+      "audio": {
+        "startDate": "2026-01-01",
+        "deadline": "2026-03-31",
+        "dailyTarget": 40.90909090909091,
+        "required": 0
+      }
+    },
+    "today before the plan starts": {
+      "pages": {
+        "startDate": "2026-01-01",
+        "deadline": "2026-03-31",
+        "dailyTarget": 1.1494252873563218,
+        "required": 1.0344827586206897
+      },
+      "digital": {
+        "startDate": "2026-01-01",
+        "deadline": "2026-03-31",
+        "dailyTarget": 0.9195402298850575,
+        "required": 0
+      },
+      "audio": {
+        "startDate": "2026-01-01",
+        "deadline": "2026-03-31",
+        "dailyTarget": 20.689655172413794,
+        "required": 20.689655172413794
+      }
+    }
+  },
+  "scheduleDates": {
+    "0001-01-01": {
+      "iso": "0001-01-01",
+      "day": -719162
+    },
+    "0004-02-29": {
+      "iso": "0004-02-29",
+      "day": -718008
+    },
+    "0096-02-29": {
+      "iso": "0096-02-29",
+      "day": -684405
+    },
+    "0099-12-31": {
+      "iso": "0099-12-31",
+      "day": -683004
+    },
+    "0100-03-01": {
+      "iso": "0100-03-01",
+      "day": -682944
+    },
+    "9999-12-31": {
+      "iso": "9999-12-31",
+      "day": 2932896
+    },
+    "0000-02-29": null,
+    "0100-02-29": null
+  },
+  "deadlineOverrides": {
+    "a group member override detaches only that book": {
+      "one": {
+        "startDate": "2026-07-10",
+        "deadline": "2026-08-01",
+        "dailyTarget": 0.21739130434782608,
+        "required": 0.21739130434782608
+      },
+      "two": {
+        "startDate": "2026-07-17",
+        "deadline": "2026-09-30",
+        "dailyTarget": 0.26315789473684215,
+        "required": 0.2631578947368421
+      },
+      "three": {
+        "startDate": "2026-07-17",
+        "deadline": "2026-09-30",
+        "dailyTarget": 0.39473684210526316,
+        "required": 0.39473684210526316
+      }
+    },
+    "overrides, groups and rest days in every unit": {
+      "first": {
+        "startDate": "2026-07-20",
+        "deadline": "2026-08-15",
+        "dailyTarget": 1.25,
+        "required": 1.25
+      },
+      "second": {
+        "startDate": "2026-08-07",
+        "deadline": "2026-09-30",
+        "dailyTarget": 1.1538461538461537,
+        "required": 1.1538461538461537
+      },
+      "digital": {
+        "startDate": "2026-07-20",
+        "deadline": "2026-09-01",
+        "dailyTarget": 0,
+        "required": 0
+      },
+      "audio": {
+        "startDate": "2026-07-20",
+        "deadline": "2026-08-10",
+        "dailyTarget": 122.72727272727273,
+        "required": 122.72727272727273
+      }
+    },
+    "an ungrouped override keeps the plan finish out of reach": {
+      "one": {
+        "startDate": "2026-07-01",
+        "deadline": "2026-07-01",
+        "dailyTarget": 10,
+        "required": 10
+      },
+      "two": {
+        "startDate": "2026-07-02",
+        "deadline": "2026-07-10",
+        "dailyTarget": 11.25,
+        "required": 11.25
+      }
+    }
+  }
+}

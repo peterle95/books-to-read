@@ -3,7 +3,7 @@ const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const { extractBackup } = require('./backup-helper');
 const { confirmBundleImport } = require('./bundle-helper');
 
 const names = ['plan.json', 'books.json', 'sessions.json'];
@@ -83,7 +83,7 @@ test('New plan cancellation preserves the bundle; confirmed replacement clears o
     const downloadPromise = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Export bundle ZIP' }).click();
     const download = await downloadPromise;
-    execFileSync('python', ['-c', 'import sys,zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])', await download.path(), directory]);
+    extractBackup(await download.path(), directory);
     await page.getByLabel('Bundle files').setInputFiles([...names, 'manifest.json'].map((name) => path.join(directory, name)));
     await confirmBundleImport(page);
     await page.reload();
