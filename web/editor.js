@@ -848,14 +848,11 @@ const renderHistory = (current) => {
   const formatBooks = books.filter(({ section }) => section.label.trim() === format);
   const formatAudio = format === 'Audiobooks';
   // Session defaults to books inside their reading window, like Charts; All reveals the rest.
-  let targets = null;
-  if (sessionAll.getAttribute('aria-pressed') !== 'true' && current) {
-    try { targets = window.ReadingSchedule.todayReading(current.plan, current.books, format); }
-    catch { targets = null; }
-  }
+  const showAll = sessionAll.getAttribute('aria-pressed') === 'true';
+  const { targets, error } = !showAll && current ? bookTargets(current, format) : { targets: {} };
   const today = window.ReadingSchedule.today();
   const matching = formatBooks.filter(({ book }) => {
-    if (!targets) return true;
+    if (showAll) return true;
     const target = targets[String(book.id).trim()];
     return window.ReadingSchedule.units(book, formatAudio).remaining > 0 && target &&
       target.startDate <= today && today <= target.deadline;
@@ -870,7 +867,7 @@ const renderHistory = (current) => {
     return button;
   }));
   if (!formatBooks.length) sessionBooks.textContent = 'Add a book to record a reading session.';
-  else if (!matching.length) sessionBooks.textContent = 'No books are currently in the reading window.';
+  else if (!matching.length) sessionBooks.textContent = error || 'No books are currently in the reading window.';
   saveSession.disabled = !matching.some(({ book }) => book.id === sessionBook.value);
   positionLabel.textContent = format === 'Audiobooks' ? 'Time left' : 'Current page';
   sessionPosition.inputMode = format === 'Audiobooks' ? 'text' : 'numeric';

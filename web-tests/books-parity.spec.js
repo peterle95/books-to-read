@@ -4,6 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { arrange, openBook, fillBook, saveDetail, settle, detail } = require('./books-helper');
+const { chooseDate } = require('./calendar-helper');
 
 test('Books Arrange moves groups as blocks, never splits them, completes audio and round-trips', async ({ page }) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'books-parity-'));
@@ -139,4 +140,58 @@ test('Today cards match the Session page pace without changing the Today list', 
   await page.getByRole('button', { name: 'Reading schedule', exact: true }).click();
   const row = page.locator('#schedule-rows tr').filter({ has: page.getByRole('cell', { name: 'Design apps', exact: true }) });
   await expect(row.locator('[data-label="Required now"]')).toHaveText('4.5');
+});
+
+test('a saved deadline passing does not break Today or unfilter the Session chooser', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-12T12:00:00'));
+  await page.goto('./');
+  await page.evaluate(async () => {
+    const sections = ReadingQuarter.blankSections();
+    const book = (section, id, title, size, start, end, overrides = {}) => ({
+      ...ReadingQuarter.newBook(section.label, title, section.label === 'Audiobooks' ? 0 : 1, size),
+      id, number: section.books.length + 1,
+      baseline_schedule: { start_date: start, deadline: end, daily_target: 10 },
+      ...overrides,
+    });
+    const [physical, digital, audio] = sections;
+    physical.books.push(book(physical, 'finished', 'Finished', 100, '2026-11-01', '2026-12-11', {
+      deadline_override: '2026-12-11', current_page: 100, pages_read: 100,
+    }));
+    physical.books.push(book(physical, 'current', 'Current', 92, '2026-12-08', '2026-12-18', {
+      start_date_override: '2026-12-08', deadline_override: '2026-12-18', current_page: 64, pages_read: 64,
+    }));
+    physical.books.push(book(physical, 'starts-today', 'Starts today', 175, '2026-12-12', '2027-01-06', {
+      start_date_override: '2026-12-12', deadline_override: '2027-01-06',
+    }));
+    physical.books.push(book(physical, 'later', 'Later', 200, '2027-01-07', '2027-01-31', {
+      start_date_override: '2027-01-07',
+    }));
+    digital.books.push(book(digital, 'digital', 'Digital', 50, '2026-11-01', '2027-01-31'));
+    audio.books.push(book(audio, 'audio', 'Audio', 3600, '2026-11-01', '2027-01-31'));
+    await writeBundleFiles({
+      'plan.json': { schema_version: 2, start_date: '2026-11-01', end_date: '2027-01-31', end_label: 'Target finish date', rest_days: [] },
+      'books.json': { schema_version: 2, sections, planned_quarter: null },
+      'sessions.json': { schema_version: 2, sessions: { finished: [], current: [], 'starts-today': [], later: [], digital: [], audio: [] } },
+    });
+  });
+  await page.reload();
+  const tab = (name) => page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name, exact: true }).click();
+  await tab('Books');
+  await expect(page.locator('.books-lane-error')).toHaveCount(0);
+  await expect(page.locator('.books-tile .t')).toHaveText(['Current', 'Starts today', 'Digital', 'Audio']);
+  await tab('Session');
+  const all = page.locator('#session-all');
+  const choices = page.locator('#session-books button');
+  await expect(all).toHaveAttribute('aria-pressed', 'false');
+  await expect(choices).toHaveText(['2. Current', '3. Starts today']);
+  await all.click();
+  await expect(choices).toHaveText(['1. Finished', '2. Current', '3. Starts today', '4. Later']);
+
+  await tab('Books');
+  await openBook(page, 'Current');
+  const saved = await page.evaluate(() => localStorage.getItem(bundleKey));
+  await chooseDate(page, page.getByLabel('Deadline override', { exact: true }), '2026-12-10');
+  await detail(page).getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.locator('#book-detail-status')).toHaveText('A deadline override cannot be before today.');
+  expect(await page.evaluate(() => localStorage.getItem(bundleKey))).toBe(saved);
 });
