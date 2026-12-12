@@ -1,4 +1,5 @@
 const { test, expect } = require('@playwright/test');
+const { confirmBundleImport } = require('./bundle-helper');
 const { createHash } = require('node:crypto');
 const { openChartPanel, chooseChartBook } = require('./chart-menu-helpers');
 
@@ -39,8 +40,7 @@ for (const [today, paceLabels, quietLabels] of [
     await page.goto('./');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByLabel('Bundle files').setInputFiles(fixture(today));
-    page.once('dialog', (dialog) => dialog.accept());
-    await page.getByRole('button', { name: 'Import bundle' }).click();
+    await confirmBundleImport(page);
     await expect(page.locator('#source-status')).toHaveText('JSON loaded in this browser. Transfers are manual.');
     if (today.startsWith('9999')) {
       await expect(page.getByTestId('quarter-status')).toHaveText('Quarter date must be within years 0001–9999.');
@@ -75,8 +75,7 @@ for (const [today, paceLabels, quietLabels] of [
       await page.getByRole('button', { name: 'Session', exact: true }).click();
       await page.getByRole('button', { name: 'Settings', exact: true }).click();
       await page.getByLabel('Bundle files').setInputFiles(fixture('2026-10-01'));
-      page.once('dialog', (dialog) => dialog.accept());
-      await page.getByRole('button', { name: 'Import bundle' }).click();
+      await confirmBundleImport(page);
       await expect(page.locator('#source-status')).toHaveText('JSON loaded in this browser. Transfers are manual.');
       await expect(page.locator('#quarter-shortcut')).toBeEnabled();
       expect(errors).toEqual([]);

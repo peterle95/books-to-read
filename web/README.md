@@ -4,9 +4,9 @@ The [installable web app](https://peterle95.github.io/books-to-read/) is the onl
 
 ## Transfer a bundle
 
-To import an existing plan, copy its `reading_plan_data/` directory or extract a bundle ZIP into a new empty folder. In **Settings**, select `plan.json`, `books.json`, `sessions.json`, and `manifest.json` together, then import. Validation runs before confirmation; confirming replaces the previously stored bundle. Unedited files retain their original bytes. Structured edits update the affected files and manifest checksums. Positive session-chain amount mismatches are repaired in canonical session order; invalid or regressing progress is rejected before replacement.
+To import an existing plan, copy its `reading_plan_data/` directory or extract a bundle ZIP into a new empty folder. In **Settings**, select `plan.json`, `books.json`, `sessions.json`, and `manifest.json` together, then import. Validation runs before confirmation. Unedited data files retain their original bytes. Structured edits update the affected files and manifest checksums. Positive session-chain amount mismatches are repaired in canonical session order; invalid or regressing progress is rejected before replacement.
 
-File import is a replacement, not a merge. Back up the current plan before replacing it and use one active editor per installation, including browser tabs.
+New PWA exports include the plan ID in `manifest.json`. Restoring a matching plan replaces that snapshot rather than merging its sessions or creating a duplicate. An archived plan stays archived when restored. When an older backup has no ID and plans already exist on the device, choose which plan to restore or import it separately. Importing a separate plan makes it current and keeps the previous plan under **Plans archived on this device**, where you can export it. This archive is browser-local and is not synced. Back up the current plan before restoring and use one active editor per installation, including browser tabs.
 
 ## Books and reading history
 
@@ -28,7 +28,7 @@ The **Plan** screen opens on its **Plan** section each time you return. Use the 
 
 In **Plan → New plan**, choose the start and finish dates and optionally add books. Replacing an existing plan clears its books, reading history, rest days, and queued quarter only after the new plan saves. **Reading schedule** shows the saved baseline in pages for physical and digital books and seconds for audiobooks.
 
-The **original pace** updates automatically when a plan is created or books, book ranges, book order, groups, or rest days change. Book and group edits update only the affected format. **Required now** is what you need to read each reading day to reach the baseline finish; reading history updates this pace and projections without changing the baseline. Saved dates, rest days, groups, overrides and baselines are included in bundle exports. Importing a bundle replaces the previous plan and schedule.
+The **original pace** updates automatically when a plan is created or books, book ranges, book order, groups, or rest days change. Book and group edits update only the affected format. **Required now** is what you need to read each reading day to reach the baseline finish; reading history updates this pace and projections without changing the baseline. Saved dates, rest days, groups, overrides and baselines are included in bundle exports.
 
 Simultaneous groups stored in a bundle are scheduled together. To plan one, choose two or more adjacent books in **Books**. The members share a start date and finish, and the schedule updates as soon as you save or remove the group.
 

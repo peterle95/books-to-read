@@ -184,6 +184,11 @@ dialog::backdrop { background: #0009; }
 dialog:not(#entries-dialog):not(#metrics-dialog) { box-sizing: border-box; max-width: calc(100vw - 3rem); background: white; color: #242424; border: 1px solid #ddd; border-radius: .125rem; padding: 1.25rem 1.5rem; }
 dialog:not(#entries-dialog):not(#metrics-dialog) h2 { font-size: 1.25rem; font-weight: 400; margin: 0 0 .75rem; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: .5rem; }
+#backup-choice:modal, #backup-choice::backdrop { overscroll-behavior: contain; }
+#backup-choice::backdrop { overflow: hidden; }
+#backup-choice .dialog-actions { flex-wrap: wrap; }
+#backup-target { border: 0; margin: 0 0 .75rem; padding: 0; }
+#backup-target label { display: block; margin: .25rem 0; }
 .dialog-actions button, .session-entry-actions button, .quarter-actions button { background: transparent; color: #b56b3c; border-color: transparent; border-radius: 0; text-transform: uppercase; font-size: .875rem; margin: .5rem 0 0; padding: .5rem; }
 #session-entry-dialog { box-sizing: border-box; width: min(94vw, 28rem); padding: 1rem 1.25rem; }
 #session-entry-dialog { padding: 1.25rem 1.5rem .5rem; }

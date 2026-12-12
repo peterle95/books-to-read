@@ -206,8 +206,7 @@ test('a desktop fixture imports, exports and restores without losing history', a
     expect(expectedBooks.sections.flatMap((section) => section.books)).toHaveLength(6);
     expect(Object.values(expectedSessions).flat()).toHaveLength(4);
     await page.getByLabel('Bundle files').setInputFiles(names.map((name) => ({ name, mimeType: 'application/json', buffer: original[name] })));
-    page.once('dialog', (dialog) => dialog.accept());
-    await page.getByRole('button', { name: 'Import bundle' }).click();
+    await confirmBundleImport(page);
     await expect(page.locator('#source-status')).toHaveText('JSON loaded in this browser. Transfers are manual.');
     await tab(page, 'Books');
     await editBook(page, first.title);

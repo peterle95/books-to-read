@@ -45,6 +45,7 @@ function showScreen(name) {
     else tab.removeAttribute('aria-current');
   }
   document.querySelector('#open-settings').setAttribute('aria-expanded', String(name === 'settings'));
+  if (name === 'settings') renderBackupArchives();
   document.querySelector('#chart-menu-anchor').hidden = name !== 'charts';
   if (name !== 'charts') { window.closeChartMenu?.(); window.resetChartExpansion?.(); }
   else window.renderCharts?.();
@@ -187,6 +188,73 @@ async function repairBundleHistory(parsed, buffers) {
 
 const bundleForm = document.querySelector('#bundle-form');
 const bundleImport = bundleForm.querySelector('button[type="submit"]');
+const backupArchivesKey = 'reading-plan-backup-archives-v1';
+const backupArchives = document.querySelector('#backup-archives');
+const backupChoice = document.querySelector('#backup-choice');
+const backupTarget = document.querySelector('#backup-target');
+const planLineage = (id) => typeof id === 'string' && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(id)
+  ? id.toLowerCase() : null;
+
+function archiveLabel(encoded) {
+  const { plan, books } = readBundleFiles(encoded);
+  const titles = books.sections.flatMap(section => (section.books || []).map(book => book.title));
+  return `${plan.start_date} to ${plan.end_date} — ${titles.join(', ') || 'No books'}`;
+}
+
+function renderBackupArchives() {
+  const list = backupArchives.querySelector('ul');
+  list.replaceChildren();
+  try {
+    const current = planLineage(readBundleFiles()?.encoded.lineage);
+    for (const [id, encoded] of Object.entries(JSON.parse(localStorage.getItem(backupArchivesKey)) || {})) {
+      if (id === current) continue;
+      const item = document.createElement('li');
+      const title = document.createElement('p');
+      title.textContent = archiveLabel(encoded);
+      const download = document.createElement('button');
+      download.type = 'button';
+      download.textContent = 'Export archived plan ZIP';
+      download.setAttribute('aria-description', title.textContent);
+      download.addEventListener('click', () => {
+        try {
+          downloadBundle(encoded, `reading-plan-${id}.zip`);
+        } catch (error) {
+          bundleMessage.textContent = `Archived plan could not be exported: ${error.message}`;
+        }
+      });
+      item.append(title, download);
+      list.append(item);
+    }
+  } catch (error) {
+    bundleMessage.textContent = `Archived plans could not be read: ${error.message}`;
+  }
+  backupArchives.hidden = !list.childElementCount;
+}
+
+function chooseOlderBackupTarget(current, archives) {
+  backupTarget.replaceChildren(backupTarget.querySelector('legend'));
+  const addTarget = (text, value) => {
+    const label = document.createElement('label');
+    const input = document.createElement('input');
+    input.type = 'radio';
+    input.name = 'backup-target';
+    input.value = value;
+    input.checked = !backupTarget.querySelector('input');
+    label.append(input, ' ' + text);
+    backupTarget.append(label);
+  };
+  if (current) addTarget('Current plan — ' + archiveLabel(current), 'current');
+  for (const [id, encoded] of Object.entries(archives)) {
+    if (id !== planLineage(current?.lineage)) addTarget('Archived plan — ' + archiveLabel(encoded), id);
+  }
+  backupChoice.returnValue = '';
+  document.querySelector('#bundle-files').focus();
+  backupChoice.showModal();
+  return new Promise(resolve => backupChoice.addEventListener('close', () => {
+    resolve(backupChoice.returnValue === 'restore' ? backupTarget.querySelector('input:checked').value : backupChoice.returnValue);
+  }, { once: true }));
+}
+
 bundleForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   if (bundleImport.disabled) return;
@@ -194,20 +262,75 @@ bundleForm.addEventListener('submit', async (event) => {
   bundleMessage.textContent = '';
   let imported = false;
   try {
+    const original = localStorage.getItem(bundleKey), legacySchedule = localStorage.getItem(scheduleKey);
+    const savedArchives = localStorage.getItem(backupArchivesKey);
+    const archives = JSON.parse(savedArchives) || {};
+    const current = readBundleFiles();
+    const currentId = planLineage(current?.encoded.lineage);
     const files = Array.from(document.querySelector('#bundle-files').files);
     const names = bundleNames;
     if (files.length !== names.length || names.some((name) => files.filter((file) => file.name === name).length !== 1)) throw new Error('Select exactly the four required files.');
     const buffers = Object.fromEntries(await Promise.all(files.map(async (file) => [file.name, await readSelectedFile(file)])));
-    await repairBundleHistory(await validateBundleBytes(buffers), buffers);
-    if (!window.confirm('Replace the stored reading-plan bundle with these files?')) {
-      return;
+    const parsed = await validateBundleBytes(buffers);
+    const manifest = parsed['manifest.json'];
+    const id = planLineage(manifest.lineage);
+    if (Object.hasOwn(manifest, 'lineage') && !id) throw Error('Invalid plan ID in manifest.json.');
+    await repairBundleHistory(parsed, buffers);
+    if (id) {
+      delete manifest.lineage;
+      buffers['manifest.json'] = new TextEncoder().encode(JSON.stringify(manifest));
     }
+    let target;
+    if (!id && (current || Object.keys(archives).length)) {
+      target = await chooseOlderBackupTarget(current?.encoded, archives);
+      if (!target || target === 'cancel') return;
+    } else {
+      target = id && currentId === id ? 'current' : id && Object.hasOwn(archives, id) ? id : 'separate';
+      const question = target === 'current' ? 'Restore the current plan from this backup?'
+        : target !== 'separate' ? 'Restore the matching archived plan from this backup? It will stay archived.'
+        : current ? 'Import this as a separate plan and archive the current plan on this device?'
+        : 'Import this reading-plan backup?';
+      if (!window.confirm(question)) return;
+    }
+
+    // The local archive is not the opt-in history backend or its recovery queue.
+    if (window.ReadingPlanHistory && window.ReadingSyncService?.load()?.refresh) {
+      throw Error('Sign out of plan history sync before importing a backup.');
+    }
+    window.checkOfflinePlanWrite?.(true);
     const encoded = Object.fromEntries(names.map(name => [name, encodeFile(new Uint8Array(buffers[name]))]));
-    saveLocalBundle(encoded, true);
-    localStorage.removeItem(scheduleKey);
-    scheduleState = null;
+    encoded.lineage = id || (target === 'current' ? currentId : target !== 'separate' ? target : null) || crypto.randomUUID();
+    const archiveOnly = target !== 'current' && target !== 'separate';
+    const archiveCurrent = target === 'separate' && current;
+    if (archiveCurrent) {
+      const snapshot = legacySchedule
+        ? await encodeBundleChanges(current, scheduleUpdates(current, loadSchedule(readBundleData()), true))
+        : current.encoded;
+      const priorId = currentId || crypto.randomUUID();
+      archives[priorId] = { ...snapshot, lineage: priorId };
+    }
+    if (bundleWritePending || localStorage.getItem(bundleKey) !== original || localStorage.getItem(scheduleKey) !== legacySchedule ||
+      localStorage.getItem(backupArchivesKey) !== savedArchives) throw Error('The saved plans changed during import. Try again.');
+    if (archiveOnly) {
+      archives[target] = encoded;
+      localStorage.setItem(backupArchivesKey, JSON.stringify(archives));
+    } else {
+      if (archiveCurrent) localStorage.setItem(backupArchivesKey, JSON.stringify(archives));
+      try {
+        saveLocalBundle(encoded, true);
+      } catch (error) {
+        if (archiveCurrent) {
+          if (savedArchives === null) localStorage.removeItem(backupArchivesKey);
+          else localStorage.setItem(backupArchivesKey, savedArchives);
+        }
+        throw error;
+      }
+      localStorage.removeItem(scheduleKey);
+      scheduleState = null;
+      imported = true;
+    }
     showExports();
-    imported = true;
+    renderBackupArchives();
   } catch (error) {
     bundleMessage.textContent = `Bundle could not be imported: ${error.message}`;
   } finally {
@@ -233,6 +356,10 @@ exports.addEventListener('click', async () => {
     // Include legacy locally saved schedules in the transferable backup too.
     if (localStorage.getItem(scheduleKey)) await saveSchedule();
     const encoded = JSON.parse(localStorage.getItem(bundleKey));
+    if (!encoded.lineage) {
+      encoded.lineage = crypto.randomUUID();
+      localStorage.setItem(bundleKey, JSON.stringify(encoded));
+    }
     downloadBundle(encoded, 'reading-plan-bundle.zip');
     localStorage.setItem(lastBackupKey, new Date().toISOString());
     showExports();
@@ -295,35 +422,38 @@ const loadSchedule = (bundle) => {
   return defaults;
 };
 
-const saveSchedule = async (recalculated = false, revisionKind = recalculated ? 'baseline' : null) => {
-  try {
-    const current = readBundleFiles();
-    const sections = sectionsForState(readBundleData(), scheduleState);
-    const updateSectionSettings = recalculated || localStorage.getItem(scheduleKey);
-    await writeBundleFiles({
+function scheduleUpdates(current, state, updateSectionSettings) {
+    const sections = sectionsForState(readBundleData(), state);
+    return {
       'plan.json': {
         ...current.plan,
-        start_date: scheduleState.startDate,
-        end_date: scheduleState.endDate,
-        rest_days: scheduleState.restDays.map((range) => ({ start_date: range.start, end_date: range.end })),
+        start_date: state.startDate,
+        end_date: state.endDate,
+        rest_days: state.restDays.map((range) => ({ start_date: range.start, end_date: range.end })),
       },
       'books.json': {
         ...current.books,
         sections: current.books.sections.map((section, index) => ({
           ...section,
           ...(updateSectionSettings ? {
-            baseline_needs_recalculation: scheduleState.needsRecalculation,
+            baseline_needs_recalculation: state.needsRecalculation,
             simultaneous_groups: sections[index].groups.map((group) => group.map((number) => section.books[number - 1].id)),
           } : {}),
           books: section.books.map((book) => {
-            const baseline = scheduleState.baselines[String(book.id).trim()];
-            return { ...book, deadline_override: scheduleState.overrides[String(book.id).trim()] || null,
-              start_date_override: scheduleState.startOverrides?.[String(book.id).trim()] || null,
+            const baseline = state.baselines[String(book.id).trim()];
+            return { ...book, deadline_override: state.overrides[String(book.id).trim()] || null,
+              start_date_override: state.startOverrides?.[String(book.id).trim()] || null,
               baseline_schedule: baseline ? { start_date: baseline.startDate, deadline: baseline.deadline, daily_target: baseline.dailyTarget } : null };
           }),
         })),
       },
-    }, false, undefined, revisionKind);
+    };
+}
+
+const saveSchedule = async (recalculated = false, revisionKind = recalculated ? 'baseline' : null) => {
+  try {
+    const updates = scheduleUpdates(readBundleFiles(), scheduleState, recalculated || localStorage.getItem(scheduleKey));
+    await writeBundleFiles(updates, false, undefined, revisionKind);
     localStorage.removeItem(scheduleKey);
   } catch (error) {
     scheduleState = loadSchedule(readBundleData());
@@ -642,9 +772,9 @@ const encodeFile = (bytes) => {
   return btoa(binary);
 };
 
-const readBundleFiles = () => {
+const readBundleFiles = (snapshot) => {
   try {
-    const encoded = JSON.parse(localStorage.getItem(bundleKey));
+    const encoded = snapshot ?? JSON.parse(localStorage.getItem(bundleKey));
     if (!encoded) return null;
     return {
       encoded,
@@ -684,11 +814,34 @@ function saveLocalBundle(encoded, replacement = false) {
   const previous = localStorage.getItem(bundleKey);
   let marker;
   try { marker = JSON.parse(previous)?.lineage; } catch { /* Explicit import may replace an unreadable copy. */ }
-  if (replacement && marker) marker = crypto.randomUUID();
-  if (marker) encoded.lineage = marker;
+  encoded.lineage ??= (!replacement && marker) || crypto.randomUUID();
   localStorage.setItem(bundleKey, JSON.stringify(encoded));
   window.dispatchEvent(new Event('reading-plan-saved'));
 }
+
+async function encodeBundleChanges(current, updates) {
+  const encoder = new TextEncoder();
+  const data = {};
+  for (const name of bundleNames.slice(0, 3)) {
+    data[name] = updates[name]
+      ? encoder.encode(JSON.stringify(updates[name]))
+      : Uint8Array.from(atob(current.encoded[name]), (character) => character.charCodeAt(0));
+  }
+  const manifest = {
+    ...current.manifest,
+    revision: Number(current.manifest.revision) + 1,
+    last_modified: new Date().toISOString(),
+    modified_by: 'web app',
+    files: {},
+  };
+  for (const name of bundleNames.slice(0, 3)) manifest.files[name] = await digest(data[name]);
+  data['manifest.json'] = encoder.encode(JSON.stringify(manifest));
+  window.validateBundleContents({ 'plan.json': updates['plan.json'] || current.plan,
+    'books.json': updates['books.json'] || current.books,
+    'sessions.json': updates['sessions.json'] || current.sessions }, new WeakMap());
+  return Object.fromEntries(bundleNames.map((name) => [name, encodeFile(data[name])]));
+}
+
 const writeBundleFiles = async (updates, replacement = false, publish, revisionKind = replacement ? 'initial' : null) => {
   if (bundleWritePending) throw new Error('A save is already in progress. Wait for it to finish.');
   bundleWritePending = true;
@@ -703,27 +856,8 @@ const writeBundleFiles = async (updates, replacement = false, publish, revisionK
       updates = { ...updates, 'plan.json': window.ReadingScheduleRevisions.record(
         updates['plan.json'] || current.plan, updates['books.json'] || current.books, current, revisionKind) };
     }
-    const encoder = new TextEncoder();
-    const data = {};
-    for (const name of bundleNames.slice(0, 3)) {
-      data[name] = updates[name]
-        ? encoder.encode(JSON.stringify(updates[name]))
-        : Uint8Array.from(atob(current.encoded[name]), (character) => character.charCodeAt(0));
-    }
-    const manifest = {
-      ...current.manifest,
-      revision: Number(current.manifest.revision) + 1,
-      last_modified: new Date().toISOString(),
-      modified_by: 'web app',
-      files: {},
-    };
-    for (const name of bundleNames.slice(0, 3)) manifest.files[name] = await digest(data[name]);
-    data['manifest.json'] = encoder.encode(JSON.stringify(manifest));
-    window.validateBundleContents({ 'plan.json': updates['plan.json'] || current.plan,
-      'books.json': updates['books.json'] || current.books,
-      'sessions.json': updates['sessions.json'] || current.sessions }, new WeakMap());
+    const encoded = await encodeBundleChanges(current, updates);
     if (localStorage.getItem(bundleKey) !== original) throw new Error('The plan changed during this save. Try again.');
-    const encoded = Object.fromEntries(bundleNames.map((name) => [name, encodeFile(data[name])]));
     if (publish) await publish(original, encoded);
     else saveLocalBundle(encoded, replacement);
     showExports();

@@ -1,5 +1,6 @@
 const { test, expect } = require('@playwright/test');
 const { createHash } = require('node:crypto');
+const { confirmBundleImport } = require('./bundle-helper');
 
 test.use({ timezoneId: 'UTC' });
 
@@ -57,7 +58,7 @@ test('retries a file read that fails once, then imports the bundle', async ({ pa
   await page.getByRole('button', { name: 'Import bundle' }).click();
   await expect(page.locator('#source-status')).toHaveText('JSON loaded in this browser. Transfers are manual.');
   expect(Object.keys(JSON.parse(await page.evaluate(() => localStorage.getItem('reading-plan-bundle-v1')))))
-    .toEqual(['plan.json', 'books.json', 'sessions.json', 'manifest.json']);
+    .toEqual(['plan.json', 'books.json', 'sessions.json', 'manifest.json', 'lineage']);
 });
 
 test('reports a persistent read failure and keeps the stored bundle', async ({ page }) => {
@@ -99,11 +100,10 @@ test('keeps the import button disabled until replacement finishes', async ({ pag
     };
   });
 
-  page.once('dialog', (dialog) => dialog.accept());
-  await submit.click();
+  const importing = confirmBundleImport(page);
   await expect(submit).toBeDisabled({ timeout: 1000 });
   expect(await page.evaluate(() => readBundleFiles().manifest.revision)).toBe(1);
   await page.evaluate(() => { window.finishFileReads(); });
-  await expect(submit).toBeEnabled();
+  await importing;
   expect(await page.evaluate(() => readBundleFiles().manifest.revision)).toBe(2);
 });

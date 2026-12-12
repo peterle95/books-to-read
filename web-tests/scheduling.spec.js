@@ -1,4 +1,5 @@
 const { test, expect } = require('@playwright/test');
+const { confirmBundleImport } = require('./bundle-helper');
 const { arrange, openBook, settle } = require('./books-helper');
 const { chooseDate } = require('./calendar-helper');
 const { createHash } = require('node:crypto');
@@ -123,8 +124,7 @@ test('imported baselines stay intact until a rest-day edit recalculates them', a
     await page.getByRole('button', { name: 'Session', exact: true }).click();
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByLabel('Bundle files').setInputFiles(files);
-    page.once('dialog', (dialog) => dialog.accept());
-    await page.getByRole('button', { name: 'Import bundle' }).click();
+    await confirmBundleImport(page);
     await page.getByRole('button', { name: 'Plan', exact: true }).click();
     await expect(page.locator('#source-status')).toHaveText('JSON loaded in this browser. Transfers are manual.');
     await expect(page.getByTestId('schedule-status')).toBeEmpty();
@@ -177,8 +177,7 @@ test('imported baselines stay intact until a rest-day edit recalculates them', a
       files[2],
       { ...files[3], buffer: Buffer.from(JSON.stringify(manifest)) },
     ]);
-    page.once('dialog', (dialog) => dialog.accept());
-    await page.getByRole('button', { name: 'Import bundle' }).click();
+    await confirmBundleImport(page);
     await page.getByRole('button', { name: 'Plan', exact: true }).click();
     await expect(page.getByTestId('schedule-status')).toHaveText(/No baseline schedule/);
     await page.getByRole('button', { name: 'Rest days', exact: true }).click();
@@ -275,8 +274,7 @@ test('groups and deadline overrides can be planned, cleared and persist', async 
     await page.getByRole('button', { name: 'Session', exact: true }).click();
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByLabel('Bundle files').setInputFiles(files);
-    page.once('dialog', (dialog) => dialog.accept());
-    await page.getByRole('button', { name: 'Import bundle' }).click();
+    await confirmBundleImport(page);
     await page.getByRole('button', { name: 'Plan', exact: true }).click();
     await expect(page.getByTestId('schedule-status')).toBeEmpty();
     await page.getByRole('button', { name: 'Reading schedule', exact: true }).click();
