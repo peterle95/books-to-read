@@ -20,6 +20,15 @@ self.addEventListener('message', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  if (event.request.method !== 'GET' || new URL(event.request.url).origin !== self.location.origin) return;
-  event.respondWith(caches.match(event.request).then((cached) => cached || fetch(event.request)));
+  const url = new URL(event.request.url);
+  if (event.request.method !== 'GET' || url.origin !== self.location.origin) return;
+  let cachedRequest = event.request;
+  // The isolated history flag is read from the navigation URL, not from a
+  // different shell. Reuse the cached shell on offline restart.
+  if (event.request.mode === 'navigate' && url.search === '?test-plan-history=1'
+      && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
+    url.search = '';
+    cachedRequest = url.href;
+  }
+  event.respondWith(caches.match(cachedRequest).then((cached) => cached || fetch(event.request)));
 });
