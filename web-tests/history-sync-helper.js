@@ -84,7 +84,7 @@ async function setup({ page, context, finish, existing, url = './?test-plan-hist
       return reply(snapshot.lineage);
     }
     if (cloud.blocked?.includes(name)) { writes.push(`blocked:${name}`); return route.fulfill({ status: 403, json: { code: '42501', message: 'permission denied' } }); }
-    if (name === 'save_plan' || name === 'start_reading_plan') {
+    if (name === 'save_reading_plan' || name === 'save_plan' || name === 'start_reading_plan') {
       writes.push(name);
       const request = JSON.stringify({ expected, snapshot });
       if (name === 'start_reading_plan') {
@@ -104,7 +104,7 @@ async function setup({ page, context, finish, existing, url = './?test-plan-hist
         saved.set(published.snapshot.lineage, published.snapshot);
       }
       published = { revision: randomUUID(), snapshot };
-      if (name === 'save_plan' && cloud.loseNextSave) {
+      if (name === 'save_reading_plan' && cloud.loseNextSave) {
         cloud.loseNextSave = false;
         return route.abort('connectionreset');
       }

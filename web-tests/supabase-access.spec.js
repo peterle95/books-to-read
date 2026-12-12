@@ -47,3 +47,16 @@ test('the legacy save_plan path cannot bypass archive preservation', () => {
     /create trigger archive_replaced_plan after insert or update on reading_sync\.plan/i);
   expect(sql['reading-plan.sql']).toMatch(/where [^;]*revision = expected/i);
 });
+
+test('cached pre-history builds are refused: save_plan is revoked last, the PWA uses save_reading_plan', () => {
+  const text = sql['reading-plan-legacy-block.sql'];
+  const create = text.search(/create function public\.save_reading_plan\(/i);
+  const revoke = text.search(/revoke all on function public\.save_plan\(uuid,jsonb\) from public, anon, authenticated;/i);
+  expect(create).toBeGreaterThan(-1);
+  expect(revoke).toBeGreaterThan(create);
+  expect(text.slice(revoke)).not.toMatch(/grant /i);
+  expect(text).toMatch(/grant execute on function public\.save_reading_plan\(uuid,jsonb\) to authenticated;/i);
+  const client = fs.readFileSync(path.join(__dirname, '..', 'web', 'sync.js'), 'utf8');
+  expect(client).toMatch(/rpc\('save_reading_plan'/);
+  expect(client).not.toMatch(/'save_plan'/);
+});

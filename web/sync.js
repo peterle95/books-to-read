@@ -697,7 +697,7 @@
       const prior = { scope: bound, base, rebase: state.rebase, review: review || state.review };
       store({ ...prior, attempt });
       clear(); text('Saved on this device. Uploading…');
-      const revision = await service.rpc('save_plan', { expected, snapshot: candidate });
+      const revision = await service.rpc('save_reading_plan', { expected, snapshot: candidate });
       active();
       if (revision === null) {
         store({ ...prior, recovery: !row || !base });

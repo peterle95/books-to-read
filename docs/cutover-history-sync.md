@@ -9,10 +9,29 @@ npx.cmd playwright test web-tests/history-sync-verification.spec.js web-tests/su
 ```
 
 - `history-sync-verification.spec.js` (mocked Supabase, synthetic plans): backfill, schedule revisions, offline rollover and conflict review, session dedup in the forecast, signed-out ZIP restore, deletion without resurrection, stale-write rejection, and a cached build whose cloud writes are refused while local work and ZIP export still work.
-- `supabase-access.spec.js` (static scan of `supabase/*.sql`): private tables live only in `reading_sync` with no client grants or policies, every `public.*` RPC is `security definer`, has a pinned `search_path` and an owner check, and is executable by `authenticated` only. Legacy `save_plan` writes still go through the archive trigger.
+- `supabase-access.spec.js` (static scan of `supabase/*.sql`): private tables live only in `reading_sync` with no client grants or policies, every `public.*` RPC is `security definer`, has a pinned `search_path` and an owner check, and is executable by `authenticated` only. `save_plan` is revoked from clients after `save_reading_plan` exists, and the PWA no longer calls it.
 - `node supabase/test-plan-history.cjs` and `node supabase/test-retained-sessions.cjs` (PGlite, see [pwa-plan-history-test.md](pwa-plan-history-test.md)) cover the SQL behaviour.
 
-Known gap: the server cannot yet tell a cached pre-history build from the current build. Both call `save_plan`, so revoking it would also block the new app. The archive trigger already stops a legacy write from bypassing preservation. Before you can actually block legacy writes, the client needs its own RPC (or a version check).
+Legacy write block (#103): the history-aware PWA writes through `save_reading_plan`. Cached pre-history builds only know `save_plan`, and [`reading-plan-legacy-block.sql`](../supabase/reading-plan-legacy-block.sql) revokes it from `anon` and `authenticated` in its final step. `start_reading_plan` and `save_reading_plan` still call `save_plan` as the function owner, so they are unaffected. The archive trigger still guards every write.
+
+## Apply order
+
+Run each file once in the live project's SQL editor, in this order. Each block is its own transaction.
+
+1. `reading-plan-history.sql`, then `reading-sessions-retention.sql`, then `reading-plan-offline.sql` (skip any already applied).
+2. **Step 1** of `reading-plan-legacy-block.sql` (the first `begin; ... commit;` that creates `save_reading_plan`). Old builds keep working.
+3. Deploy the PWA that calls `save_reading_plan`, then update both installed PWAs (checklist step 2) and confirm they sync.
+4. **Step 2** of `reading-plan-legacy-block.sql`, the final block:
+
+   ```sql
+   begin;
+   revoke all on function public.save_plan(uuid,jsonb) from public, anon, authenticated;
+   commit;
+   ```
+
+   From now on a cached build gets `permission denied` (42501) on upload, keeps its local edits and can still export a ZIP.
+
+If you deploy the PWA before step 2 of this list, its uploads fail until `save_reading_plan` exists. If you run step 4 before both devices update, those devices stop syncing until they update. To undo step 4, `grant execute on function public.save_plan(uuid,jsonb) to authenticated;`.
 
 ## Manual installed-PWA checklist
 
