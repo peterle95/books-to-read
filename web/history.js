@@ -118,7 +118,7 @@ window.forecastReadingSessions = bundle => {
   const retained = window.ReadingPlanHistory?.retainedSessions?.(bundle.lineage);
   if (!bundle.lineage || !retained) return null;
   const rows = window.overlayReadingSessionRows(new Map(retained.map(row => [row.id, row])), bundle);
-  const positions = new Map(), erased = window.erasedReadingBooks({ erased_books: bundle.erased });
+  const positions = new Map(), erased = window.erasedReadingBooks(bundle);
   return [...rows.values()].filter(row => !row.deleted && !Object.hasOwn(erased, row.book_id)).sort((a, b) =>
     window.compareReadingSessions(a, b, a.position, b.position)).map(row => {
     const key = JSON.stringify([row.plan_id, row.book_id, row.format, row.start_position]);
@@ -132,16 +132,40 @@ window.forecastReadingSessions = bundle => {
 
 // Erased books keep only an ID and date: on this device and in each bundle
 // that mentions them, so stale sync copies and older backups lose their data.
+// Every reader and writer of the erased_books marker goes through this helper.
 const erasedBooksKey = 'reading-plan-erased-books-v1';
-window.erasedReadingBooks = (file) => {
+window.erasedReadingBooks = (...files) => {
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(erasedBooksKey)) || {}; } catch { /* Bundle markers still apply. */ }
-  return { ...saved, ...file?.erased_books };
+  return Object.assign(saved, ...files.map(file => file?.erased_books));
 };
 window.rememberErasedReadingBooks = (markers) => {
-  localStorage.setItem(erasedBooksKey, JSON.stringify({ ...window.erasedReadingBooks(), ...markers }));
+  localStorage.setItem(erasedBooksKey, JSON.stringify(window.erasedReadingBooks({ erased_books: markers })));
 };
-// Clears sessions and progress but keeps the book, its range and deadlines.
+// Remove from this plan: keep the book's sessions as retained rows so
+// forecasts and other plans still see them.
+window.retainRemovedReadingBook = (current, book, label) => {
+  if (!window.ReadingPlanHistory) return;
+  const rows = window.readingSessionRows(book, current.sessions.sessions[book.id.trim()] || [], label);
+  if (rows.length) current.sessions.retained = { ...current.sessions.retained, ...Object.fromEntries(rows.map(row => [row.id, row])) };
+};
+// Remove and delete book data: tombstone every known copy of the book's
+// sessions (this plan and older plans) under the same session and book IDs
+// the server stored, so its upsert marks those rows deleted. Returns markers.
+window.eraseRemovedReadingBook = (current, book, label) => {
+  const id = book.id.trim();
+  const rows = window.readingSessionRows(book, current.sessions.sessions[id] || [], label)
+    .concat((window.ReadingPlanHistory?.retainedSessions?.(current.encoded.lineage) || []).filter(row => row.book_id === id));
+  const markers = { [id]: window.ReadingSchedule.today() };
+  current.sessions.retained = { ...current.sessions.retained, ...Object.fromEntries(rows.map(row => [row.id, row])) };
+  current.sessions.erased_books = { ...current.sessions.erased_books, ...markers };
+  // Rewrites each retained row as a plan-less tombstone, keeping id and book_id.
+  window.eraseReadingBooks(current.books, current.sessions, window.erasedReadingBooks(current.sessions));
+  return markers;
+};
+// Clears sessions and progress (including the target_completed_date flag,
+// which records that a day's target was met) but keeps the book, its range,
+// baseline schedule and deadline override.
 window.eraseReadingBooks = (books, file, markers = window.erasedReadingBooks(file)) => {
   let changed = false;
   const mark = id => {

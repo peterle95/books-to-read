@@ -420,7 +420,7 @@ const readBundleData = () => {
       books: booksFile,
       sessions: sessionFile.sessions || {},
       retained: sessionFile.retained,
-      erased: sessionFile.erased_books,
+      erased_books: sessionFile.erased_books,
       lineage: encoded.lineage?.toLowerCase(),
       sections: window.ReadingSchedule.sectionsFromBooksFile(booksFile),
     };

@@ -141,7 +141,14 @@
   function showSavedPlan(data) {
     const heading = document.createElement('h3'), period = document.createElement('p');
     const plan = data['plan.json'], sessions = data['sessions.json'].sessions;
-    const erased = window.erasedReadingBooks(data['sessions.json']);
+    // Hide erased data even on a device that never saw the deletion: the
+    // current plan's marker and the server's tombstones both apply.
+    let current = null;
+    try { current = JSON.parse(decodeFile(JSON.parse(raw()), 'sessions.json')); } catch { /* No local plan. */ }
+    const erased = window.erasedReadingBooks(data['sessions.json'], current);
+    const tombstones = new Set((retainedSessions() || []).filter(row => row.deleted).map(row => row.id));
+    const visible = (book) => Object.hasOwn(erased, book.id.trim()) ? []
+      : (sessions[book.id.trim()] || []).filter(session => !tombstones.has(session.id.trim()));
     heading.textContent = 'Saved plan (read-only)';
     heading.tabIndex = -1;
     period.textContent = `${plan.start_date} to ${plan.end_date}`;
@@ -156,7 +163,7 @@
       for (const book of section.books || []) {
         const row = document.createElement('li'), entries = document.createElement('ul');
         row.textContent = `${book.title} (${section.label})`;
-        for (const { session, position } of window.visibleReadingSessions(book, Object.hasOwn(erased, book.id.trim()) ? [] : sessions[book.id.trim()], section.label)) {
+        for (const { session, position } of window.visibleReadingSessions(book, visible(book), section.label)) {
           const item = document.createElement('li');
           const progress = section.label.trim() === 'Audiobooks' ? `Listened to ${window.formatReadingTime(position)}` : `Read to page ${position}`;
           item.textContent = Number.isFinite(position) ? `${session.date} — ${progress}` : session.date;
