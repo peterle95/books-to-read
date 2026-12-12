@@ -98,6 +98,26 @@ const activationCases = [
   },
 ];
 
+test('retained quarter activation carries position without copying sessions or counting carried work', async ({ page }) => {
+  await page.goto('./?test-plan-history=1');
+  const actual = await page.evaluate(({ books, today }) => {
+    const next = window.ReadingQuarter.activate(books, today, { retainHistory: true });
+    const paper = next.sections[0].books[0], sound = next.sections[2].books[0];
+    const paperSessions = next.sessions[paper.id], audioSessions = next.sessions[sound.id];
+    const paperStart = paperSessions.length, audioStart = audioSessions.length;
+    paperSessions.push({ id: 'later-page', date: today, current_page: 45 });
+    audioSessions.push({ id: 'later-audio', date: today, remaining_time_seconds: 2100 });
+    window.recalculateReadingHistory(paper, paperSessions, 'Physical books');
+    window.recalculateReadingHistory(sound, audioSessions, 'Audiobooks');
+    const amounts = [paperSessions[0].pages_read, audioSessions[0].time_listened_seconds];
+    paperSessions[0].deleted = audioSessions[0].deleted = true;
+    window.recalculateReadingHistory(paper, paperSessions, 'Physical books');
+    window.recalculateReadingHistory(sound, audioSessions, 'Audiobooks');
+    return { paperStart, audioStart, amounts, positions: [paper.current_page, sound.current_time_seconds] };
+  }, activationCases[0]);
+  expect(actual).toEqual({ paperStart: 0, audioStart: 0, amounts: [5, 300], positions: [40, 1200] });
+});
+
 test('quarter rollover agrees with the desktop calculation model', async ({ page }) => {
   await page.goto('./');
   for (const item of activationCases) {

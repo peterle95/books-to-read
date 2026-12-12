@@ -478,6 +478,8 @@ dialog:not(#entries-dialog):not(#metrics-dialog) h2 { font-size: 1.25rem; font-w
 }
 .plan-action-buttons { display: flex; flex-wrap: wrap; gap: .5rem; margin: .25rem 0 .5rem; }
 .plan-action-buttons button { flex: 1 1 auto; margin: 0; }
+.schedule-revisions summary { cursor: pointer; padding: .65rem 0; }
+.schedule-revisions details { margin-inline-start: .75rem; }
 #planned-quarter-summary { font-size: .875rem; line-height: 1.2; margin: .25rem 0; color: #6f4e37; }
 #screen-plan #plan-actions > p:not([role="status"]) { font-size: .875rem; line-height: 1.2; margin: .375rem 0 .25rem; color: #6f4e37; }
 #screen-plan #plan-actions { padding-top: .5rem; }

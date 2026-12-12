@@ -41,9 +41,10 @@ window.ReadingSyncService = (() => {
     await post(next, '/rest/v1/rpc/read_plan', {}, next.access); // Prove ownership before saving this connection.
     save(next);
   }
-  async function rpc(name, body = {}) {
+  async function rpc(name, body = {}, expectedScope) {
     let c = load();
     if (!c?.refresh) throw Error('Sign in to sync.');
+    if (expectedScope && scope(c) !== expectedScope) throw Error('Connection changed. Retry.');
     if (Date.now() >= c.expires - 60000) {
       let data;
       try { data = await post(c, '/auth/v1/token?grant_type=refresh_token', { refresh_token: c.refresh }); }

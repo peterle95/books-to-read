@@ -154,6 +154,60 @@ async function verify(populated) {
       }
       await db.exec('reset role');
     }
+    if (populated) {
+      await db.exec(read('reading-plan-offline.sql'));
+      const offline = '30000000-0000-4000-8000-000000000004';
+      await db.exec(`
+        set role authenticated;
+        set request.jwt.claim.sub = '${owner}';
+        do $$
+        declare
+          prior jsonb := public.read_plan();
+          expected uuid := (prior->>'revision')::uuid;
+          candidate jsonb := '${snapshot(offline)}';
+        begin
+          if public.archive_offline_reading_plan('${revision}', candidate) is not null then
+            raise exception 'Stale archive choice succeeded';
+          end if;
+          if public.archive_offline_reading_plan(null, prior->'snapshot') is not null then
+            raise exception 'Archived the current plan in place';
+          end if;
+          begin
+            perform public.archive_offline_reading_plan(null, candidate - 'manifest.json');
+            raise exception 'Invalid archive succeeded';
+          exception when invalid_parameter_value then null;
+          end;
+          if public.archive_offline_reading_plan(expected, candidate) is distinct from '${offline}'::uuid then
+            raise exception 'Archive was not acknowledged';
+          end if;
+          if public.read_saved_reading_plan('${offline}') is distinct from candidate
+             or public.read_plan() is distinct from prior
+             or jsonb_array_length(public.list_saved_reading_plans()) <> 3 then
+            raise exception 'Archive did not add exactly one history entry without changing current';
+          end if;
+          if public.save_plan(expected, prior->'snapshot') is null then raise exception 'CAS failed'; end if;
+          if public.archive_offline_reading_plan(expected, candidate) is distinct from '${offline}'::uuid
+             or public.archive_offline_reading_plan(null, '${snapshot(offline, 2)}') is not null
+             or jsonb_array_length(public.list_saved_reading_plans()) <> 3 then
+            raise exception 'Archive retry did not confirm the exact immutable snapshot';
+          end if;
+        end $$;
+        set request.jwt.claim.sub = '${third}';
+        do $$ begin
+          perform public.archive_offline_reading_plan(null, null);
+          raise exception 'Non-owner archived a plan';
+        exception when insufficient_privilege then null;
+        end $$;
+        reset role;
+        set role anon;
+        do $$ begin
+          perform public.archive_offline_reading_plan(null, null);
+          raise exception 'Anonymous archive executable';
+        exception when insufficient_privilege then null;
+        end $$;
+        reset role;
+      `);
+    }
   } finally { await db.close(); }
 }
 
