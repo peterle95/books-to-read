@@ -94,7 +94,52 @@ async function verify() {
     await db.exec(`reset role; set role anon; set request.jwt.claim.sub = '${owner}'`);
     for (const [name, args] of forbidden) await assert.rejects(rpc(name, args), { code: '42501' });
     // Provision only inside the test as administrator; no onboarding API exists.
-    await db.exec(`reset role; insert into reading_sync.owner values (true, '${other}')`);
+    await db.exec('reset role');
+    const onboard = sql('reading-second-reader.sql')
+      .replaceAll('REPLACE_WITH_ORIGINAL_READER_UUID', owner)
+      .replaceAll('REPLACE_WITH_SECOND_READER_UUID', other);
+    await assert.rejects(db.exec(onboard.replaceAll(other, owner)), /distinct Auth identities/);
+    await db.exec('rollback');
+    await assert.rejects(db.exec(onboard.replaceAll(other, '10000000-0000-4000-8000-000000000003')),
+      /distinct Auth identities/);
+    await db.exec('rollback');
+    await assert.rejects(db.exec(onboard.replaceAll(owner, 'TEMP_UUID').replaceAll(other, owner)
+      .replaceAll('TEMP_UUID', other)), /exactly one original approval/);
+    await db.exec('rollback');
+    const onboardingBefore = {};
+    for (const table of tables) onboardingBefore[table] =
+      (await db.query(`select to_jsonb(t) as row from reading_sync.${table} t order by to_jsonb(t)::text`)).rows;
+    for (const role of ['authenticated', 'anon']) {
+      await db.exec(`set role ${role}; set request.jwt.claim.sub = '${owner}'`);
+      await assert.rejects(db.exec(onboard), { code: '42501' }, `${role} cannot execute approval template`);
+      await db.exec('rollback; reset role');
+    }
+    // Simulate incomplete cutover/privilege drift inside rolled-back transactions.
+    for (const drift of [
+      'alter table reading_sync.saved_plan disable row level security',
+      'alter table reading_sync.offline_offer no force row level security',
+      'alter table reading_sync.retained_session drop constraint retained_session_pkey, alter column reader_id drop not null',
+      'grant execute on function public.save_plan(uuid,jsonb) to authenticated',
+      'grant select on reading_sync.plan to anon',
+      'grant execute on function reading_sync.validate_replacement(jsonb) to public',
+      'grant reading_rpc to authenticated',
+      'alter role reading_rpc bypassrls',
+      'alter function public.read_plan() owner to current_user',
+    ]) {
+      await db.exec(`begin; ${drift}`);
+      await assert.rejects(db.exec(onboard), /Incomplete reader ownership schema or ACL/);
+      await db.exec('rollback');
+    }
+    await db.exec(onboard);
+    for (const table of tables) {
+      const actual = (await db.query(`select to_jsonb(t) as row from reading_sync.${table} t order by to_jsonb(t)::text`)).rows;
+      assert.deepEqual(table === 'owner' ? actual.filter(({ row }) => row.uid === owner) : actual,
+        onboardingBefore[table], `${table} exact onboarding preservation`);
+      if (table === 'owner') assert.deepEqual(actual.filter(({ row }) => row.uid !== owner),
+        [{ row: { singleton: true, uid: other } }], 'only the approved second identity is added');
+    }
+    await assert.rejects(db.exec(onboard), /exactly one original approval/);
+    await db.exec('rollback');
     await signIn(other);
     assert.equal(await rpc('read_plan'), null);
     assert.deepEqual(await rpc('list_saved_reading_plans'), []);
@@ -107,6 +152,12 @@ async function verify() {
     // Same lineage, session IDs, receipts and pending-offer identities are independent.
     let otherRevision = await rpc('save_reading_plan', [null, snapshot(first, false, owner)]);
     assert.ok(otherRevision);
+    // A valid revision from the other reader is not authority to write ours.
+    const otherBefore = await rpc('read_plan');
+    assert.equal(await rpc('save_reading_plan', [revision, snapshot(second, true)]), null);
+    assert.equal(await rpc('start_reading_plan', [revision, snapshot(second, true)]), null);
+    assert.equal(await rpc('archive_offline_reading_plan', [revision, snapshot(second, true)]), null);
+    assert.deepEqual(await rpc('read_plan'), otherBefore);
     otherRevision = await rpc('start_reading_plan', [otherRevision, snapshot(second)]);
     assert.ok(otherRevision);
     assert.ok(await rpc('offer_offline_reading_plan', [offer, snapshot(first), true]));
@@ -167,6 +218,10 @@ async function verifyEmpty() {
   const db = new PGlite();
   try {
     await initialize(db);
+    await assert.rejects(db.exec(sql('reading-second-reader.sql')
+      .replaceAll('REPLACE_WITH_ORIGINAL_READER_UUID', owner)
+      .replaceAll('REPLACE_WITH_SECOND_READER_UUID', other)), /Reader ownership migration required/);
+    await db.exec('rollback');
     await db.exec('delete from reading_sync.owner');
     await assert.rejects(db.exec(sql('reading-reader-ownership.sql')), /Expected exactly one original reader/);
     await db.exec('rollback');
