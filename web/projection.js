@@ -1,183 +1,157 @@
-// History-based reading projections shared by the web chart and projections table.
-// See docs/reading-projections.md for assumptions and limits.
+// Category capacity forecasts shared by charts and every metrics view.
+// See docs/reading-projections.md for the sampling assumptions and limits.
 (() => {
+  const { parseDate, iso, normalizeRestDays } = window.ReadingSchedule;
   const DAY_MS = 86400000;
-  const AUDIOBOOKS = 'Audiobooks';
   const MIN_OBSERVATION_DAYS = 7;
-  const HORIZON_YEARS = 10;
-  const { parseDate, iso, normalizeRestDays, units } = window.ReadingSchedule;
-
+  const SIMULATIONS = 201;
+  const WINDOW_DAYS = 90;
   const monthDays = (year, month) => [31, year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
-  const pad = (value) => String(value).padStart(2, '0');
-
-  // Calendar-year arithmetic without letting 29 February roll into March.
   const addYears = (day, years) => {
-    const date = new Date(day * DAY_MS);
-    const year = date.getUTCFullYear() + years;
+    const date = new Date(day * DAY_MS), year = date.getUTCFullYear() + years;
     if (year > 9999) return parseDate('9999-12-31');
     const month = date.getUTCMonth() + 1;
     return parseDate(`${String(year).padStart(4, '0')}-${month}-${Math.min(date.getUTCDate(), monthDays(year, month))}`);
   };
-
-  const dateLabel = (day, todayYear) => {
+  const label = (day, today) => {
     const date = new Date(day * DAY_MS);
-    const text = `${pad(date.getUTCDate())}/${pad(date.getUTCMonth() + 1)}`;
-    return date.getUTCFullYear() === todayYear ? text : `${text}/${date.getUTCFullYear()}`;
+    const text = `${String(date.getUTCDate()).padStart(2, '0')}/${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
+    return date.getUTCFullYear() === new Date(today * DAY_MS).getUTCFullYear() ? text : `${text}/${String(date.getUTCFullYear()).padStart(4, '0')}`;
   };
+  const sum = (values) => values.reduce((total, value) => total + value, 0);
+  const positive = (value) => Number.isFinite(Number(value)) ? Math.max(0, Number(value)) : 0;
+  const formula = 'Last 90 completed days after the first observation; weight = ½^(age/30). Observed pace = weighted daily total / weights. 201 sampled paths; median finish and P10–P90 range. Categories stay separate; zeros count, rest days without reading do not. Habits may change; this is not a guarantee.';
 
-  const studentT = (z, degreesOfFreedom) => {
-    // Cornish-Fisher approximation from a normal quantile, used only with >= 6 degrees of freedom.
-    const z2 = z * z;
-    const df = degreesOfFreedom;
-    return z + z * (z2 + 1) / (4 * df)
-      + z * (5 * z2 * z2 + 16 * z2 + 3) / (96 * df * df)
-      + z * (3 * z2 * z2 * z2 + 19 * z2 * z2 + 17 * z2 - 15) / (384 * df * df * df);
-  };
-
-  const sessionPosition = (session, audio, start, end) => {
-    if (audio) {
-      if (session.current_time_seconds != null) return Number(session.current_time_seconds);
-      if (session.remaining_time_seconds != null) return end - Number(session.remaining_time_seconds);
-      return session.current_page == null ? null : Number(session.current_page);
-    }
-    return session.current_page == null ? null : Number(session.current_page);
-  };
-
-  const forecast = ({ book, sectionLabel, sessions = [], restDays = [], today, recordedAmounts = false }) => {
-    const audio = String(sectionLabel).trim() === AUDIOBOOKS;
-    const start = audio ? Number(book.start_time_seconds ?? 0) : Number(book.start_page ?? 1);
-    const { total, completed: bookCompleted } = units(book, audio);
-    const end = audio ? start + total : start + total - 1;
-    const offset = audio ? 0 : 1;
-    const todayDay = parseDate(today);
+  const model = ({ sections, sessions = [], restDays = [], today, startDate = today }) => {
+    const todayDay = parseDate(today), horizonDay = addYears(todayDay, 10);
+    const from = Math.max(todayDay + 1, parseDate(startDate));
     const rest = normalizeRestDays(restDays);
-    const isRest = (day) => rest.some((range) => range.start <= day && day <= range.end);
-
-    // Use the whole recorded history; ignore deleted and future-dated sessions.
-    const positions = new Map();
-    const dailyAmounts = new Map();
-    let futureSessions = false;
-    for (const session of sessions || []) {
-      if (!session || session.deleted) continue;
-      const day = parseDate(session.date);
-      if (day > todayDay) {
-        futureSessions = true;
-        continue;
+    const resting = (day) => rest.some((range) => range.start <= day && day <= range.end);
+    const horizonText = new Date(todayDay * DAY_MS).getUTCFullYear() + 10 > 9999
+      ? 'beyond supported date range' : 'beyond 10-year forecast horizon';
+    const formats = sections.map((section) => {
+      const log = new Map();
+      for (const session of sessions) {
+        if (session.deleted || session.format !== section.label) continue;
+        const day = parseDate(session.date);
+        if (day > todayDay) continue;
+        const amount = positive(section.audio ? session.time_listened_seconds : session.pages_read);
+        log.set(day, (log.get(day) || 0) + amount);
       }
-      const position = sessionPosition(session, audio, start, end);
-      if (position == null || Number.isNaN(position)) continue;
-      const value = Math.max(0, Math.min(total, position - start + offset));
-      positions.set(day, Math.max(positions.get(day) ?? 0, value));
-      if (recordedAmounts) dailyAmounts.set(day, (dailyAmounts.get(day) || 0)
-        + Number(audio ? session.time_listened_seconds : session.pages_read));
-    }
-    const days = [...positions.keys()].sort((left, right) => left - right);
-    let previous = 0;
-    for (const day of days) {
-      previous = Math.max(previous, positions.get(day));
-      positions.set(day, previous);
-    }
-    // A future-dated log must not move today's forecast anchor into the future.
-    const carry = book.carry_position == null ? 0 : book.carry_position - start + offset;
-    const completed = Math.max(0, Math.min(total, futureSessions ? Math.max(previous, carry) : Math.max(previous, bookCompleted)));
-
-    let count = 0;
-    let mean = 0;
-    let squaredDifferences = 0;
-    if (days.length) {
-      let prior = positions.get(days[0]);
-      // The first day's position is a baseline, not evidence of one enormous reading day.
-      for (let day = days[0] + 1; day < todayDay; day += 1) {
-        const position = positions.get(day) ?? prior;
-        const amount = recordedAmounts ? dailyAmounts.get(day) || 0 : position - prior;
-        prior = position;
-        if (!isRest(day) || amount > 0) {
-          count += 1;
-          const difference = amount - mean;
-          mean += difference / count;
-          squaredDifferences += difference * (amount - mean);
+      const first = log.size ? Math.min(...log.keys()) : todayDay;
+      const observations = [];
+      for (let day = Math.max(first + 1, todayDay - WINDOW_DAYS); day < todayDay; day++) {
+        const amount = log.get(day) || 0;
+        if (resting(day) && !amount) continue;
+        observations.push({ day, amount, weight: 0.5 ** ((todayDay - day - 1) / 30) });
+      }
+      const weights = sum(observations.map((item) => item.weight));
+      const pace = weights ? sum(observations.map((item) => item.weight * item.amount)) / weights : 0;
+      const available = observations.length >= MIN_OBSERVATION_DAYS && pace > 0;
+      const limitation = observations.length < MIN_OBSERVATION_DAYS
+        ? `Not enough history (${observations.length}/${MIN_OBSERVATION_DAYS} completed observation days)`
+        : pace <= 0 ? 'Not enough reading progress'
+          : observations.length < 30 ? `Limited history (${observations.length} completed observation days)` : '';
+      const groupOf = new Map();
+      for (const group of window.ReadingSchedule.activeGroups(section)) for (const number of group) groupOf.set(number, group);
+      const seen = new Set(), streams = [];
+      let queued = 0;
+      for (const book of section.books) {
+        const group = groupOf.get(book.number) || [book.number];
+        if (seen.has(group)) continue;
+        seen.add(group);
+        const members = group.map((number) => section.books.find((item) => item.number === number));
+        const remaining = sum(members.map((member) => member.remaining));
+        streams.push({ members, remaining, offset: queued });
+        queued += remaining;
+      }
+      // Each path spends one category's capacity, never one full pace per book.
+      // Monotone allocation lets us retain daily capacity quantiles, not a path matrix per book.
+      const curves = [[], [], []], cumulative = new Float64Array(SIMULATIONS);
+      let seed = 0x6d2b79f5;
+      const random = () => {
+        seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
+        return (seed >>> 0) / 4294967296;
+      };
+      const cdf = [];
+      let weight = 0;
+      for (const observation of observations) { weight += observation.weight; cdf.push(weight); }
+      const draw = () => {
+        const target = random() * weights;
+        let low = 0, high = cdf.length - 1;
+        while (low < high) {
+          const middle = (low + high) >>> 1;
+          if (target < cdf[middle]) high = middle; else low = middle + 1;
+        }
+        return observations[low].amount;
+      };
+      if (available && queued > 0) {
+        for (let day = todayDay; day <= horizonDay; day++) {
+          if (day >= from && !resting(day)) {
+            for (let path = 0; path < SIMULATIONS; path++) cumulative[path] += draw();
+          }
+          const ordered = [...cumulative].sort((a, b) => a - b);
+          [20, 100, 180].forEach((index, quantile) => curves[quantile].push(ordered[index]));
+          if (ordered[0] >= queued) break;
         }
       }
-    }
-    const observationDays = count;
-    const pace = mean;
-    const variance = count < 2 ? 0 : Math.max(0, squaredDifferences / (count - 1));
-    const rangeAvailable = completed < total && pace > 0 && count >= MIN_OBSERVATION_DAYS;
-    const lowerCriticalValue = rangeAvailable ? studentT(1.0364333894937898, count - 1) : 0; // P85
-    const upperCriticalValue = rangeAvailable ? studentT(1.2815515655446004, count - 1) : 0; // P90
-
-    const progressAt = (readingDays, criticalValue) => {
-      // Predict future daily variation AND uncertainty about the learned mean, not just a confidence interval for pace.
-      const width = criticalValue * Math.sqrt(
-        variance * (readingDays + (readingDays * readingDays) / Math.max(1, observationDays)),
-      );
-      const value = Math.max(completed, Math.min(total, completed + pace * readingDays + width));
-      if (value >= total - 1e-9) return total;
-      // Integer display rounding must not claim completion before the underlying forecast does.
-      return Math.min(total - 1, criticalValue > 0 ? Math.ceil(value - 1e-9) : Math.floor(value + 1e-9));
-    };
-    const centralAt = (readingDays) => (pace > 0 || completed >= total ? progressAt(readingDays, 0) : -1);
-    const lowerAt = (readingDays) => (rangeAvailable ? progressAt(readingDays, -lowerCriticalValue) : -1);
-    const upperAt = (readingDays) => (rangeAvailable ? progressAt(readingDays, upperCriticalValue) : -1);
-
-    // Bound remote forecasts to ten years and the supported calendar range.
-    const todayYear = new Date(todayDay * DAY_MS).getUTCFullYear();
-    const horizonLimited = todayYear + HORIZON_YEARS > 9999;
-    const horizon = addYears(todayDay, HORIZON_YEARS);
-    const finiteLatest = rangeAvailable && pace > lowerCriticalValue * Math.sqrt(variance / observationDays);
-    let central = completed >= total ? todayDay : null;
-    let earliest = null;
-    let latest = null;
-    let readingDays = 0;
-    if (pace > 0 && completed < total) {
-      for (let day = todayDay + 1; day <= horizon; day += 1) {
-        if (isRest(day)) continue;
-        readingDays += 1;
-        if (central == null && centralAt(readingDays) >= total) central = day;
-        if (rangeAvailable) {
-          if (earliest == null && upperAt(readingDays) >= total) earliest = day;
-          if (finiteLatest && latest == null && lowerAt(readingDays) >= total) latest = day;
-        }
-        if (central != null && (!rangeAvailable || (earliest != null && (!finiteLatest || latest != null)))) break;
-      }
-    }
-
-    const label = (day) => dateLabel(day, todayYear);
-    const projectionLabel = `Projection · est. end date: ${
-      central == null ? (pace > 0 ? (horizonLimited ? 'beyond supported date range' : 'beyond 10 years') : '—') : label(central)}`;
-    let rangeLabel;
-    if (completed >= total) {
-      rangeLabel = 'Book finished — no future uncertainty';
-    } else if (count < MIN_OBSERVATION_DAYS) {
-      rangeLabel = `Estimated finish range: Not enough history (${count}/${MIN_OBSERVATION_DAYS} reading days)`;
-    } else if (pace <= 0) {
-      rangeLabel = 'Estimated finish range: Not enough reading progress';
-    } else if (earliest == null) {
-      rangeLabel = `Estimated finish range: ${horizonLimited ? 'beyond supported date range' : 'beyond 10-year forecast horizon'}`;
-    } else if (latest == null) {
-      rangeLabel = `Estimated finish range: ${label(earliest)} onward; latest finish uncertain`;
-    } else {
-      rangeLabel = `Estimated finish range: ${label(earliest)}–${label(latest)}`;
-    }
-
-    return {
-      completed,
-      total,
-      observationDays,
-      pace,
-      variance,
-      rangeAvailable,
-      horizon: iso(horizon),
-      projectedDeadline: central == null ? null : iso(central),
-      earliestDeadline: earliest == null ? null : iso(earliest),
-      latestDeadline: latest == null ? null : iso(latest),
-      projectionLabel,
-      rangeLabel,
-      centralAt,
-      lowerAt,
-      upperAt,
-    };
+      const capacityAt = (day, quantile) => {
+        const curve = curves[quantile];
+        return curve[Math.max(0, Math.min(curve.length - 1, day - todayDay))] || 0;
+      };
+      const books = streams.flatMap((stream) => stream.members.map((book) => {
+        const progressAt = (day, quantile = 1) => {
+          if (book.remaining <= 0) return book.total;
+          if (day <= todayDay) return book.completed;
+          if (!available) return -1;
+          const fraction = Math.max(0, Math.min(1, (capacityAt(day, quantile) - stream.offset) / stream.remaining));
+          // Do not display completion before a sampled quantile reaches it.
+          return fraction >= 1 ? book.total : Math.min(book.total - 1, Math.floor(book.completed + fraction * book.remaining + 1e-9));
+        };
+        const finish = (quantile) => {
+          if (book.remaining <= 0) return todayDay;
+          if (!available) return null;
+          const index = curves[quantile].findIndex((capacity) => capacity >= stream.offset + stream.remaining);
+          return index < 0 ? null : todayDay + index;
+        };
+        const fin = { early: finish(2), likely: finish(1), late: finish(0) };
+        const date = (day) => day === null ? null : iso(day);
+        const projectionLabel = `Projection · est. end date: ${fin.likely === null ? (available ? horizonText : 'unknown') : label(fin.likely, todayDay)}`;
+        const rangeLabel = book.remaining <= 0 ? 'Book finished — no future uncertainty'
+          : !available ? `Estimated finish range: ${limitation}`
+            : `Estimated finish range: ${fin.early === null ? horizonText : `${label(fin.early, todayDay)}–${fin.late === null ? `unknown (${horizonText})` : label(fin.late, todayDay)}`}`;
+        return { ...book, fin, pace, observationDays: observations.length, rangeAvailable: available && book.remaining > 0,
+          horizon: iso(horizonDay), projectedDeadline: date(fin.likely), earliestDeadline: date(fin.early), latestDeadline: date(fin.late),
+          projectionLabel, rangeLabel, limitation, formula, atDay: progressAt };
+      }));
+      return { label: section.label, audio: section.audio, log, observations, observationDays: observations.length, pace, available, limitation, streams, books };
+    });
+    return { formats, books: formats.flatMap((format) => format.books), horizon: iso(horizonDay), formula };
   };
 
-  window.ReadingProjection = { forecast, MIN_OBSERVATION_DAYS };
+  let cachedKey, cachedModel;
+  const fromBundle = ({ bundle, sections, state, today }) => {
+    const retained = window.forecastReadingSessions?.(bundle);
+    const sessions = retained ?? bundle.books.sections.flatMap((section) => section.books.flatMap((book) =>
+      (bundle.sessions[String(book.id).trim()] || []).map((session) => ({ ...session, book_id: String(book.id).trim(), format: section.label.trim() }))));
+    // Future logs may have moved the persisted book position. Anchor only at today's known position.
+    const key = JSON.stringify([sections, bundle.books, sessions, state.restDays, state.startDate, today]);
+    if (key === cachedKey) return cachedModel;
+    const anchored = sections.map((section) => ({ ...section, books: section.books.map((book) => {
+      const history = sessions.filter((row) => row.book_id === book.id && row.format === section.label && !row.deleted);
+      if (!history.some((row) => parseDate(row.date) > parseDate(today))) return book;
+      const raw = bundle.books.sections.find((item) => item.label.trim() === section.label).books.find((item) => item.id.trim() === book.id);
+      const start = Number(section.audio ? raw.start_time_seconds ?? 0 : raw.start_page ?? 1);
+      const position = (row) => section.audio ? row.current_time_seconds ?? start + book.total - row.remaining_time_seconds : row.current_page;
+      const before = start - (section.audio ? 0 : 1);
+      const current = Math.max(raw.carry_position ?? before, ...history.filter((row) => parseDate(row.date) <= parseDate(today)).map(position));
+      const completed = Math.max(0, Math.min(book.total, current - before));
+      return { ...book, completed, remaining: book.total - completed };
+    }) }));
+    const result = model({ sections: anchored, sessions, restDays: state.restDays, startDate: state.startDate, today });
+    cachedKey = key;
+    cachedModel = result;
+    return result;
+  };
+  window.ReadingProjection = { model, fromBundle, MIN_OBSERVATION_DAYS, SIMULATIONS };
 })();

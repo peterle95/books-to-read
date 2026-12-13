@@ -1,135 +1,137 @@
 # Reading projections
 
-Charts show a central reading projection and, when supported by the book's
-history, an asymmetric prediction range for progress. The legend retains
-**Projection · est. end date** and adds **Estimated finish range**. The existing
-projection toggle controls the line, shading, and both labels together.
+Charts, Overview deadline risk, Forecast, and Timeline use the same natural
+reading projection. It estimates behavior, not a reading commitment. It never
+writes baseline schedules, current required pace, rest days, or bundle data.
+The projection toggle controls the chart line, range shading and legend together.
 
-The chart uses the space of the removed explanatory footer for a taller plot;
-only compact schedule/pace details remain beneath it.
+## Forecast categories and observations
 
-This is a view of recorded reading behavior. It does not change
-baseline schedules, current required pace, rest days, or the shared storage format.
-Physical and digital books use pages; audiobooks use seconds.
+Physical books, digital books and audiobooks have **separate capacity histories**.
+Physical/digital amounts are pages; audiobook amounts are seconds. Categories
+never lend capacity to one another. A new book inherits its category's history,
+not the pace of another category or a required target.
 
-## Observations
+- Use normalized per-session `pages_read` / `time_listened_seconds`, not cumulative
+  positions as daily amounts. Sum surviving sessions by category and calendar day.
+- Use `forecastReadingSessions(bundle)` when retained history is available. This
+  includes completed books and books removed from the current plan. Otherwise use
+  the current bundle's book sessions. Deleted/erased data remains excluded.
+- The first observed day establishes a baseline. Observe completed days **after**
+  that day, limited to the last **90 calendar days**, ending yesterday.
+- A day without reading contributes zero. Exclude historical rest days without
+  reading; actual reading on a rest day still counts.
+- Today's unfinished amount is not a daily observation. Current book progress
+  (including today's reading and carry-forward progress) anchors the forecast.
+  Future-dated sessions affect neither observations nor the anchor.
+- Require at least **7 completed observation days and positive progress** to
+  predict. With fewer than 30 observation days, show **Limited history**. There
+  is no cross-category fallback.
 
-- Use the book's whole recorded history, including earlier quarters and reading
-  before the scheduled start. Ignore deleted and future-dated sessions.
-- Combine same-day sessions into their final cumulative position. Session order
-  and the number of logs within a day do not increase the observation count.
-- The first recorded day's final position is the initial observation, not an
-  assumption that all preceding pages were read on that day. Measure daily
-  progress starting on the following day.
-- Estimate pace and variability from completed days only. Today's recorded
-  progress anchors every forecast curve, but today's unfinished reading amount
-  is not an observation of a full day's pace.
-- A non-rest day without a log contributes zero. Exclude saved rest days without
-  reading; retain actual reading on rest days as daily observations.
-- Use all saved rest-day information that is available. Older rest days removed
-  during quarter rollover cannot be reconstructed. No log cannot be distinguished
-  from reading that was not recorded.
-
-The central estimate uses mean daily progress as soon as a positive pace can be
-measured. A first-day-only history cannot establish a pace. The range requires at
-least **seven completed observation days** and positive mean progress. Otherwise
-the legend explains that there is not enough history or reading progress.
-
-## Deterministic prediction range
-
-For `n` observed days, mean daily progress `m`, sample variance `s²`, current
-completed work `c`, and `h` future reading days:
+The observed reading pace is:
 
 ```text
-central progress = c + m × h
-scale            = s × sqrt(h + h² / n)
-lower progress   = central progress − t(0.85, n − 1) × scale
-upper progress   = central progress + t(0.90, n − 1) × scale
+age(day)       = yesterday − day
+weight(day)    = ½ ^ (age(day) / 30)
+observed pace  = Σ(weight × category daily amount) / Σ(weight)
 ```
 
-The Student-t critical value uses a Cornish–Fisher approximation, only with at
-least six degrees of freedom. There are no random draws, arbitrary percentage
-margins, or simulated reading sessions. Identical input produces identical output.
+Thus a day 30 days older has half the weight. Zero days remain in the denominator
+and in the sampling distribution. The observed pace is descriptive; the median
+finish is derived from simulations, not simply remaining work / mean pace.
 
-The `h` term represents future day-to-day variation; `h² / n` represents uncertainty
-about the learned mean. Comparable additional observations generally narrow the
-range at a fixed forecast horizon, but new irregular behavior can widen it.
-Future variation does not disappear merely because more history exists.
+## Shared capacity and simulated paths
 
-This is an **approximate pointwise prediction range**, assuming independent daily
-amounts with sufficiently stable, roughly normal behavior. The lower and upper
-curves use different one-sided quantiles. Daily amounts can be skewed or
-correlated, so coverage is not measured or guaranteed.
-The model cannot anticipate a changed reading habit. If recorded daily amounts
-are identical, the measured variance is zero and the band collapses; that is not
-a guarantee that future behavior will remain identical.
+Use **201 paths**, with a fixed xorshift32 PRNG seed (`0x6d2b79f5`). On each
+future reading day, each path samples one observed category daily amount with
+probability proportional to its recency weight. This includes zero amounts.
+Identical inputs produce identical results; rerendering does not reroll dates.
 
-## Curves and finish dates
+Each category reads books sequentially in plan order. Active simultaneous groups
+are one shared stream; each member receives capacity in proportion to its
+remaining work. A completed book consumes no capacity. Capacity left after one
+stream finishes that day goes to the next stream. Do not assign the full category
+pace independently to every book. Deadline/start overrides detach members from
+active groups in the existing scheduling model.
 
-- Start all forecast curves at today's recorded progress. Add forecast work only
-  on subsequent non-rest days; future rest days produce flat segments.
-- Clip to current progress through the book's total work: no projected loss of
-  progress, negative pages, or reading beyond completion.
-- Display integer units with the central/lower curve rounded down and the upper
-  curve rounded up, without claiming full completion before the underlying
-  curve reaches the total.
-- The central finish date is the first date the central curve reaches completion.
-  The earliest/latest dates are the first completion dates of the upper/lower
-  curves respectively. Thus the displayed dates agree with the plotted curves.
-  The progress quantiles do not specify coverage for the resulting finish dates.
-- If the lower curve cannot reach completion at a positive long-run rate, show
-  the earliest date and **latest finish uncertain** rather than invent a deadline.
-- Bound calculation and drawing to a ten-year future horizon. Explicitly label
-  estimates beyond that horizon rather than hanging or fabricating a date.
-- Extend the chart through a finite latest estimate. When the latest finish is
-  uncertain, keep the central/planned horizon. Extending for the range alone must
-  not change the planned-progress or daily-target calculations.
-- Finished books have no future uncertainty. Keep the existing central completed
-  state at today, and label the book finished rather than drawing a range.
-- Include the year when a projected date falls outside the current year. Wrap
-  both legend labels on narrow phones; expose both to accessibility services.
+Start future work **tomorrow**, or the plan start if later. Future rest days
+contribute no work. The baseline's planned finish is not a cap: the forecast may
+continue after the plan end. Stop at **ten calendar years after today**, clamping
+February 29 to February 28 where necessary, and never go beyond **9999-12-31**.
 
-## Metrics forecast
+## Quantiles, chart curves and finish dates
 
-Metrics uses a separate pace heuristic by format. It takes the highest of the
-7-, 14- and 30-day averages and the weighted recent pace for the early scenario,
-and the weighted pace for the likely scenario. The late scenario uses the
-lowest of those paces plus 20% of the gap to the weighted pace. An explicit
-pace override still uses that pace for all three scenarios in its scope.
+- The estimated finish is the median sampled finish; the finish range is
+  **P10–P90**. Unfinished paths are treated as beyond the calculation horizon,
+  not discarded or assigned a fabricated finish.
+- Daily projection/shading are the median/P10/P90 cumulative progress from
+  those **same paths**. Capacity allocation is monotone, so daily capacity
+  quantiles can be retained instead of a separate path matrix per book.
+- With 201 paths use sorted indices 20, 100 and 180. The upper progress
+  curve reaches completion on the P10 finish; the median reaches completion
+  on the median finish; the lower reaches completion on the P90 finish.
+- Clamp progress between the current anchor and total work. Display whole
+  units without showing completion before the underlying paths reach it.
+  Future rest days produce flat segments.
+- Extend the chart through the predicted latest finish, beyond the plan when
+  necessary. If a supported forecast cannot finish within the horizon, label
+  that limit explicitly. Insufficient history does not create a ten-year curve.
+- Finished books have no future uncertainty and retain today's completed state.
+  Dates outside the current year include their year.
 
-## Daily reading and required pace (right axis)
+The legend shows the finish outcome, category observed pace, formula, window,
+recency rule, simulations/range, and history limitation. Unknown finishes are
+**unknown**, never “never” or a guarantee.
 
-The **Read / required** line uses pages/day (or time/day for audiobooks):
+## Metrics and hypothetical overrides
 
-- Before today, show the sum of recorded reading sessions for each date. Ignore
-  deleted sessions; dates without reading show zero. Retain actual reading on
-  historical rest days.
-- Today, show remaining work divided by the reading days through the deadline,
-  rounded up to a whole page (or second).
-- After today, assume no further progress. Keep today's remaining work fixed and
-  divide it by the reading days left at each future date. Required pace therefore
-  rises as reading days pass. Future-dated sessions do not reduce this amount.
-- Today and future rest days show zero. End the line at the deadline; do not draw
-  a zero line after it or extend it to the estimated finish date.
+Overview's deadline callout uses the natural forecast, not an assurance that
+the baseline finishes on time. Its required-pace figures remain separate,
+explicitly labeled schedule requirements. Forecast shows each category's
+observed pace, median finish and range. Timeline keeps baseline schedule bars
+and lists baseline deadlines alongside predicted finishes and P10–P90 ranges.
+A thin purple range and median marker sit below each baseline bar; its date axis
+extends for finite forecast finishes.
 
-This no-progress scenario is separate from the reading projection, which assumes
-continued reading based on recorded history. Neither changes the baseline schedule.
+Forecast sliders remain **hypothetical flat-pace scenarios**. A category slider
+sets its streams' pace; a book/group slider changes that stream's pace. If any
+override exists in a category, its sequential scenario uses deterministic flat
+paces (unmodified streams use the observed category pace). Every affected
+result is labeled hypothetical. Reset restores the learned model. Charts,
+Overview and Timeline always show the natural model, not slider scenarios.
 
-### Daily strip layout
+## Limits
 
-The web app draws these values in a separate **Pages/day** (or
-**Time/day**) strip below the progress chart instead of on a right axis, so daily
-amounts are never drawn over page counts at a different scale.
+Daily sampling assumes independent days and stable enough habits. It does not
+model weekday patterns, correlated bursts, vacations not recorded as rest days,
+or uncertainty about a future habit change. Coverage is not calibrated or
+guaranteed. Constant observed amounts yield a collapsed range; that is not a
+promise of constant future behavior. A small or unrepresentative sample may
+produce misleadingly narrow ranges.
 
-- Cap the strip at the larger of the biggest past reading day and twice today's
-  required pace, rounded up to a 1/2/5 step with at most five ticks (time steps for
-  audiobooks). The cap only changes when the history or today's need changes, not
-  as the deadline approaches.
-- Clip the line at the cap. When required pace exceeds it, label the highest
-  value and its date, such as **↑ 27 on 12-11**.
+Only available saved rest days can be excluded; older ranges removed at rollover
+cannot be reconstructed. Missing logs cannot be distinguished from no reading.
+Retained history availability depends on the existing history/sync privacy rules.
+
+## Daily reading and current required pace
+
+The chart's daily strip is **not** the behavioral projection:
+
+- Before today: sum recorded daily reading, including historical rest-day reading.
+- Today: remaining work / reading days through the deadline, rounded up.
+- After today: hold today's remaining work fixed and divide by reading days
+  still left, assuming no further progress. This rises as the deadline approaches.
+- Rest days show zero; stop the strip at the deadline, not at predicted completion.
+
+The separate Pages/day (or Time/day) strip is capped near historical reading and
+twice today's need, with a round-number tick ladder. Expansion reveals the full
+daily scale. Forecast extension never changes baseline or required-pace values.
 
 ## Checks
 
-The browser specs `web-tests/projection.spec.js`, `web-tests/chart-parity.spec.js`
-and `web-tests/chart-presentation-parity.spec.js` cover the forecast, the finish
-range and the chart layout. Run them with `npx playwright test`.
+`web-tests/projection.spec.js` covers weights, observation thresholds, zero/rest
+days, category isolation, retained/fallback data, future anchors, shared capacity,
+determinism, progress/finish quantile consistency, UI agreement and storage
+immutability. `early-projection-parity.spec.js` and `chart-date-boundary.spec.js`
+cover calendar boundaries. Metrics and chart presentation specs retain
+interaction, accessibility and layout checks. Run with `npx playwright test`.

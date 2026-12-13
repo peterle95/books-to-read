@@ -70,8 +70,12 @@ _Avoid_: File order, creation order
 
 ## Reading forecasts
 
+**Forecast category**:
+A set of books whose reading history provides a shared estimate of future reading capacity. Physical books, digital books, and audiobooks are separate forecast categories; their reading capacity is not pooled.
+_Avoid_: Shared pace across all books
+
 **Reading projection**:
-An estimate of a book's future progress based on its recorded reading history, separate from its baseline schedule and current required pace.
+An estimate of a book's future progress based on its forecast category's recorded reading history and shared reading capacity, separate from its baseline schedule and current required pace.
 _Avoid_: Reading commitment, guaranteed progress
 
 **Projection range**:
