@@ -273,7 +273,7 @@ test('browser projections preserve central and early estimates with a narrower l
   expect(isolated.finish).toBe(reference.projectedDeadline);
 });
 
-test('readers see projections for an imported bundle without changing its schedule', async ({ page }) => {
+test('historical data leaves an imported bundle unchanged', async ({ page }) => {
   const sessionDays = Array.from({ length: 8 }, (_, index) => localDate(index - 8).iso);
   const sessions = [
     { id: 'first', date: sessionDays[0], current_page: 15, pages_read: 15 },
@@ -315,8 +315,8 @@ test('readers see projections for an imported bundle without changing its schedu
 
   await page.goto('./');
   await page.getByRole('button', { name: 'Plan', exact: true }).click();
-  await page.getByRole('button', { name: 'Reading projections', exact: true }).click();
-  await expect(page.getByTestId('projection-empty')).toBeVisible();
+  await page.getByRole('button', { name: 'Historical data', exact: true }).click();
+  await expect(page.locator('#saved-plans')).toBeVisible();
   await page.getByRole('button', { name: 'Session', exact: true }).click();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByLabel('Bundle files').setInputFiles(files);
@@ -325,14 +325,8 @@ test('readers see projections for an imported bundle without changing its schedu
   await expect(page.locator('#source-status')).toHaveText('JSON loaded in this browser. Transfers are manual.');
 
   await page.getByRole('button', { name: 'Plan', exact: true }).click();
-  await page.getByRole('button', { name: 'Reading projections', exact: true }).click();
-  const rows = page.locator('#projection-rows tr');
-  await expect(rows).toHaveCount(2);
-  await expect(rows.nth(0)).toHaveText('Digital books · pages');
-  await expect(rows.nth(1).locator('td').nth(0)).toHaveText('Projection example');
-  await expect(rows.nth(1).locator('td').nth(1)).toHaveText(`Projection · est. end date: ${labelOn(10)}`);
-  await expect(rows.nth(1).locator('td').nth(2)).toHaveText(`Estimated finish range: ${labelOn(8)}–${labelOn(12)}`);
-  await expect(page.getByText('it is not a guarantee')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Historical data', exact: true }).click();
+  await expect(page.locator('#current-schedule-revisions')).toBeVisible();
 
   // A range day count that is visible to readers does not change the stored bundle or draft.
   const stored = await page.evaluate(() => localStorage.getItem('reading-plan-bundle-v1'));

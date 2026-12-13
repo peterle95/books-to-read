@@ -51,6 +51,7 @@ test('backfill: adopting a pre-history plan writes nothing and invents no past p
   expect(cloud.writes).toEqual([]);
   expect(cloud.published.snapshot).toEqual(existing);
   const history = page.locator('#saved-plans');
+  await button(page, 'Historical data').click();
   await page.getByText('Past reading plans', { exact: true }).press('Enter');
   await expect(history.getByRole('status')).toHaveText('No past reading plans.');
   const revisions = page.locator('#current-schedule-revisions');
@@ -77,6 +78,7 @@ test('schedule revisions are published, appended and survive reload', async ({ p
   await page.reload();
   await button(page, 'Plan').click();
   const revisions = page.locator('#current-schedule-revisions');
+  await button(page, 'Historical data').click();
   await revisions.getByText('Current plan schedule revisions').press('Enter');
   await expect(revisions.locator('details')).toHaveCount(2);
 });
