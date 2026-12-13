@@ -21,12 +21,17 @@ test('private tables live only in reading_sync and are never granted to clients'
   expect(tables.length).toBeGreaterThan(0);
   for (const table of tables) expect(table, table).toMatch(/^reading_sync\./);
   expect(all).toMatch(/revoke all on schema reading_sync from public, anon, authenticated/i);
-  expect(all).not.toMatch(/grant [^;]* on (?:schema |all tables in schema |table )?reading_sync/i);
+  for (const grant of all.matchAll(/grant [^;]* on (?:schema |all tables in schema |table )?reading_sync[^;]* to ([^;]+);/gi)) {
+    expect(grant[1].trim(), grant[0]).toBe('reading_rpc');
+  }
   for (const table of tables.filter(name => !/^reading_sync\.(owner|plan)$/.test(name))) {
     expect(all, `${table} RLS`).toMatch(new RegExp(`alter table ${table.replace('.', '\\.')} enable row level security`, 'i'));
     expect(all, `${table} revoke`).toMatch(new RegExp(`revoke all on ${table.replace('.', '\\.')} from public, anon, authenticated`, 'i'));
   }
-  expect(all).not.toMatch(/create policy/i); // no client policy may open the private tables
+  for (const policy of all.matchAll(/create policy [^;]+/gi)) {
+    expect(policy[0]).toMatch(/to reading_rpc\s+using \(reader_id = \(select auth\.uid\(\)\)\)/i);
+    expect(policy[0]).toMatch(/with check \(reader_id = \(select auth\.uid\(\)\)\)/i);
+  }
 });
 
 test('every public RPC is owner-only, pinned and executable by authenticated only', () => {
@@ -38,7 +43,19 @@ test('every public RPC is owner-only, pinned and executable by authenticated onl
     expect(all, label).toMatch(new RegExp(`revoke all on function [^;]*${name.replace('.', '\\.')}\\(`, 'i'));
   }
   for (const grant of all.matchAll(/grant execute on function [^;]* to ([^;]+);/gi)) {
-    expect(grant[1].trim(), grant[0]).toBe('authenticated');
+    expect(grant[1].trim(), grant[0]).toBe(grant[0].includes('auth.uid()') ? 'reading_rpc' : 'authenticated');
+  }
+});
+
+test('all RPCs execute as the non-bypass, non-table-owning reader role', () => {
+  const migration = sql['reading-reader-ownership.sql'];
+  expect(migration).toMatch(/create role reading_rpc nologin nosuperuser nocreatedb nocreaterole noinherit nobypassrls/i);
+  expect(migration).not.toMatch(/alter table [^;]* owner to reading_rpc/i);
+  for (const grant of migration.matchAll(/grant reading_rpc to ([^;]+);/gi)) {
+    expect(grant[1].trim()).toBe('current_user with admin option');
+  }
+  for (const name of new Set(functions.map(fn => fn.name))) {
+    expect(migration, name).toMatch(new RegExp(`alter function ${name.replace('.', '\\.')}\\([^;]*\\) owner to reading_rpc;`, 'i'));
   }
 });
 
