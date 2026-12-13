@@ -314,6 +314,16 @@
     <section aria-labelledby="sync-heading">
       <h3 id="sync-heading">Sync between installed PWAs</h3>
       <p id="sync-status" role="status">Saved on this device. Sync is off.</p>
+      <p id="reader-library-status" role="status"></p>
+      <button id="reader-recovery-download" type="button">Download this library recovery records</button>
+      <p>Raw recovery records include this library's saved data and pending sync state, but no credentials. Keep this file private. It is not a plan ZIP and must not be imported into another reader's library.</p>
+      <section id="legacy-library" hidden aria-label="Local-only recovery">
+        <h4>Local-only recovery library</h4>
+        <p>Older browser data has no verified reader identity. It stays separate and is never uploaded by signing in. Keep a raw recovery download before changing anything. Opening it does not connect it to an account.</p>
+        <button id="legacy-download" type="button">Download local-only recovery records</button>
+        <button id="legacy-open" type="button">Open local-only recovery library</button>
+        <p>In the local-only library you can export plan ZIPs and inspect saved plans. Keep the raw download too: it includes pending sync and recovery records that ZIPs do not contain. Verify the original owner independently before manually restoring a ZIP into an account. Do not clear browser data or import recovery records into another reader's library.</p>
+      </section>
       <details id="sync-settings"><summary>Connection and recovery</summary>
         <form id="sync-login" method="post" hidden>
           <label>Supabase project URL <input name="project" type="url" required placeholder="https://project-ref.supabase.co"></label>
@@ -380,6 +390,7 @@
     <button type="button" data-screen="books" aria-controls="screen-books">Books</button>
     <button type="button" data-screen="charts" aria-controls="screen-charts">Charts</button>
   </nav>
+  <script src="./reader-storage.js" defer></script>
   <script src="./schedule.js" defer></script>
   <script src="./projection.js" defer></script>
   <script src="./quarter.js" defer></script>

@@ -6,6 +6,9 @@ inventory, backup/restore, Auth and device gates in
 #113 must prove same-browser account isolation before adding the second
 production approval. Separate test profiles do not satisfy that gate.
 No switching path or Google OAuth provider is enabled by this slice.
+See the separate [#113 browser candidate](reader-offline-isolation.md) for
+same-profile account switching, local-data quarantine and recovery limits.
+That candidate is not permission to onboard either production device.
 
 ## Future operator procedure, after both gates pass
 

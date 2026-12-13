@@ -57,6 +57,9 @@ check; never replace it with a table-owning or bypass role.
 The [#112 onboarding candidate](independent-readers-onboarding.md) documents
 explicit second-reader approval. Production also remains blocked on #113's
 same-browser isolation checks; the candidate does not enable account switching.
+The [#113 browser candidate](reader-offline-isolation.md) defines reader-scoped
+storage and conservative legacy quarantine. It does not satisfy the hosted,
+installed-device or production-recovery gates below.
 
 ## Required preflight evidence — all outstanding
 

@@ -94,7 +94,7 @@
         'books.json': { ...(current?.books || { schema_version: 2 }), sections: result.sections },
         'sessions.json': { schema_version: 2, sessions: Object.fromEntries(result.sections.flatMap((section) => section.books.map((book) => [book.id, []]))) },
       }, true);
-      localStorage.removeItem(scheduleKey);
+      readerStorage.removeItem(scheduleKey);
       scheduleState = null;
       resetBook(); resetSession(); cancelPlannedEdit();
       renderSchedule(); renderQuarter();
@@ -103,7 +103,7 @@
 
   document.querySelector('#csv-export').addEventListener('click', async () => {
     try {
-      if (localStorage.getItem(scheduleKey)) await saveSchedule();
+      if (readerStorage.getItem(scheduleKey)) await saveSchedule();
       const current = readBundleFiles();
       if (!current) throw new Error('Import a plan first.');
       const rows = [['Reading plan'], ['Start date', current.plan.start_date], [current.plan.end_label, current.plan.end_date],
@@ -122,6 +122,7 @@
             : [index + 1, book.title, book.start_page ?? 1, book.end_page ?? book.pages, book.current_page ?? '', book.pages, book.pages_read ?? 0]);
         });
       }
+      readerStorage.assertCurrent();
       const text = rows.map((row) => row.map((value) => `"${String(value).replaceAll('"', '""')}"`).join(',')).join('\r\n');
       const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
       const link = document.createElement('a'); link.href = url; link.download = 'reading-plan.csv'; link.click();
