@@ -142,11 +142,10 @@
     }
     return baselines;
   };
-  const chart = (book, label, sessions, state, baselines, recordedAmounts) => {
+  const chart = (book, label, sessions, state, baselines, forecast) => {
     const today = window.ReadingSchedule.today(), day = parseDate(today);
     const audio = label.trim() === 'Audiobooks';
     const progress = units(book, audio);
-    const forecast = window.ReadingProjection.forecast({ book, sectionLabel: label, sessions, restDays: state.restDays, today, recordedAmounts });
     const baseline = baselines[String(book.id).trim()];
     const scheduledStart = parseDate(baseline?.startDate || state.startDate);
     const deadline = parseDate(baseline?.deadline || state.endDate);
@@ -157,7 +156,7 @@
     // Reserve one supported day for the chart's nonzero-width x axis.
     const start = Math.max(day - 3660, Math.min(scheduledStart, firstSession, horizon - 1));
     const end = Math.max(start + 1, Math.min(horizon, Math.max(deadline, day,
-      forecast.projectedDeadline ? parseDate(forecast.projectedDeadline) : forecast.pace > 0 ? horizon : day,
+      forecast.projectedDeadline ? parseDate(forecast.projectedDeadline) : forecast.rangeAvailable ? horizon : day,
       forecast.latestDeadline ? parseDate(forecast.latestDeadline) : day)));
     const rest = window.ReadingSchedule.normalizeRestDays(state.restDays);
     const isReadingDay = (day) => !rest.some((range) => range.start <= day && day <= range.end);
@@ -169,20 +168,19 @@
     for (const session of ordered) dailyRead.set(parseDate(session.date), (dailyRead.get(parseDate(session.date)) || 0) + Number(audio ? session.time_listened_seconds : session.pages_read));
     const initialDays = scheduledStart < start ? availableDayCount(iso(scheduledStart), iso(start - 1), state.restDays) : 0;
     let plannedDays = initialDays;
-    let forecastDays = start > day + 1 ? availableDayCount(iso(day + 1), iso(start - 1), state.restDays) : 0;
     const data = [];
     let daysRemaining = availableDayCount(iso(Math.max(start, scheduledStart)), iso(Math.max(start, deadline)), state.restDays);
     for (let date = start; date <= end; date += 1) {
       const isReading = isReadingDay(date);
       if (date >= scheduledStart && isReading) plannedDays += 1;
-      if (date > day && isReading) forecastDays += 1;
       const actual = date < day ? actualOn(date) : forecast.completed;
       const required = date > deadline ? -1 : date < day ? dailyRead.get(date) || 0
         : date >= scheduledStart && isReading && daysRemaining ? Math.ceil((progress.total - actual) / daysRemaining - 1e-9) : 0;
       data.push({ date, planned: date > deadline ? progress.total : Math.min(progress.total, Math.ceil((baseline?.dailyTarget || 0) * plannedDays - 1e-9)),
         actual, required,
-        projection: date >= day ? forecast.centralAt(forecastDays) : -1,
-        lower: date >= day ? forecast.lowerAt(forecastDays) : -1, upper: date >= day ? forecast.upperAt(forecastDays) : -1 });
+        projection: date >= day ? forecast.atDay(date) : -1,
+        lower: date >= day && forecast.rangeAvailable ? forecast.atDay(date, 0) : -1,
+        upper: date >= day && forecast.rangeAvailable ? forecast.atDay(date, 2) : -1 });
       if (date >= scheduledStart && date <= deadline && isReading) daysRemaining -= 1;
     }
     const figure = document.createElement('figure');
@@ -196,7 +194,9 @@
     figure.append(svg);
     chartContainer.append(figure);
     svg.append(svgElement('desc', {}, `${audio ? 'Time (top); time/day (bottom strip)' : 'Pages (top); pages/day (bottom strip)'}. Daily strip: actual daily reading before today; required pace from today, assuming no further progress, through the deadline. Tap a day to read its planned, read and daily amounts.${showProjection ? ` ${forecast.projectionLabel}. ${forecast.rangeLabel}.` : ''}`));
-    forecastContent.replaceChildren(text('p', forecast.projectionLabel), text('p', forecast.rangeLabel));
+    forecastContent.replaceChildren(text('p', forecast.projectionLabel), text('p', forecast.rangeLabel),
+      text('p', `${label}: observed pace ${formatUnits(forecast.pace)} ${audio ? 'seconds' : 'pages'}/reading day. ${forecast.limitation}`),
+      text('p', forecast.formula));
     forecastContent.hidden = !showProjection;
     scheduleContent.textContent = `${label}: ${book.title} — ${baseline ? `${baseline.startDate} to ${baseline.deadline}` : 'No baseline calculated'}`;
     const x = (date) => left + (date - start) / (end - start) * (right - left);
@@ -361,6 +361,7 @@
       const state = scheduleState || loadSchedule(bundle);
       const baselines = { ...remainingBaselines(bundle), ...state.baselines };
       const today = window.ReadingSchedule.today();
+      const natural = window.ReadingProjection.fromBundle({ bundle, sections: sectionsForState(bundle, state), state, today });
       for (const section of bundle.books.sections) for (const book of section.books) {
         const progress = units(book, section.label.trim() === 'Audiobooks');
         const baseline = baselines[String(book.id).trim()];
@@ -369,7 +370,8 @@
           const sessions = retained ? retained.filter(row =>
             row.book_id === book.id.trim() && (row.format === 'Audiobooks') === (section.label.trim() === 'Audiobooks'))
             : bundle.sessions[String(book.id).trim()] || [];
-          choices.push({ book, label: section.label, sessions, state, baselines });
+          choices.push({ book, label: section.label, sessions, state, baselines,
+            forecast: natural.books.find((item) => item.id === String(book.id).trim()) });
         }
       }
     }
@@ -407,7 +409,7 @@
         return group;
       }));
       const selected = choices.find(({ book }) => book.id === selectedBook);
-      chartContainer.replaceChildren(chart(selected.book, selected.label, selected.sessions, selected.state, selected.baselines, !!retained));
+      chartContainer.replaceChildren(chart(selected.book, selected.label, selected.sessions, selected.state, selected.baselines, selected.forecast));
       document.querySelector('#chart-book-summary').textContent = selected.book.title;
     } else {
       chartContainer.replaceChildren(text('p', bundle ? 'No currently reading books. Tap Reading Now in the chart menu\'s Book section to switch to All.' : 'Import a bundle to see charts.'));
@@ -504,10 +506,14 @@
     const view = [node('p', 'metrics-today', nextMetrics ? 'First day' : 'Today',
       node('b', '', `${formatUnits(pages)} pages · ${daily(listening, true)}`),
       node('span', '', `across ${plural(active.length, 'book')} ${nextMetrics ? 'on the first day' : 'in progress'}`))];
-    const late = items.filter((item) => item.late);
-    const callout = node('div', `metrics-callout ${late.length ? 'bad' : 'ok'}`, node('span', '', late.length ? '⚠' : '✓'),
-      node('div', '', late.length ? late.map(({ book, baseline }) => `${book.title} is due ${dateLabel(baseline.deadline)}, ${plural(parseDate(baseline.deadline) - parseDate(state.endDate), 'day')} after the plan end.`).join(' ')
-        : `Every book finishes by ${dateLabel(state.endDate)}.`));
+    const natural = nextMetrics ? null : forecastModel(data, {});
+    const unknown = natural?.open.some((format) => format.status === 'unknown');
+    const late = natural?.late || [];
+    const callout = node('div', `metrics-callout ${late.length || unknown ? 'bad' : 'ok'}`, node('span', '', late.length || unknown ? '⚠' : '✓'),
+      node('div', '', !natural ? 'Baseline schedule only. Forecast starts when this plan begins.'
+        : unknown ? 'Not enough history or progress to assess every deadline.'
+          : late.length ? `Forecast deadline risk: ${late.map(({ title }) => title).join(', ')}.`
+            : `Forecast: ${STATUS[natural.status]}. Estimated plan finish ${fd(natural.finish)}; not a guarantee.`));
     callout.firstChild.setAttribute('aria-hidden', 'true');
     view.push(callout);
     const pageTotals = totals.filter((item) => item.label !== 'Audiobooks');
@@ -515,7 +521,7 @@
     const stat = (value, label) => node('div', '', node('b', '', value), node('span', '', label));
     view.push(node('div', 'metrics-stats', stat(String(sum(pageTotals.map((item) => item.remaining))), 'pages left'),
       stat(window.formatReadingTime(audioTotal?.remaining || 0), 'listening left'), stat(String(days), nextMetrics ? 'reading days' : 'reading days left')));
-    view.push(node('h3', '', 'Pace per format'));
+    view.push(node('h3', '', 'Required pace per format'));
     const pace = (item) => (days ? item.remaining / days : 0);
     const peak = Math.max(0, ...pageTotals.map(pace));
     const endName = nextMetrics || data.bundle.plan.end_label !== 'Target finish date' ? 'plan end' : 'target finish date';
@@ -524,8 +530,8 @@
       const reference = audio ? pace(item) : peak;
       const last = groups.find((group) => group.section.label === item.label)?.items.map(({ baseline }) => baseline.deadline).sort().at(-1);
       const difference = last ? parseDate(last) - parseDate(state.endDate) : 0;
-      const finish = !last ? 'No scheduled books' : difference === 0 ? `Finishes on the ${endName}`
-        : difference < 0 ? `Finishes ${plural(-difference, 'day')} early` : `Finishes ${plural(difference, 'day')} after the ${endName}`;
+      const finish = !last ? 'No scheduled books' : difference === 0 ? `Baseline finishes on the ${endName}`
+        : difference < 0 ? `Baseline finishes ${plural(-difference, 'day')} early` : `Baseline finishes ${plural(difference, 'day')} after the ${endName}`;
       const bar = node('span', 'metrics-bar', node('i'));
       bar.firstChild.style.width = `${reference ? pace(item) / reference * 100 : 0}%`;
       view.push(node('div', 'metrics-format', node('div', '', node('span', '', item.label), node('b', '', `${daily(pace(item), audio)}/day`)),
@@ -573,62 +579,38 @@
     if (label !== undefined) element.textContent = label;
     return element;
   };
-  const RANK = { done: 0, safe: 1, tight: 2, risk: 3, late: 4 };
-  const STATUS = { done: 'Done', safe: 'On track', tight: 'Probably on time', risk: 'At risk', late: 'Late' };
+  const RANK = { done: 0, safe: 1, tight: 2, risk: 3, late: 4, unknown: 5 };
+  const STATUS = { done: 'Done', safe: 'On track', tight: 'Probably on time', risk: 'At risk', late: 'Late', unknown: 'Unknown' };
   // safe: the slow scenario makes it · tight: the likely pace does · risk: only the fastest does · late: none do.
-  const statusOf = (due, fin) => (fin.late !== null && fin.late <= due ? 'safe' : fin.likely !== null && fin.likely <= due ? 'tight'
+  const statusOf = (due, fin) => (fin.likely === null && fin.early === null ? 'unknown'
+    : fin.late !== null && fin.late <= due ? 'safe' : fin.likely !== null && fin.likely <= due ? 'tight'
     : fin.early !== null && fin.early <= due ? 'risk' : 'late');
   const worst = (list) => list.reduce((status, item) => (RANK[item.status] > RANK[status] ? item.status : status), 'done');
   const flat = (value) => ({ low: value, likely: value, high: value });
-  const isLate = (book) => !book.done && (book.fin.likely === null || book.fin.likely > book.due);
-  const onTimeOf = (books) => books.filter((book) => !isLate(book)).length;
-  const forecastModel = (data) => {
+  const isLate = (book) => !book.done && book.status !== 'unknown' && (book.fin.likely === null || book.fin.likely > book.due);
+  const onTimeOf = (books) => books.filter((book) => book.done || (book.status !== 'unknown' && !isLate(book))).length;
+  const forecastModel = (data, overrides = forecastOverrides) => {
     const { state, sections, bundle, baselines } = data;
     const today = parseDate(window.ReadingSchedule.today());
     const planStart = parseDate(state.startDate), planEnd = parseDate(state.endDate);
     const rest = window.ReadingSchedule.normalizeRestDays(state.restDays);
-    const resting = (day) => rest.some((range) => day >= range.start && day <= range.end);
+    const naturalModel = window.ReadingProjection.fromBundle({ bundle, sections, state, today: iso(today) });
     const readingDays = (from, to) => (to < from ? 0 : availableDayCount(iso(from), iso(to), state.restDays));
-    // Average per reading day over the last 7, 14 and 30 days, plus a 30-day average where a day a week ago counts half.
-    const pacesOf = (log) => {
-      const totals = { 7: [0, 0], 14: [0, 0], 30: [0, 0] };
-      let weighted = 0, weights = 0;
-      for (let day = today - 30; day < today; day++) {
-        if (resting(day)) continue;
-        const value = log.get(day) || 0, weight = 0.5 ** ((today - day - 1) / 7);
-        weighted += weight * value;
-        weights += weight;
-        for (const n of [7, 14, 30]) if (day >= today - n) { totals[n][0] += value; totals[n][1] += 1; }
-      }
-      const average = (n) => (totals[n][1] ? totals[n][0] / totals[n][1] : 0);
-      return { p7: average(7), p14: average(14), p30: average(30), w: weights ? weighted / weights : 0 };
-    };
     const finishAfter = (from, days) => {
       if (days <= 0) return from - 1;
       const count = Math.ceil(days - 1e-9);
       if (count > LAST_DAY - from) return null;
       const day = nthReadingDay(from, count, rest);
-      return day <= LAST_DAY ? day : null;
+      return day <= parseDate(naturalModel.horizon) ? day : null;
     };
-    const retained = window.forecastReadingSessions(bundle);
     const formats = sections.filter((section) => section.books.length).map((section) => {
-      const log = new Map();
-      let readToday = false;
-      const sessions = retained ? retained.filter(row => row.format === section.label)
-        : section.books.flatMap(book => bundle.sessions[String(book.id).trim()] || []);
-      for (const session of sessions) {
-        if (session.deleted) continue;
-        const day = parseDate(session.date), value = Number(section.audio ? session.time_listened_seconds : session.pages_read) || 0;
-        if (day > today) continue;
-        if (day === today && value > 0) readToday = true;
-        log.set(day, (log.get(day) || 0) + value);
-      }
-      const from = Math.max(planStart, readToday ? today + 1 : today);
-      const paces = pacesOf(log);
-      const all = [paces.p7, paces.p14, paces.p30, paces.w];
-      const min = Math.min(...all);
-      const natural = { low: min + 0.20 * (paces.w - min), likely: paces.w, high: Math.max(...all) };
-      const formatPace = forecastOverrides[section.label] ?? null;
+      const history = naturalModel.formats.find((format) => format.label === section.label);
+      const { log } = history;
+      const from = Math.max(planStart, today + 1);
+      const paces = { w: history.pace };
+      const natural = flat(history.pace);
+      const formatPace = overrides[section.label] ?? null;
+      const hypothetical = formatPace !== null || section.books.some((book) => overrides[`b:${book.id}`] !== undefined);
       const groupOf = new Map();
       for (const group of window.ReadingSchedule.activeGroups(section)) for (const number of group) groupOf.set(number, group);
       const byNumber = new Map(section.books.map((book) => [book.number, book]));
@@ -641,12 +623,13 @@
         const group = groupOf.get(book.number);
         if (group && seen.has(group)) continue;
         if (group) seen.add(group);
-        const members = (group || [book.number]).map((number) => byNumber.get(number));
+        const members = (group || [book.number]).map((number) => byNumber.get(number))
+          .map((member) => naturalModel.books.find((item) => item.id === member.id));
         const key = `b:${String(book.id).trim()}`;
-        const pace = forecastOverrides[key] ?? formatPace;
+        const pace = overrides[key] ?? formatPace;
         streams.push({ key, label: members.map((member) => member.title).join(' + '), group: members.length > 1, members,
           audio: section.audio, paces, due: Math.max(...members.map(deadline)), remaining: sum(members.map((member) => Math.max(0, member.remaining))),
-          pace: pace === null ? natural : flat(pace), overridden: pace !== null, fin: {} });
+          pace: pace === null ? natural : flat(pace), overridden: hypothetical, fin: {} });
       }
       // Sequential queue: a stream finishes once every stream before it and its own work are read.
       for (const [scenario, speed] of [['early', 'high'], ['likely', 'likely'], ['late', 'low']]) {
@@ -661,21 +644,22 @@
       }
       let queued = 0;
       for (const stream of streams) {
+        if (!hypothetical) stream.fin = stream.members.find((member) => member.remaining > 0)?.fin || stream.members[0].fin;
         queued += stream.remaining;
         const days = readingDays(from, stream.due);
         stream.need = stream.remaining <= 0 ? 0 : days ? queued / days : Infinity;
-        stream.status = stream.remaining <= 0 ? 'done' : statusOf(stream.due, stream.fin);
-        stream.books = stream.members.map((member) => ({ title: member.title, due: stream.due, fin: stream.fin, format: section.label,
-          done: member.remaining <= 0, status: member.remaining <= 0 ? 'done' : stream.status }));
+        stream.status = stream.remaining <= 0 ? 'done' : !hypothetical && !history.available ? 'unknown' : statusOf(stream.due, stream.fin);
+        stream.books = stream.members.map((member) => ({ id: member.id, title: member.title, due: deadline(member), fin: member.remaining <= 0 ? member.fin : stream.fin, format: section.label, limitation: history.limitation,
+          done: member.remaining <= 0, status: member.remaining <= 0 ? 'done' : stream.status === 'unknown' ? 'unknown' : statusOf(deadline(member), stream.fin) }));
       }
       const open = streams.filter((stream) => stream.remaining > 0);
       const latest = (key) => (open.some((stream) => stream.fin[key] === null) ? null : Math.max(from - 1, ...open.map((stream) => stream.fin[key])));
-      return { key: section.label, label: section.label, audio: section.audio, log, paces, streams,
+      return { key: section.label, label: section.label, audio: section.audio, log, paces, streams, limitation: history.limitation,
         books: streams.flatMap((stream) => stream.books), remaining: sum(open.map((stream) => stream.remaining)),
         need: Math.max(0, ...streams.map((stream) => stream.need).filter(Number.isFinite)),
         fin: { early: latest('early'), likely: latest('likely'), late: latest('late') },
         status: worst(streams), pace: formatPace === null ? natural : flat(formatPace),
-        overridden: formatPace !== null || streams.some((stream) => stream.overridden) };
+        overridden: hypothetical };
     });
     const books = formats.flatMap((format) => format.books);
     const open = formats.filter((format) => format.remaining > 0);
@@ -683,24 +667,23 @@
       late: books.filter(isLate).sort((a, b) => a.due - b.due),
       finish: open.some((format) => format.fin.likely === null) ? null : Math.max(today, ...open.map((format) => format.fin.likely)) };
   };
-  const fd = (day, withYear) => (day === null ? 'never' : dateLabel(iso(day), withYear));
+  const fd = (day, withYear) => (day === null ? 'unknown' : dateLabel(iso(day), withYear));
   const hm = (seconds) => {
     const minutes = Math.round(seconds / 60), hours = Math.floor(minutes / 60), rest = minutes % 60;
     return hours ? (rest ? `${hours} h ${rest} min` : `${hours} h`) : `${rest} min`;
   };
   const paceText = (value, audio) => (audio ? hm(value) : `${Math.round(value * 10) / 10} p`);
   const rangeLabel = (a, b) => {
-    if (a === null) return 'never';
-    if (b === null) return `${fd(a)} – never`;
+    if (a === null) return 'unknown';
+    if (b === null) return `${fd(a)} – unknown (forecast horizon)`;
     if (a === b) return fd(a);
     const first = utcDate(a), last = utcDate(b);
     return first.getUTCMonth() === last.getUTCMonth() && first.getUTCFullYear() === last.getUTCFullYear() ? `${fd(a)}–${last.getUTCDate()}` : `${fd(a)} – ${fd(b)}`;
   };
-  const deltaText = (item) => (item.done || item.remaining <= 0 ? 'Done' : item.fin.likely === null ? 'Never'
+  const deltaText = (item) => (item.done || item.remaining <= 0 ? 'Done' : item.fin.likely === null ? 'Unknown'
     : item.fin.likely === item.due ? 'On time' : item.fin.likely < item.due ? `${item.due - item.fin.likely} d early` : `${item.fin.likely - item.due} d late`);
   const sliderMax = (item) => {
-    const { p7, p14, p30, w } = item.paces;
-    const top = Math.max(Number.isFinite(item.need) ? 3 * item.need : 0, 1.6 * Math.max(p7, p14, p30, w), item.audio ? 600 : 5);
+    const top = Math.max(Number.isFinite(item.need) ? 3 * item.need : 0, 1.6 * item.paces.w, item.audio ? 600 : 5);
     return item.audio ? Math.ceil(top / 600) * 600 : Math.ceil(top / 5) * 5;
   };
   const badge = (status, label) => node('span', `forecast-badge st-${status}`, label);
@@ -726,10 +709,10 @@
       svg('text', { x: cx - r, y: cy + 20, 'text-anchor': 'middle' }, 'first due'),
       svg('text', { x: cx + r, y: cy + 20, 'text-anchor': 'middle' }, 'last due'));
     const stalled = model.open.find((item) => item.fin.likely === null);
-    const done = !model.open.length ? 'Everything is read' : stalled ? `${stalled.label} won't finish` : `Everything done ${fd(model.finish, true)}`;
+    const done = !model.open.length ? 'Everything is read' : stalled ? `${stalled.label}: finish unknown` : `Estimated finish ${fd(model.finish, true)}`;
     const late = model.late.slice(0, 2).map((book) => `${book.title} (${deltaText(book)})`).join(', ');
     return [dial, node('p', '', badge(model.status, STATUS[model.status]), ` ${done}`),
-      node('p', 'sub', model.late.length ? `Late: ${late}${model.late.length > 2 ? ` +${model.late.length - 2} more` : ''}` : 'Every book meets its deadline')];
+      node('p', 'sub', model.late.length ? `Forecast risk: ${late}${model.late.length > 2 ? ` +${model.late.length - 2} more` : ''}` : 'Forecast estimates, not guaranteed deadlines')];
   };
   // The last 30 days of reading with the needed pace (dashed) and the weighted recent pace.
   const forecastHistogram = (format, rest) => {
@@ -740,7 +723,7 @@
     const width = (W - G) / days.length, y = (value) => T + (H - T - B) * (1 - value / max);
     const chart = svg('svg', { viewBox: `0 0 ${W} ${H}`, class: 'forecast-hist', role: 'img', 'aria-label': `${format.label}, last 30 days` });
     days.forEach((day, index) => {
-      if (rest.some((range) => day >= range.start && day <= range.end)) {
+      if (!values[index] && rest.some((range) => day >= range.start && day <= range.end)) {
         chart.append(svg('line', { class: 'rest', x1: index * width + 2, x2: (index + 1) * width - 2, y1: H - B, y2: H - B }));
         return;
       }
@@ -805,20 +788,15 @@
     };
     const percent = (value, max) => `${Math.min(100, Math.max(0, value / max * 100))}%`;
     const fullSlider = (format) => {
-      const max = sliderMax(format), { p7, p14, p30, w } = format.paces;
-      const low = Math.min(p7, p14, p30, w), high = Math.max(p7, p14, p30, w);
-      const band = node('span', 'band');
-      band.style.left = percent(low, max);
-      band.style.width = `calc(${percent(high, max)} - ${percent(low, max)})`;
+      const max = sliderMax(format), { w } = format.paces;
       const tick = (value, className, label, title) => {
         const element = node('span', `tick ${className}`, node('i'), ...(label ? [node('em', '', label)] : []));
         element.style.left = percent(value, max);
         element.title = title;
         return element;
       };
-      const ticks = node('div', 'forecast-ticks', band,
-        tick(p7, 'minor', '', `7 days: ${paceText(p7, format.audio)}`), tick(p14, 'minor', '', `14 days: ${paceText(p14, format.audio)}`),
-        tick(p30, 'minor', '', `30 days: ${paceText(p30, format.audio)}`), tick(w, 'you', 'you', 'Your weighted recent pace'),
+      const ticks = node('div', 'forecast-ticks',
+        tick(w, 'you', 'you', 'Your weighted observed category pace'),
         tick(format.need, 'need', 'need', 'Needed for every deadline'));
       ticks.setAttribute('aria-hidden', 'true');
       return node('div', 'forecast-slider',
@@ -838,9 +816,9 @@
       const format = find(current, key);
       if (format.remaining <= 0) return [node('b', 'st-done', 'Done')];
       const late = format.books.filter(isLate);
-      const range = format.overridden ? 'if you keep exactly this pace' : `range ${rangeLabel(format.fin.early, format.fin.late)} at your recent paces`;
+      const range = format.overridden ? 'Hypothetical: if you keep exactly this pace' : `P10–P90 range ${rangeLabel(format.fin.early, format.fin.late)}. ${format.limitation}`;
       return [node('b', `st-${format.status}`, fd(format.fin.likely)),
-        node('span', `st-${format.status}`, late.length ? `${plural(late.length, 'book')} late` : 'every deadline met'),
+        node('span', `st-${format.status}`, format.status === 'unknown' ? 'deadline risk unknown' : late.length ? `${plural(late.length, 'book')} late` : 'estimated on time'),
         node('small', '', `last book done · ${range}${late.length ? ` · first late: ${late[0].title}` : ''}`)];
     };
     const onTimeCount = (key) => (current) => {
@@ -849,12 +827,11 @@
     };
     const reset = button('forecast-reset', 'reset', 'Reset to my real pace', () => rerender(() => { forecastOverrides = {}; }, 'reset'));
     const how = node('details', 'forecast-how', node('summary', '', 'How is this worked out?'), node('ul', '',
-      node('li', '', node('b', '', 'Pace'), ' is your daily average for a format over the last 30 days, weighted toward the last week: a day a week ago counts half as much as yesterday.'),
-      node('li', '', node('b', '', 'The range'), ' uses your 7, 14 and 30-day averages and the weighted pace. The slow scenario is one fifth of the way from the slowest pace toward the weighted pace; the fast scenario uses the fastest pace.'),
+      node('li', '', window.ReadingProjection.fromBundle({ bundle: data.bundle, sections: data.sections, state: data.state, today: window.ReadingSchedule.today() }).formula),
       node('li', '', 'Books follow the plan: each format reads its books one after another in plan order, and each book is checked against its own deadline. A ',
         node('b', '', 'simultaneous group'), ' is read as one stream with one shared deadline.'),
-      node('li', '', 'A format\'s slider sets the daily pace for all of its books. A book\'s slider changes the pace for that book only.'),
-      node('li', '', 'Rest days are skipped.')));
+      node('li', '', 'Sliders are hypothetical flat-pace scenarios, not learned forecasts. A format\'s slider sets the daily pace for all of its books. A book\'s slider changes the pace for that book only. Charts, Overview and Timeline always show the natural forecast.'),
+      node('li', '', 'At least 7 completed observation days and positive progress are required. Fewer than 30 days is limited history. Future rest days are skipped; forecasts stop at ten calendar years or year 9999.')));
     const gauge = slot('div', 'forecast-gauge', (current) => forecastGauge(current, forecastDrill));
     const view = [gauge];
     if (forecastDrill === null) {
@@ -881,7 +858,7 @@
           slot('span', '', (current) => { const item = find(current, stream.key); return badge(item.status, deltaText(item)); })),
         slot('div', 'meta', (current) => {
           const item = find(current, stream.key);
-          return item.remaining <= 0 ? 'Finished' : `due ${fd(item.due)} · likely ${fd(item.fin.likely)}${item.overridden ? '' : ` (${rangeLabel(item.fin.early, item.fin.late)})`}`;
+          return item.remaining <= 0 ? 'Finished' : `${item.overridden ? 'Hypothetical · ' : ''}due ${fd(item.due)} · likely ${fd(item.fin.likely)}${item.overridden ? '' : ` (${rangeLabel(item.fin.early, item.fin.late)})`}`;
         }),
         ...(stream.remaining > 0 ? [miniSlider(stream)] : [])));
       view.push(button('forecast-back', 'back', '← All formats', () => rerender(() => { forecastDrill = null; forecastOverrides = {}; }, `drill:${format.key}`)),
@@ -889,7 +866,7 @@
         node('div', 'forecast-dhead', node('h3', '', format.label), slot('span', '', (current) => badge(find(current, format.key).status, STATUS[find(current, format.key).status]))),
         slot('p', 'forecast-sub', (current) => {
           const item = find(current, format.key);
-          return `${amount(item.remaining, item.audio)} left · last book ${item.remaining <= 0 ? 'done' : fd(item.fin.likely)} · ${onTimeOf(item.books)} of ${item.books.length} on time`;
+          return `${amount(item.remaining, item.audio)} left · last book ${item.remaining <= 0 ? 'done' : fd(item.fin.likely)} · ${onTimeOf(item.books)} of ${item.books.length} on time${item.overridden ? ' · Hypothetical' : item.limitation ? ` · ${item.limitation}` : ''}`;
         }),
         node('p', 'forecast-intro', 'By deadline · drag a row to change that book\'s pace'),
         node('div', 'forecast-rows', ...rows));
@@ -903,7 +880,9 @@
     const items = groups.flatMap((group) => group.items);
     if (!items.length) return [text('p', 'No scheduled books.')];
     const first = Math.min(parseDate(state.startDate), ...items.map(({ baseline }) => parseDate(baseline.startDate)));
-    const last = Math.max(parseDate(state.endDate), ...items.map(({ baseline }) => parseDate(baseline.deadline))) + 1;
+    const natural = nextMetrics ? null : forecastModel(data, {});
+    const last = Math.max(parseDate(state.endDate), ...items.map(({ baseline }) => parseDate(baseline.deadline)),
+      ...(natural?.books.flatMap((book) => [book.fin.likely, book.fin.late].filter((day) => day !== null)) || [])) + 1;
     const position = (day) => Math.min(100, Math.max(0, (day - first) / (last - first) * 100));
     const place = (element, from, to) => {
       element.style.left = `${position(from)}%`;
@@ -928,7 +907,19 @@
       bar.title = `${dateLabel(baseline.startDate)} – ${dateLabel(baseline.deadline)}`;
       const label = node('span', 'label', book.title);
       label.title = book.title;
-      return node('div', 'metrics-row', label, node('span', 'track', bar));
+      const track = node('span', 'track', bar);
+      const prediction = natural?.books.find((item) => item.id === book.id);
+      if (prediction && prediction.fin.early !== null) {
+        const range = place(node('span', 'metrics-prediction'), prediction.fin.early, (prediction.fin.late ?? last - 1) + 1);
+        range.title = `Predicted P10–P90 ${rangeLabel(prediction.fin.early, prediction.fin.late)}`;
+        track.append(range);
+      }
+      if (prediction && prediction.fin.likely !== null) {
+        const marker = place(node('span', 'metrics-predicted-finish'), prediction.fin.likely);
+        marker.title = `Predicted finish ${fd(prediction.fin.likely)}`;
+        track.append(marker);
+      }
+      return node('div', 'metrics-row', label, track);
     });
     const legend = node('div', 'metrics-legend');
     const key = (className, label) => node('span', '', node('i', className), label);
@@ -936,10 +927,14 @@
     legend.append(key('end', `Plan end ${dateLabel(state.endDate)}`));
     if (state.restDays.length) legend.append(key('rest', 'Rest days'));
     legend.append(key('done', 'Done'));
+    if (natural) legend.append(key('predicted', 'Predicted P10–P90; mark = median'));
     legend.setAttribute('aria-hidden', 'true');
     const deadlines = [...items].sort((a, b) => a.baseline.deadline.localeCompare(b.baseline.deadline))
-      .map(({ book, baseline, late }) => [book.title, `${dateLabel(baseline.deadline)}${late ? ' · late' : ''}`, late]);
-    return [node('div', 'metrics-gantt', axis, lines, ...rows), legend, node('h3', '', 'Deadlines'), definitions('metrics-deadlines', deadlines)];
+      .map(({ book, baseline, late }) => {
+        const prediction = natural?.books.find((item) => item.id === book.id);
+        return [book.title, `Baseline ${dateLabel(baseline.deadline)}${late ? ' · late' : ''}${prediction ? ` · predicted ${fd(prediction.fin.likely)} · P10–P90 ${rangeLabel(prediction.fin.early, prediction.fin.late)}${prediction.limitation ? ` · ${prediction.limitation}` : ''}` : ''}`, late];
+      });
+    return [node('div', 'metrics-gantt', axis, lines, ...rows), legend, node('h3', '', 'Baseline and predicted finish'), definitions('metrics-deadlines', deadlines)];
   };
   const fillMetrics = (container, prefix) => {
     container.replaceChildren();

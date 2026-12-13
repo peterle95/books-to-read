@@ -85,7 +85,8 @@ test('the forecast uses retained work from removed books without charging audio 
   await button(page, 'Charts').click();
   const metrics = page.locator('#metrics-panel');
   await metrics.getByRole('tab', { name: 'Forecast' }).click();
-  await expect(metrics.getByRole('slider', { name: 'Physical books daily pace' })).toHaveAttribute('aria-valuetext', '2.7 p');
+  await expect(metrics.getByRole('slider', { name: 'Physical books daily pace' })).toHaveAttribute('aria-valuetext', '7.6 p');
+  await expect(metrics.locator('.forecast-result')).toContainText('Not enough history (2/7 completed observation days)');
   await expect(metrics.getByRole('slider', { name: 'Audiobooks daily pace' })).toHaveCount(0);
 });
 
