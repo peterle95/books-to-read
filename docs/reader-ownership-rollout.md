@@ -27,6 +27,12 @@ The ADR does not authorize application changes or a live migration by itself.
 
 ## What changes
 
+**Managed auth access correction:** apply
+[`reading-auth-identity.sql`](../supabase/reading-auth-identity.sql) after ownership
+and before enabling RPC traffic or running subsequent scripts. For an already
+committed ownership migration, apply only that additive repair; never rerun
+ownership. See [diagnosis, operator checks and risks](reading-auth-identity-repair.md).
+
 `supabase/reading-reader-ownership.sql` is a one-time, transactional candidate
 after `reading-plan.sql`, `reading-plan-history.sql`,
 `reading-sessions-retention.sql`, `reading-plan-offline.sql` and **both stages**

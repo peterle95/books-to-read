@@ -33,8 +33,9 @@ begin
 end $$;
 -- ADMIN alone does not permit ownership transfers or function maintenance.
 grant reading_rpc to current_user with inherit true, set true;
-grant usage on schema reading_sync, auth, public to reading_rpc;
-grant execute on function auth.uid() to reading_rpc;
+grant usage on schema reading_sync, public to reading_rpc;
+-- After this transaction, apply reading-auth-identity.sql before enabling RPCs.
+-- Hosted postgres may lack grant option on the managed auth schema.
 alter table reading_sync.owner drop constraint owner_pkey;
 alter table reading_sync.owner add primary key (uid);
 -- Capture provenance while the sole approval is still authoritative. Never

@@ -33,8 +33,9 @@ test('private tables live only in reading_sync and are never granted to clients'
     expect(all, `${table} revoke`).toMatch(new RegExp(`revoke all on ${table.replace('.', '\\.')} from public, anon, authenticated`, 'i'));
   }
   for (const policy of ownerSQL.matchAll(/create policy [^;]+/gi)) {
-    expect(policy[0]).toMatch(/to reading_rpc\s+using \(reader_id = \(select auth\.uid\(\)\)\)/i);
-    expect(policy[0]).toMatch(/with check \(reader_id = \(select auth\.uid\(\)\)\)/i);
+    const identityPolicy = policy[0].replaceAll('reading_identity.uid()', 'auth.uid()');
+    expect(identityPolicy).toMatch(/to reading_rpc\s+using \(reader_id = \(select auth\.uid\(\)\)\)/i);
+    expect(identityPolicy).toMatch(/with check \(reader_id = \(select auth\.uid\(\)\)\)/i);
   }
 });
 
@@ -45,16 +46,17 @@ test('every public RPC is ownership- or explicit-pair-authorized, pinned and aut
     expect(header, label).toMatch(/security definer set search_path = ''/i);
     if (name === partnerRPC) {
       expect(file).toBe(partnerFile);
-      expect(body, label).toMatch(/select case when first_reader = \(select auth\.uid\(\)\) then second_reader else first_reader end\s+into partner from reading_sync\.partner_pair/i);
+      expect(body, label).toMatch(/select case when first_reader = \(select reading_identity\.uid\(\)\) then second_reader else first_reader end\s+into partner from reading_sync\.partner_pair/i);
       expect(body, label).toMatch(/if partner is null then\s+raise insufficient_privilege/i);
     } else {
-      expect(body, label).toMatch(/if not exists \(select from reading_sync\.owner where uid = \(select auth\.uid\(\)\)\) then\s+raise insufficient_privilege/i);
+      expect(body.replaceAll('reading_identity.uid()', 'auth.uid()'), label).toMatch(/if not exists \(select from reading_sync\.owner where uid = \(select auth\.uid\(\)\)\) then\s+raise insufficient_privilege/i);
     }
     expect(all, label).toMatch(new RegExp(`revoke all on function [^;]*${name.replace('.', '\\.')}\\(`, 'i'));
   }
   for (const [file, text] of Object.entries(sql)) for (const grant of text.matchAll(/grant execute on function [^;]* to ([^;]+);/gi)) {
-    expect(grant[1].trim(), grant[0]).toBe(grant[0].includes('auth.uid()')
-      ? file === partnerFile ? 'reading_partner' : 'reading_rpc' : 'authenticated');
+    const expected = grant[0].includes('reading_identity.uid()')
+      ? grant[0].includes('to reading_partner') ? 'reading_partner' : 'reading_rpc' : 'authenticated';
+    expect(grant[1].trim(), `${file}: ${grant[0]}`).toBe(expected);
   }
 });
 
@@ -81,8 +83,8 @@ test('the designated-pair reader has SELECT only, forced RLS and no writer-role 
   expect([...partner.matchAll(/\bgrant [^;]+;/gi)].map(match => match[0].replace(/\s+/g, ' '))).toEqual([
     'grant reading_partner to current_user with admin option;',
     'grant reading_partner to current_user with inherit true, set true;',
-    'grant usage on schema reading_sync, auth, public to reading_partner;',
-    'grant execute on function auth.uid() to reading_partner;',
+    'grant usage on schema reading_sync, public, reading_identity to reading_partner;',
+    'grant execute on function reading_identity.uid() to reading_partner;',
     'grant select on reading_sync.partner_pair to reading_partner;',
     "grant select on reading_sync.%I to reading_partner', name);",
     'grant execute on function public.read_partner_reading_library() to authenticated;',
@@ -102,9 +104,28 @@ test('the designated-pair reader has SELECT only, forced RLS and no writer-role 
     expect(policy).toMatch(/for select to reading_partner/i);
     expect(policy).not.toMatch(/with check/i);
   }
-  expect(policies[0]).toMatch(/using \(\(select auth\.uid\(\)\) in \(first_reader, second_reader\)\)/i);
-  expect(policies[1]).toMatch(/using \(reader_id in \(\s+select case when first_reader = \(select auth\.uid\(\)\) then second_reader else first_reader end\s+from reading_sync\.partner_pair/i);
+  expect(policies[0]).toMatch(/using \(\(select reading_identity\.uid\(\)\) in \(first_reader, second_reader\)\)/i);
+  expect(policies[1]).toMatch(/using \(reader_id in \(\s+select case when first_reader = \(select reading_identity\.uid\(\)\) then second_reader else first_reader end\s+from reading_sync\.partner_pair/i);
   expect(partner).toMatch(/create function public\.read_partner_reading_library\(\) returns jsonb/i);
+});
+
+test('the private identity bridge delegates only auth.uid, never table access or managed grants', () => {
+  const repair = sql['reading-auth-identity.sql'];
+  expect(repair).toMatch(/create or replace function reading_identity\.uid\(\) returns uuid\s+language sql stable security definer set search_path = '' as \$\$\s+select auth\.uid\(\)\s+\$\$;/i);
+  expect(repair).toMatch(/alter function reading_identity\.uid\(\) owner to current_user;/i);
+  expect(repair).toMatch(/revoke all on schema reading_identity from public, anon, authenticated;/i);
+  expect(repair).toMatch(/revoke all on function reading_identity\.uid\(\) from public, anon, authenticated;/i);
+  expect([...repair.matchAll(/\bgrant [^;]+;/gi)].map(match => match[0].replace(/\s+/g, ' '))).toEqual([
+    'grant usage on schema reading_identity to reading_rpc;',
+    'grant execute on function reading_identity.uid() to reading_rpc;',
+    'grant usage on schema reading_identity to reading_partner;',
+    'grant execute on function reading_identity.uid() to reading_partner;',
+  ]);
+  expect(repair).not.toMatch(/\b(?:insert into|update reading_sync|delete from|alter role|alter table [^;]* owner)\b/i);
+  for (const file of ['reading-reader-ownership.sql', partnerFile, 'reading-auth-identity.sql']) {
+    expect(sql[file], file).not.toMatch(/grant [^;]* on schema [^;]*\bauth\b/i);
+    expect(sql[file], file).not.toMatch(/grant authenticated to/i);
+  }
 });
 
 test('the legacy save_plan path cannot bypass archive preservation', () => {

@@ -36,6 +36,62 @@ async function initialize(db) {
   for (const file of ['reading-plan-history.sql', 'reading-sessions-retention.sql',
     'reading-plan-offline.sql', 'reading-plan-legacy-block.sql']) await db.exec(sql(file));
 }
+async function repairIdentity(db) {
+  const functions = async () => (await db.query(`select to_jsonb(p) as metadata,
+      r.rolname in ('reading_rpc', 'reading_partner') as constrained,
+      obj_description(p.oid, 'pg_proc') as comment
+    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    join pg_roles r on r.oid = p.proowner
+    where n.nspname in ('public', 'reading_sync', 'reading_identity')
+    order by p.oid`)).rows;
+  const rows = {};
+  const tables = (await db.query(`select relname from pg_class
+    where relnamespace = 'reading_sync'::regnamespace and relkind = 'r' order by relname`)).rows;
+  for (const { relname } of tables) rows[relname] = (await db.query(
+    `select to_jsonb(t) as row from reading_sync.${relname} t order by to_jsonb(t)::text`)).rows;
+  const before = await functions();
+  await db.exec(sql('reading-auth-identity.sql'));
+  const after = await functions();
+  // The bridge intentionally gains partner EXECUTE if that role was added
+  // since the previous repair. Existing library RPC/helper ACLs never change.
+  const existing = before.filter(row => row.constrained);
+  assert.deepEqual(after.filter(row => existing.some(prior => prior.metadata.oid === row.metadata.oid)),
+    existing.map(row => ({ ...row, metadata: { ...row.metadata,
+      prosrc: row.constrained ? row.metadata.prosrc.replaceAll('auth.uid()', 'reading_identity.uid()')
+        : row.metadata.prosrc } })),
+    'repair preserves existing function OIDs, all metadata, owners, ACLs and comments');
+  const policies = (await db.query(`select to_jsonb(p) as policy from pg_policy p order by oid`)).rows;
+  const schema = (await db.query(`select to_jsonb(n) as schema from pg_namespace n
+    where nspname = 'reading_identity'`)).rows;
+  const defaults = (await db.query(`select to_jsonb(d) as default_expression
+    from pg_attrdef d order by oid`)).rows;
+  await db.exec(sql('reading-auth-identity.sql'));
+  assert.deepEqual(await functions(), after, 'repeat repair preserves function bytes and metadata');
+  assert.deepEqual((await db.query(`select to_jsonb(p) as policy from pg_policy p order by oid`)).rows, policies);
+  assert.deepEqual((await db.query(`select to_jsonb(n) as schema from pg_namespace n
+    where nspname = 'reading_identity'`)).rows, schema);
+  assert.deepEqual((await db.query(`select to_jsonb(d) as default_expression
+    from pg_attrdef d order by oid`)).rows, defaults);
+  for (const { relname } of tables) assert.deepEqual((await db.query(
+    `select to_jsonb(t) as row from reading_sync.${relname} t order by to_jsonb(t)::text`)).rows,
+  rows[relname], `${relname}: repair and repeat leave every row unchanged`);
+  assert.equal((await db.query(`select count(*)::int as remaining from (
+    select prosrc as expression from pg_proc where proowner in (
+      select oid from pg_roles where rolname in ('reading_rpc', 'reading_partner'))
+    union all select pg_get_expr(polqual, polrelid) from pg_policy
+      where polrelid in (select oid from pg_class where relnamespace = 'reading_sync'::regnamespace)
+    union all select pg_get_expr(polwithcheck, polrelid) from pg_policy
+      where polrelid in (select oid from pg_class where relnamespace = 'reading_sync'::regnamespace)
+    union all select pg_get_expr(adbin, adrelid) from pg_attrdef
+      where adrelid in (select oid from pg_class where relnamespace = 'reading_sync'::regnamespace)
+    ) expressions where expression like '%auth.uid()%'`)).rows[0].remaining, 0,
+  'no constrained function, reading_sync policy or default still calls auth.uid directly');
+  assert.deepEqual((await db.query(`select proowner = current_user::regrole as administrator_owned,
+      prosecdef, provolatile, pronargs, proconfig, prosrc as body
+    from pg_proc where oid = 'reading_identity.uid()'::regprocedure`)).rows,
+  [{ administrator_owned: true, prosecdef: true, provolatile: 's', pronargs: 0,
+    proconfig: ['search_path=""'], body: '\n  select auth.uid()\n' }]);
+}
 async function verify() {
   const db = new PGlite();
   const rpc = async (name, args = []) => (await db.query(
@@ -65,6 +121,9 @@ async function verify() {
     await db.exec('rollback');
     await db.exec('revoke execute on function public.save_plan(uuid,jsonb) from authenticated');
     await db.exec(sql('reading-reader-ownership.sql'));
+    await repairIdentity(db);
+    assert.equal((await db.query(`select pg_get_userbyid(proowner) as owner
+      from pg_proc where oid = 'reading_identity.uid()'::regprocedure`)).rows[0].owner, 'postgres');
     for (const table of tables) {
       assert.deepEqual((await db.query(`select to_jsonb(t) - 'reader_id' as row from reading_sync.${table} t`)).rows,
         rowsBefore[table], `${table} exact migration preservation`);
@@ -229,6 +288,7 @@ async function verifyEmpty() {
     await db.exec('rollback');
     await db.exec(`insert into reading_sync.owner values (true, '${owner}')`);
     await db.exec(sql('reading-reader-ownership.sql'));
+    await db.exec(sql('reading-auth-identity.sql'));
     await db.exec(`set role authenticated; set request.jwt.claim.sub = '${owner}'`);
     assert.equal((await db.query('select public.read_plan() as plan')).rows[0].plan, null);
     const revision = (await db.query('select public.save_reading_plan(null, $1::jsonb) as revision',
@@ -262,6 +322,7 @@ async function verifyOfferResolution(useCandidate, recovery) {
     assert.ok(await rpc('offer_offline_reading_plan', [offer, candidate, recovery]));
     await db.exec('reset role');
     await db.exec(sql('reading-reader-ownership.sql'));
+    await db.exec(sql('reading-auth-identity.sql'));
     await db.exec(`insert into reading_sync.owner values (true, '${other}')`);
     // Colliding plan, session and offer IDs must not share a decision or tombstone.
     await signIn(other);
@@ -309,10 +370,11 @@ async function verifyRoleCreator(selfGrant) {
     // SET nor INHERIT. Unlike the default superuser fixture, this catches 0LP01.
     await initialize(db);
     await db.exec(`create role migration_admin createrole bypassrls;
+      create schema reading_identity authorization migration_admin;
       alter schema public owner to migration_admin;
-      grant usage on schema auth to migration_admin with grant option;
+      grant usage on schema auth to migration_admin;
       grant select on auth.users to migration_admin;
-      grant execute on function auth.uid() to migration_admin with grant option;
+      grant execute on function auth.uid() to migration_admin;
       alter schema reading_sync owner to migration_admin;
       do $$ declare obj record; begin
         for obj in select oid::regclass as name from pg_class
@@ -323,14 +385,54 @@ async function verifyRoleCreator(selfGrant) {
           where pronamespace in ('reading_sync'::regnamespace, 'public'::regnamespace) loop
           execute format('alter function %s owner to migration_admin', obj.name);
         end loop;
-      end $$;
-      set role migration_admin;
-      set createrole_self_grant = '${selfGrant}'`);
+      end $$;`);
+    await db.exec(`set role migration_admin; set createrole_self_grant = '${selfGrant}'`);
     await db.exec(sql('reading-reader-ownership.sql'));
+    await db.exec(`set request.jwt.claim.sub = '${owner}'`);
+    await assert.rejects(db.query('select public.read_plan()'), /permission denied for schema auth/);
+    await db.exec('grant usage on schema auth to reading_rpc');
+    assert.equal((await db.query("select has_schema_privilege('reading_rpc', 'auth', 'USAGE') as allowed")).rows[0].allowed,
+      false, 'USAGE without grant option cannot be delegated');
+    await db.exec("set search_path = auth, public");
+    await repairIdentity(db);
+    await db.exec('reset search_path');
+    assert.equal((await db.query('select public.read_plan() as plan')).rows[0].plan, null);
     await db.exec(sql('reading-second-reader.sql')
       .replaceAll('REPLACE_WITH_ORIGINAL_READER_UUID', owner)
       .replaceAll('REPLACE_WITH_SECOND_READER_UUID', other));
-    await db.exec(sql('reading-partner-viewing.sql'));
+    // Reproduce an already-installed partner definition, not only a fresh one.
+    await db.exec(sql('reading-partner-viewing.sql').replaceAll('reading_identity.uid()', 'auth.uid()'));
+    await db.exec(`insert into reading_sync.partner_pair values (true, '${owner}', '${other}');
+      set role authenticated; set request.jwt.claim.sub = '${owner}'`);
+    await assert.rejects(db.query('select public.read_partner_reading_library()'), /permission denied for schema auth/);
+    await db.exec('reset role; set role migration_admin');
+    await repairIdentity(db);
+    for (const role of ['reading_rpc', 'reading_partner']) {
+      assert.equal((await db.query("select has_schema_privilege($1, 'auth', 'USAGE') as allowed", [role])).rows[0].allowed, false);
+      assert.equal((await db.query("select has_schema_privilege($1, 'reading_identity', 'CREATE') as allowed", [role])).rows[0].allowed, false);
+      await db.exec(`set role ${role}; set request.jwt.claim.sub = '${other}'`);
+      assert.equal((await db.query('select reading_identity.uid() as uid')).rows[0].uid, other);
+      await assert.rejects(db.query('select reading_identity.uid($1::uuid)', [owner]), { code: '42883' },
+        'identity bridge accepts no caller-supplied identity');
+      await assert.rejects(db.query('select * from auth.users'), { code: '42501' },
+        'identity bridge does not grant managed table access');
+      await db.exec("set request.jwt.claim.sub = ''");
+      assert.equal((await db.query('select reading_identity.uid() as uid')).rows[0].uid, null);
+      await db.exec('reset role; set role migration_admin');
+    }
+    for (const role of ['anon', 'authenticated']) {
+      assert.equal((await db.query("select has_function_privilege($1, 'reading_identity.uid()', 'EXECUTE') as allowed", [role])).rows[0].allowed, false);
+    }
+    await db.exec(`set role authenticated; set request.jwt.claim.sub = '${owner}'`);
+    const revision = (await db.query('select public.save_reading_plan(null, $1::jsonb) as revision',
+      [snapshot(first)])).rows[0].revision;
+    assert.ok(revision);
+    assert.equal((await db.query('select public.read_plan() as plan')).rows[0].plan.revision, revision);
+    await db.exec(`set request.jwt.claim.sub = '${other}'`);
+    assert.equal((await db.query('select public.read_plan() as plan')).rows[0].plan, null);
+    assert.equal((await db.query('select public.read_partner_reading_library() as library')).rows[0].library.current.revision, revision);
+    await db.exec('reset role; set role migration_admin');
+    await repairIdentity(db);
     for (const role of ['reading_rpc', 'reading_partner']) {
       assert.deepEqual((await db.query(`select
         pg_has_role(current_user, $1, 'MEMBER WITH ADMIN OPTION') as admin,

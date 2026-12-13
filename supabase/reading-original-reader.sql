@@ -3,6 +3,7 @@
 -- without the rollout inventory/backup/restore gates. Do not rerun #111.
 -- Substitute the UUID only from verified pre-#111 ownership/backup evidence.
 -- One remaining approval alone does NOT prove that it is the historical owner.
+-- Apply reading-auth-identity.sql first.
 begin;
 lock table reading_sync.owner in access exclusive mode;
 do $$
@@ -31,7 +32,7 @@ insert into reading_sync.original_reader (reader_id) select uid from reading_syn
 alter table reading_sync.original_reader enable row level security;
 alter table reading_sync.original_reader force row level security;
 create policy original_reader_scope on reading_sync.original_reader to reading_rpc
-  using (reader_id = (select auth.uid())) with check (reader_id = (select auth.uid()));
+  using (reader_id = (select reading_identity.uid())) with check (reader_id = (select reading_identity.uid()));
 revoke all on reading_sync.original_reader from public, anon, authenticated;
 grant select on reading_sync.original_reader to reading_rpc;
 create function reading_sync.prevent_original_reader_change() returns trigger
@@ -45,10 +46,10 @@ create trigger original_reader_immutable before update or delete or truncate on 
 create function public.is_original_reading_reader() returns boolean
 language plpgsql stable security definer set search_path = '' as $$
 begin
-  if not exists (select from reading_sync.owner where uid = (select auth.uid())) then
+  if not exists (select from reading_sync.owner where uid = (select reading_identity.uid())) then
     raise insufficient_privilege using message = 'Owner sign-in required';
   end if;
-  return exists (select from reading_sync.original_reader where reader_id = (select auth.uid()));
+  return exists (select from reading_sync.original_reader where reader_id = (select reading_identity.uid()));
 end $$;
 revoke all on function public.is_original_reading_reader() from public, anon, authenticated;
 grant execute on function public.is_original_reading_reader() to authenticated;
