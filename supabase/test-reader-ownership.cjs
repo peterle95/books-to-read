@@ -302,7 +302,70 @@ async function verifyOfferResolution(useCandidate, recovery) {
     console.log(`Migrated offline resolution: activate=${useCandidate}, recovery=${recovery} passed.`);
   } finally { await db.close(); }
 }
-verify().then(verifyEmpty).then(() => verifyOfferResolution(true, false))
+async function verifyRoleCreator(selfGrant) {
+  const db = new PGlite();
+  try {
+    // PG16+ automatically gives a non-superuser creator ADMIN, but neither
+    // SET nor INHERIT. Unlike the default superuser fixture, this catches 0LP01.
+    await initialize(db);
+    await db.exec(`create role migration_admin createrole bypassrls;
+      alter schema public owner to migration_admin;
+      grant usage on schema auth to migration_admin with grant option;
+      grant select on auth.users to migration_admin;
+      grant execute on function auth.uid() to migration_admin with grant option;
+      alter schema reading_sync owner to migration_admin;
+      do $$ declare obj record; begin
+        for obj in select oid::regclass as name from pg_class
+          where relnamespace = 'reading_sync'::regnamespace and relkind = 'r' loop
+          execute format('alter table %s owner to migration_admin', obj.name);
+        end loop;
+        for obj in select oid::regprocedure as name from pg_proc
+          where pronamespace in ('reading_sync'::regnamespace, 'public'::regnamespace) loop
+          execute format('alter function %s owner to migration_admin', obj.name);
+        end loop;
+      end $$;
+      set role migration_admin;
+      set createrole_self_grant = '${selfGrant}'`);
+    await db.exec(sql('reading-reader-ownership.sql'));
+    await db.exec(sql('reading-second-reader.sql')
+      .replaceAll('REPLACE_WITH_ORIGINAL_READER_UUID', owner)
+      .replaceAll('REPLACE_WITH_SECOND_READER_UUID', other));
+    await db.exec(sql('reading-partner-viewing.sql'));
+    for (const role of ['reading_rpc', 'reading_partner']) {
+      assert.deepEqual((await db.query(`select
+        pg_has_role(current_user, $1, 'MEMBER WITH ADMIN OPTION') as admin,
+        pg_has_role(current_user, $1, 'SET') as can_set,
+        pg_has_role(current_user, $1, 'USAGE') as inherited`, [role])).rows,
+      [{ admin: true, can_set: true, inherited: true }], role);
+      assert.equal((await db.query(`select exists (
+        select from pg_class where relnamespace = 'reading_sync'::regnamespace
+          and relowner = $1::regrole) as owns_table`, [role])).rows[0].owns_table, false);
+      for (const client of ['anon', 'authenticated']) {
+        assert.equal((await db.query(`select pg_has_role($1, $2, 'MEMBER') as member`,
+          [client, role])).rows[0].member, false);
+      }
+      assert.deepEqual((await db.query(`select admin_option, inherit_option, set_option
+        from pg_auth_members where roleid = $1::regrole
+          and member = current_user::regrole and grantor <> current_user::regrole`, [role])).rows,
+      [{ admin_option: true, inherit_option: false, set_option: false }], 'bootstrap ADMIN grant unchanged');
+      assert.deepEqual((await db.query(`select admin_option, inherit_option, set_option
+        from pg_auth_members where roleid = $1::regrole
+          and member = current_user::regrole and grantor = current_user::regrole`, [role])).rows,
+      [{ admin_option: false, inherit_option: true, set_option: true }], 'creator grants only SET/INHERIT');
+      assert.equal((await db.query(`select pg_has_role($1, current_user, 'MEMBER') as member`,
+        [role])).rows[0].member, false, 'function role has no reverse administrator membership');
+      assert.deepEqual((await db.query(`select rolsuper, rolbypassrls, rolcanlogin
+        from pg_roles where rolname = $1`, [role])).rows,
+      [{ rolsuper: false, rolbypassrls: false, rolcanlogin: false }]);
+    }
+    // A non-superuser can still maintain functions after the ownership change.
+    await db.exec(`comment on function public.read_plan() is 'maintenance check';
+      comment on function public.read_partner_reading_library() is 'maintenance check'`);
+    console.log(`Non-superuser role creator (${selfGrant || 'default'}): both migrations, ADMIN/SET/INHERIT and maintenance passed.`);
+  } finally { await db.close(); }
+}
+verifyRoleCreator('').then(() => verifyRoleCreator('inherit, set'))
+  .then(verify).then(verifyEmpty).then(() => verifyOfferResolution(true, false))
   .then(() => verifyOfferResolution(false, false))
   .then(() => verifyOfferResolution(false, true))
   .then(() => console.log('Reader ownership: preservation, RPC authorization and cross-reader isolation passed.'))

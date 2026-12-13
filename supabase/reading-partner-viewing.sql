@@ -3,7 +3,16 @@
 -- partnership: an administrator must explicitly designate the pair separately.
 begin;
 create role reading_partner nologin nosuperuser nocreatedb nocreaterole noinherit nobypassrls;
-grant reading_partner to current_user with admin option;
+-- Preserve the automatic PG16+ creator ADMIN grant; regranting it can fail
+-- with 0LP01. SET permits owner transfer; INHERIT permits later maintenance.
+do $$
+begin
+  if not exists (select from pg_auth_members
+    where roleid = 'reading_partner'::regrole and member = current_user::regrole and admin_option) then
+    grant reading_partner to current_user with admin option;
+  end if;
+end $$;
+grant reading_partner to current_user with inherit true, set true;
 grant usage on schema reading_sync, auth, public to reading_partner;
 grant execute on function auth.uid() to reading_partner;
 

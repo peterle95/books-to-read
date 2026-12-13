@@ -63,7 +63,7 @@ test('all RPCs execute as their non-bypass, non-table-owning reader role', () =>
   expect(migration).toMatch(/create role reading_rpc nologin nosuperuser nocreatedb nocreaterole noinherit nobypassrls/i);
   expect(migration).not.toMatch(/alter table [^;]* owner to reading_rpc/i);
   for (const grant of migration.matchAll(/grant reading_rpc to ([^;]+);/gi)) {
-    expect(grant[1].trim()).toBe('current_user with admin option');
+    expect(['current_user with admin option', 'current_user with inherit true, set true']).toContain(grant[1].trim());
   }
   for (const name of new Set(functions.map(fn => fn.name))) {
     const partner = name === partnerRPC;
@@ -80,6 +80,7 @@ test('the designated-pair reader has SELECT only, forced RLS and no writer-role 
   expect(all).not.toMatch(/grant reading_partner to [^;]*(?:authenticated|anon|reading_rpc)/i);
   expect([...partner.matchAll(/\bgrant [^;]+;/gi)].map(match => match[0].replace(/\s+/g, ' '))).toEqual([
     'grant reading_partner to current_user with admin option;',
+    'grant reading_partner to current_user with inherit true, set true;',
     'grant usage on schema reading_sync, auth, public to reading_partner;',
     'grant execute on function auth.uid() to reading_partner;',
     'grant select on reading_sync.partner_pair to reading_partner;',

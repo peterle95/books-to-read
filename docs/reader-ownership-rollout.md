@@ -48,6 +48,33 @@ Only the trusted migration administrator receives membership with ADMIN OPTION,
 so future function maintenance does not require a superuser; `reading_rpc` never
 inherits that administrator's privileges.
 
+### PostgreSQL 17 creator-membership correction
+
+The original ADMIN regrant can fail as Supabase `postgres` with SQLSTATE
+`0LP01` (`ADMIN option cannot be granted back to your own grantor`).
+On PG16+, a non-superuser role creator already receives ADMIN from the bootstrap
+superuser (`supabase_admin` on Supabase), with SET and INHERIT disabled.
+The corrected ownership and partner-viewing scripts preserve that grant, add
+ADMIN only when no direct ADMIN grant exists (the superuser test path), and
+explicitly grant SET/INHERIT to the trusted administrator for owner transfers
+and subsequent function maintenance. They do not grant the function roles any
+administrator membership, table ownership, login or RLS bypass.
+
+References: [PostgreSQL 17 role attributes](https://www.postgresql.org/docs/17/role-attributes.html)
+and [Supabase managed memberships](https://supabase.com/kb/troubleshooting/cant-revoke-a-role-membership-granted-by-supabase_admin).
+Do not revoke/regrant the bootstrap membership or impersonate its grantor.
+
+**After a failed attempt:** first confirm the entire transaction rolled back:
+`reading_rpc` absent, `reading_sync.original_reader` absent, no `reader_id`
+columns, and the original table/function/ACL inventory unchanged. If any object
+remains, stop; do not rerun or patch individual statements. Only after reviewing
+this correction, satisfying the existing backup/restore gates, and either
+completing rehearsal or explicitly accepting the unverified hosted risk,
+and renewing the paused-write comparison baseline, rerun the **whole corrected
+ownership script**, including BEGIN/COMMIT, once as the trusted administrator.
+Do not rerun predecessor scripts, add the second approval, or run the partner
+script as part of this recovery. Any error requires full ROLLBACK and inspection.
+
 No client approval/provisioning API, partner access, Auth changes or account
 switching is added. Only the original approval is migrated. **Do not insert a
 second approval in production until #112's local-data/account-switching gates pass.**
@@ -176,3 +203,14 @@ archiving the offer, and keeping a separate recovery copy. Each branch checks
 current/saved snapshots, receipts, retained tombstones, stale decisions, late
 exact/opposite retries after another edit, and an unchanged second-reader
 library with colliding plan/session/offer IDs.
+
+The role-creator regression runs both full migrations under a synthetic
+non-superuser CREATEROLE administrator, with default creator membership and
+`createrole_self_grant = 'inherit, set'`. It checks ADMIN/SET/INHERIT, unchanged
+bootstrap ADMIN membership, later function maintenance, constrained role
+attributes, non-table ownership and no client membership. PGlite 0.3.15 runs
+PostgreSQL 17.5, not the hosted 17.12 Supabase hooks/configuration; a matching
+disposable Supabase rehearsal remains the recommended verification. The operator
+has explicitly waived that rehearsal for this correction; hosted behavior is
+therefore an accepted unverified risk, not a completed gate. This waiver does
+not establish backup/restore, live preservation or device acceptance.
