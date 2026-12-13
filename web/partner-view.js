@@ -69,6 +69,9 @@
       // or recovery code into the viewer. No partner credential is transferred.
       const doc = new DOMParser().parseFromString(shell, 'text/html');
       doc.querySelectorAll('script').forEach(node => {
+        // The own-library startup list is inert until its callback gate clears.
+        // This sandbox activates only the existing read-only whitelist below.
+        node.removeAttribute('type');
         const name = node.getAttribute('src')?.split('/').at(-1);
         if (name === 'reader-storage.js') node.setAttribute('src', './partner-frame.js');
         else if (!['schedule.js', 'projection.js', 'quarter.js', 'bundle-validator.js', 'history.js',

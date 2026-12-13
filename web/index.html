@@ -2,6 +2,8 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta name="referrer" content="no-referrer">
+  <script src="./password-setup.js"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f1e4d4">
   <meta name="description" content="A private, offline reading plan on this device.">
@@ -328,6 +330,7 @@
         <p>In the local-only library you can export plan ZIPs and inspect saved plans. Keep the raw download too: it includes pending sync and recovery records that ZIPs do not contain. Verify the original owner independently before manually restoring a ZIP into an account. Do not clear browser data or import recovery records into another reader's library.</p>
       </section>
       <details id="sync-settings"><summary>Connection and recovery</summary>
+        <p><a href="./password-setup.html">Set a password or request a recovery email</a> for your invited account.</p>
         <form id="sync-login" method="post" hidden>
           <label>Supabase project URL <input name="project" type="url" required placeholder="https://project-ref.supabase.co"></label>
           <label>Publishable key <input name="key" required placeholder="sb_publishable_…"></label>
@@ -393,24 +396,25 @@
     <button type="button" data-screen="books" aria-controls="screen-books">Books</button>
     <button type="button" data-screen="charts" aria-controls="screen-charts">Charts</button>
   </nav>
-  <script src="./reader-storage.js" defer></script>
-  <script src="./schedule.js" defer></script>
-  <script src="./projection.js" defer></script>
-  <script src="./quarter.js" defer></script>
-  <script src="./bundle-validator.js" defer></script>
-  <script src="./bundle-export.js" defer></script>
-  <script src="./history.js" defer></script>
-  <script src="./schedule-revisions.js" defer></script>
-  <script src="./android-controls.js" defer></script>
-  <script src="./android-calendar.js" defer></script>
-  <script src="./app.js" defer></script>
-  <script src="./editor.js" defer></script>
-  <script src="./csv.js" defer></script>
-  <script src="./charts.js" defer></script>
-  <script src="./sync-service.js" defer></script>
-  <script src="./sync-merge.js" defer></script>
-  <script src="./legacy-recovery.js" defer></script>
-  <script src="./sync.js" defer></script>
-  <script src="./partner-view.js" defer></script>
+  <script src="./reader-storage.js" defer type="application/x-reading-app"></script>
+  <script src="./schedule.js" defer type="application/x-reading-app"></script>
+  <script src="./projection.js" defer type="application/x-reading-app"></script>
+  <script src="./quarter.js" defer type="application/x-reading-app"></script>
+  <script src="./bundle-validator.js" defer type="application/x-reading-app"></script>
+  <script src="./bundle-export.js" defer type="application/x-reading-app"></script>
+  <script src="./history.js" defer type="application/x-reading-app"></script>
+  <script src="./schedule-revisions.js" defer type="application/x-reading-app"></script>
+  <script src="./android-controls.js" defer type="application/x-reading-app"></script>
+  <script src="./android-calendar.js" defer type="application/x-reading-app"></script>
+  <script src="./app.js" defer type="application/x-reading-app"></script>
+  <script src="./editor.js" defer type="application/x-reading-app"></script>
+  <script src="./csv.js" defer type="application/x-reading-app"></script>
+  <script src="./charts.js" defer type="application/x-reading-app"></script>
+  <script src="./sync-service.js" defer type="application/x-reading-app"></script>
+  <script src="./sync-merge.js" defer type="application/x-reading-app"></script>
+  <script src="./legacy-recovery.js" defer type="application/x-reading-app"></script>
+  <script src="./sync.js" defer type="application/x-reading-app"></script>
+  <script src="./partner-view.js" defer type="application/x-reading-app"></script>
+  <script src="./startup.js" defer></script>
 </body>
 </html>

@@ -26,6 +26,9 @@ pre-#111 ownership/backup evidence; a lone remaining approval is not enough.
    invitation flow. The reader chooses their own password. Never share passwords,
    invitation links, JWTs, refresh tokens or privileged keys. Confirm the intended
    person and a non-anonymous Auth identity. Auth membership is not library approval.
+   After deploying the password-setup surface, follow
+   [invitation/recovery redirects and password setup](password-setup.md).
+   Do not ask a waiting reader to retry against the old deployed build.
 3. Verify both UUIDs, the original approval and #111 schema/ACL inventory privately.
    Keep `reading_sync` unexposed. Preserve backups and unsynced device work; never
    clear browser storage to make a test pass.
