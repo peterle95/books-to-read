@@ -36,6 +36,14 @@ function service() {
 async function open(page) {
   await page.goto('./');
   await button(page, 'Settings').click();
+  // Establish identity before creating local data: unbound legacy libraries
+  // are intentionally not assigned by a later login.
+  if (!await page.evaluate(() => readerStorage.scope)) {
+    await signIn(page);
+    await expect(page.locator('#reader-library-status')).toContainText('reader@example.invalid');
+    await button(page, 'Sign out on this device').click();
+    await expect(button(page, 'Sign in')).toBeVisible();
+  }
 }
 async function signIn(page) {
   if (!await page.getByLabel('Supabase project URL').isVisible()) await page.getByText('Connection and recovery', { exact: true }).click();

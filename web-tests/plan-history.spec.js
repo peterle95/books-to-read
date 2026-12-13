@@ -18,12 +18,12 @@ test('history browsing works without the test flag and never changes the current
   const archived = { lineage: randomUUID(), ...Object.fromEntries(
     Object.entries(fixtureBundle('reversed-history')).map(([name, bytes]) => [name, bytes.toString('base64')])) };
   cloud.saved.set(archived.lineage, archived);
-  const before = await page.evaluate(() => localStorage.getItem('reading-plan-bundle-v1'));
+  const before = await page.evaluate(() => readerStorage.getItem('reading-plan-bundle-v1'));
   await button(page, 'Historical data').click();
   await page.getByText('Past reading plans', { exact: true }).press('Enter');
   await page.getByRole('button', { name: /^View plan saved/ }).click();
   await expect(page.locator('#saved-plan-detail')).toContainText('Recorded pace (partial): 10 pages/calendar day, 2026-11-01 to 2026-11-02');
-  expect(await page.evaluate(() => localStorage.getItem('reading-plan-bundle-v1'))).toBe(before);
+  expect(await page.evaluate(() => readerStorage.getItem('reading-plan-bundle-v1'))).toBe(before);
   expect(cloud.published.snapshot).toEqual(existing);
   expect(cloud.writes).toEqual([]);
 });
@@ -276,7 +276,7 @@ test('an interrupted local install resumes offline on restart', async ({ page, c
   await page.evaluate(() => {
     const setItem = Storage.prototype.setItem;
     Storage.prototype.setItem = function(key, value) {
-      if (key === 'reading-plan-bundle-v1') throw new DOMException('Simulated interrupted save', 'QuotaExceededError');
+      if (key === readerStorage.physicalKey('reading-plan-bundle-v1')) throw new DOMException('Simulated interrupted save', 'QuotaExceededError');
       return setItem.call(this, key, value);
     };
   });
@@ -309,7 +309,10 @@ test('a different connection cannot upload or consume pending plans', async ({ p
   await draft(page, 'Original owner plan');
   await button(page, 'Create plan').click();
   await expect(page.getByRole('dialog', { name: 'New plan' })).toBeHidden();
-  const forecast = () => page.evaluate(() => window.forecastReadingSessions(readBundleData()));
+  const forecast = () => page.evaluate(() => {
+    const bundle = readBundleData();
+    return bundle ? window.forecastReadingSessions(bundle) : null;
+  });
   expect(await forecast()).toMatchObject([{ pages_read: 12 }]);
   await button(page, 'Session').click();
   await button(page, 'Settings').click();
@@ -318,7 +321,7 @@ test('a different connection cannot upload or consume pending plans', async ({ p
 
   cloud.owner = 'different-owner';
   await signIn(page);
-  await expect(page.locator('#sync-status')).toContainText('original connection');
+  await expect(page.locator('#source-status')).toContainText('JSON not loaded');
   expect(await forecast()).toBeNull();
   expect(cloud.published).toEqual(initial);
   expect(cloud.writes).toEqual(['save_reading_plan']);
@@ -608,7 +611,7 @@ test('after reconnect, a device without a deletion marker hides tombstoned sessi
     format: 'Physical books', date, position: 0, start_position: 0, deleted: true }));
   await context.setOffline(true);
   await context.setOffline(false);
-  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('reading-plan-erased-books-v1')))).toBeNull();
+  await expect.poll(() => page.evaluate(() => JSON.parse(readerStorage.getItem('reading-plan-erased-books-v1')))).toBeNull();
   await expect.poll(() => page.evaluate(() => window.ReadingPlanHistory.retainedSessions()?.length)).toBe(2);
   await view();
   await expect(history.getByText('Ordered', { exact: false }).first()).toBeVisible();

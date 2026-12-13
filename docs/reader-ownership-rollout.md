@@ -36,7 +36,7 @@ writer. It adds ownership without rewriting snapshots, revisions, IDs, timestamp
 receipt payloads or deletion markers. Schedule revisions, preferences and other
 bundle data remain opaque and unchanged.
 
-All eleven RPCs and six helpers execute through `reading_rpc`, a dedicated
+All twelve RPCs and seven helpers execute through `reading_rpc`, a dedicated
 NOLOGIN, non-superuser, non-BYPASSRLS role which owns functions but **not tables**.
 Database RLS therefore scopes their queries, locks, guards, triggers and writes,
 including internal `save_plan` calls. Composite reader-leading keys scope current
@@ -57,6 +57,15 @@ check; never replace it with a table-owning or bypass role.
 The [#112 onboarding candidate](independent-readers-onboarding.md) documents
 explicit second-reader approval. Production also remains blocked on #113's
 same-browser isolation checks; the candidate does not enable account switching.
+The [#113 browser candidate](reader-offline-isolation.md) defines reader-scoped
+storage and conservative legacy quarantine. It does not satisfy the hosted,
+installed-device or production-recovery gates below.
+New #111 also captures immutable original-reader provenance before a second
+approval. Older #111 installations with one approval use the additive
+`supabase/reading-original-reader.sql`; never rerun ownership migration or infer
+the original identity from two approvals. Its UUID placeholder requires verified
+pre-#111 ownership/backup evidence, even when only one approval remains.
+See the #113 guide for recovery gates.
 
 ## Required preflight evidence — all outstanding
 
@@ -107,6 +116,9 @@ rollover retry, offer resolution/recovery, forecast and deletion without
 resurrection. Record observed restore time and prove the restored account can
 sign in; ensure email/jobs/integrations cannot affect production. Stop if exact
 restoration or identity continuity cannot be demonstrated.
+After provenance is installed, backups/restoration must also include and verify
+`reading_sync.original_reader`, its immutable trigger, RLS/ACLs and proof RPC.
+Never recreate the original mapping from a restored set of multiple approvals.
 
 Reserve an announced sync maintenance window long enough for the measured
 backup, migration and verification, with a named operator and recovery decision
@@ -144,6 +156,7 @@ npx.cmd playwright install chromium
 node supabase/test-plan-history.cjs
 node supabase/test-retained-sessions.cjs
 node supabase/test-reader-ownership.cjs
+node supabase/test-original-reader.cjs
 $env:TEST_READER_OWNERSHIP = '1'
 node supabase/test-retained-sessions.cjs
 Remove-Item Env:TEST_READER_OWNERSHIP
