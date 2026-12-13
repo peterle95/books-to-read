@@ -22,9 +22,20 @@ end $$;
 create role reading_rpc nologin nosuperuser nocreatedb nocreaterole noinherit nobypassrls;
 -- Keep the trusted migration administrator able to maintain these functions
 -- without a superuser. Membership is never granted in the reverse direction.
-grant reading_rpc to current_user with admin option;
-grant usage on schema reading_sync, auth, public to reading_rpc;
-grant execute on function auth.uid() to reading_rpc;
+-- PG16+ already grants a non-superuser creator ADMIN via the bootstrap
+-- superuser. Regranting ADMIN to that creator fails with 0LP01.
+do $$
+begin
+  if not exists (select from pg_auth_members
+    where roleid = 'reading_rpc'::regrole and member = current_user::regrole and admin_option) then
+    grant reading_rpc to current_user with admin option;
+  end if;
+end $$;
+-- ADMIN alone does not permit ownership transfers or function maintenance.
+grant reading_rpc to current_user with inherit true, set true;
+grant usage on schema reading_sync, public to reading_rpc;
+-- After this transaction, apply reading-auth-identity.sql before enabling RPCs.
+-- Hosted postgres may lack grant option on the managed auth schema.
 alter table reading_sync.owner drop constraint owner_pkey;
 alter table reading_sync.owner add primary key (uid);
 -- Capture provenance while the sole approval is still authoritative. Never

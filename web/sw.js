@@ -3,6 +3,7 @@ const ASSETS = ['./', './index.html', './style.css', './android-native.css', './
 
 ASSETS.push('./reader-storage.js', './schedule-revisions.js', './sync-service.js', './sync-merge.js', './legacy-recovery.js', './sync.js');
 ASSETS.push('./partner-view.js', './partner-frame.js', './partner-view.css');
+ASSETS.push('./password-setup.js', './startup.js');
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(ASSETS)));
 });

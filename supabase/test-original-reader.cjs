@@ -29,6 +29,7 @@ async function verify() {
     const before = (await db.query('select public.read_plan() as result')).rows[0].result;
     await db.exec('reset role');
     await db.exec(sql('reading-reader-ownership.sql'));
+    await db.exec(sql('reading-auth-identity.sql'));
     await signIn(original);
     assert.equal(await proof(), true);
     assert.deepEqual((await db.query('select public.read_plan() as result')).rows[0].result, before, 'wire format and bytes unchanged');
@@ -52,6 +53,7 @@ async function verify() {
     await assert.rejects(db.exec(additive(second)), /Original reader evidence does not match/);
     await db.exec('rollback');
     await db.exec(additive(original));
+    await db.exec(sql('reading-auth-identity.sql'));
     await db.exec(onboard);
     await signIn(second);
     assert.equal(await proof(), false);

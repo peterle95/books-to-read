@@ -47,6 +47,7 @@ async function verify() {
     if (process.env.TEST_READER_OWNERSHIP === '1') {
       await db.exec(sql('reading-plan-legacy-block.sql'));
       await db.exec(sql('reading-reader-ownership.sql'));
+      await db.exec(sql('reading-auth-identity.sql'));
       ownership = true;
     }
     await db.exec('set role authenticated');

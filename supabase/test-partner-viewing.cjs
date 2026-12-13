@@ -34,7 +34,7 @@ async function verify() {
         select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;`);
     await db.exec(sql('reading-plan.sql').replace('REPLACE_WITH_OWNER_USER_UUID', a));
     for (const name of ['reading-plan-history.sql', 'reading-sessions-retention.sql', 'reading-plan-offline.sql',
-      'reading-plan-legacy-block.sql', 'reading-reader-ownership.sql']) await db.exec(sql(name));
+      'reading-plan-legacy-block.sql', 'reading-reader-ownership.sql', 'reading-auth-identity.sql']) await db.exec(sql(name));
     await db.exec(sql('reading-second-reader.sql').replaceAll('REPLACE_WITH_ORIGINAL_READER_UUID', a)
       .replaceAll('REPLACE_WITH_SECOND_READER_UUID', b));
     // Approval is deliberately not partnership.
