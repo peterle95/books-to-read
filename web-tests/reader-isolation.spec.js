@@ -5,6 +5,8 @@ const { confirmBundleImport } = require('./bundle-helper');
 const { readBackup } = require('./backup-helper');
 const { openBook, saveDetail } = require('./books-helper');
 const { readFileSync } = require('node:fs');
+const path = require('node:path');
+const { changeFile } = require('./history-sync-helper');
 
 const root = 'https://reader-isolation.supabase.co';
 const ids = { a: '11111111-1111-4111-8111-111111111111', b: '22222222-2222-4222-8222-222222222222' };
@@ -56,7 +58,9 @@ async function publish(page) {
 const firstTitle = page => page.evaluate(() => readBundleFiles()?.books.sections[0].books[0]?.title);
 async function mock(context) {
   const rows = new Map(), writes = [];
-  const cloud = { rows, writes, starts: [], saved: new Map() };
+  const cloud = { rows, writes, starts: [], saved: new Map(),
+    archives: new Map(['a', 'b'].map(who => [who, new Map()])),
+    offers: new Map(['a', 'b'].map(who => [who, new Map()])), resolutions: [] };
   await context.route(`${root}/**`, async route => {
     const request = route.request(), path = new URL(request.url()).pathname;
     const body = request.postDataJSON();
@@ -82,6 +86,7 @@ async function mock(context) {
       if (path.endsWith('/start_reading_plan')) {
         cloud.starts.push(who);
         cloud.saved.set(who, rows.get(who).snapshot);
+        cloud.archives.get(who).set(rows.get(who).snapshot.lineage, rows.get(who).snapshot);
       }
       const row = { revision: randomUUID(), snapshot: body.snapshot };
       rows.set(who, row);
@@ -89,8 +94,41 @@ async function mock(context) {
       return reply(row.revision);
     }
     if (path.endsWith('/read_retained_reading_sessions')) return reply([]);
-    if (path.endsWith('/read_offline_reading_plan')) return reply(null);
-    if (path.endsWith('/list_saved_reading_plans')) return reply([]);
+    const offers = cloud.offers.get(who), archives = cloud.archives.get(who);
+    if (path.endsWith('/read_saved_reading_plan')) return reply(archives.get(body.plan_id) ?? null);
+    if (path.endsWith('/read_offline_reading_plan')) return reply((body.offer_id ? offers.get(body.offer_id) :
+      [...offers.values()].find(offer => offer.use_candidate === null)) ?? null);
+    if (path.endsWith('/offer_offline_reading_plan')) {
+      if (!offers.has(body.offer_id)) offers.set(body.offer_id, {
+        id: body.offer_id, snapshot: body.snapshot, recovery: body.recovery, use_candidate: null,
+      });
+      return reply(offers.get(body.offer_id));
+    }
+    if (path.endsWith('/resolve_offline_reading_plan')) {
+      const offer = offers.get(body.offer_id), current = rows.get(who);
+      if (!offer || (body.use_candidate && offer.recovery)) return reply(null);
+      if (offer.use_candidate !== null) return reply(offer.use_candidate === body.use_candidate ? offer.resolved_revision : null);
+      if (body.expected !== current.revision) return reply(null);
+      if (body.use_candidate) {
+        archives.set(current.snapshot.lineage, current.snapshot);
+        rows.set(who, { revision: randomUUID(), snapshot: offer.snapshot });
+      } else if (!offer.recovery) archives.set(offer.snapshot.lineage, offer.snapshot);
+      Object.assign(offer, { use_candidate: body.use_candidate, resolved_revision: rows.get(who).revision });
+      cloud.resolutions.push({ who, id: offer.id, use_candidate: body.use_candidate });
+      return reply(offer.resolved_revision);
+    }
+    if (path.endsWith('/archive_offline_reading_plan')) {
+      const saved = archives.get(body.snapshot.lineage);
+      if (saved) return reply(JSON.stringify(saved) === JSON.stringify(body.snapshot) ? body.snapshot.lineage : null);
+      if (body.snapshot.lineage === rows.get(who)?.snapshot.lineage || (body.expected && body.expected !== rows.get(who)?.revision)) return reply(null);
+      archives.set(body.snapshot.lineage, body.snapshot);
+      return reply(body.snapshot.lineage);
+    }
+    if (path.endsWith('/list_saved_reading_plans')) return reply([
+      ...[...archives.keys()].map(id => ({ id, archived_at: '2027-01-01T12:00:00Z' })),
+      ...[...offers.values()].filter(offer => offer.recovery && offer.use_candidate === false)
+        .map(({ id }) => ({ id, recovery: true, archived_at: '2027-01-01T12:00:00Z' })),
+    ]);
     throw Error(path);
   });
   return cloud;
@@ -491,4 +529,180 @@ test('malformed authentication replies never render private response bytes or se
   await expect(page.locator('#sync-status')).toContainText('unreadable response');
   await expect(page.locator('#sync-status')).not.toContainText('private-ac');
   await expect(page.locator('#reader-library-status')).toContainText('Local-only');
+});
+
+async function seedReaders(page, fixture = 'queued-quarter') {
+  for (const who of ['a', 'b']) {
+    await login(page, who);
+    await button(page, 'Sign out on this device').click();
+    await importPlan(page, fixture, undefined, '33333333-3333-4333-8333-333333333333');
+    await rename(page, fixture === 'queued-quarter' ? 'Ongoing' : 'Paper history', `${who} original book`);
+    await login(page, who);
+    await publish(page);
+  }
+}
+async function resume(page) {
+  await expect(button(page, 'Resume automatic sync')).toBeVisible();
+  page.once('dialog', dialog => dialog.accept());
+  await button(page, 'Resume automatic sync').click();
+  await expect(page.locator('#sync-status')).toHaveText('Synced');
+}
+const cloudBooks = row => JSON.parse(Buffer.from(row.snapshot['books.json'], 'base64'));
+
+test('both readers activate colliding queued quarters without changing the other library', async ({ page, context }) => {
+  const cloud = await mock(context);
+  await page.clock.setFixedTime(new Date('2026-12-31T12:00:00'));
+  await page.goto('./?test-plan-history=1');
+  await seedReaders(page);
+  await page.clock.setFixedTime(new Date('2027-01-01T12:00:00'));
+  for (const who of ['a', 'b']) {
+    const other = who === 'a' ? 'b' : 'a';
+    const before = structuredClone(cloud.rows.get(who)), untouched = structuredClone(cloud.rows.get(other));
+    await login(page, who);
+    await resume(page);
+    await button(page, 'Plan').click();
+    await button(page, 'Activate queued quarter').click();
+    await expect.poll(() => JSON.parse(Buffer.from(cloud.rows.get(who).snapshot['plan.json'], 'base64')).start_date).toBe('2027-01-01');
+    await expect(page.locator('#sync-status')).toHaveText('Synced');
+    const current = cloud.rows.get(who), books = cloudBooks(current);
+    expect(books).not.toHaveProperty('planned_quarter');
+    expect(books.sections[0].books.find(book => book.id === 'ongoing')).toMatchObject({
+      title: `${who} original book`, current_page: 40, carry_position: 40,
+    });
+    expect(books.sections[0].books.some(book => book.title === 'Next story')).toBe(true);
+    expect(JSON.parse(Buffer.from(current.snapshot['sessions.json'], 'base64')).sessions.ongoing).toEqual([]);
+    expect(cloud.saved.get(who)).toEqual(before.snapshot);
+    expect(cloud.rows.get(other)).toEqual(untouched);
+    await button(page, 'Books').click();
+    await expect(page.locator('#books-board')).toContainText(`${who} original book`);
+    await expect(page.locator('#books-board')).not.toContainText(`${other} original book`);
+  }
+});
+
+test('both readers import and export all CSV formats without mixing data or queued quarters', async ({ page, context }) => {
+  const cloud = await mock(context);
+  await page.goto('./?test-plan-history=1');
+  const exports = {};
+  for (const who of ['a', 'b']) {
+    const other = who === 'a' ? 'b' : 'a', untouched = structuredClone(cloud.rows.get(other));
+    await login(page, who);
+    await button(page, 'Sign out on this device').click();
+    await importPlan(page, 'queued-quarter');
+    const input = readFileSync(path.join(__dirname, 'fixtures', 'transfer.csv'), 'utf8')
+      .replace('Quoted, ""title""', `${who} Quoted, ""title""`)
+      .replace('1,Digital,', `1,${who} Digital,`).replace('1,Audio,', `1,${who} Audio,`);
+    await page.getByLabel('CSV plan file').setInputFiles({ name: 'reader.csv', mimeType: 'text/csv', buffer: Buffer.from(input) });
+    page.once('dialog', dialog => dialog.accept());
+    await button(page, 'Import CSV plan').click();
+    await expect(page.locator('#csv-status')).toBeEmpty();
+    const downloaded = page.waitForEvent('download');
+    await button(page, 'Export CSV plan').click();
+    exports[who] = readFileSync(await (await downloaded).path(), 'utf8');
+    expect(exports[who].split(/\r?\n/)).toEqual([
+      '"Reading plan"', '"Start date","2026-10-01"', '"Quarter end","2026-12-31"', '"Rest days","2026-11-10/2026-11-11"',
+      '', '"Physical books"', '"Daily pace",""', '"Simultaneous groups","1,2"',
+      '"Book","Title","Start page","End page","Current page","Pages","Read pages"',
+      `"1","${who} Quoted, ""title""","5","104","20","100","16"`, '"2","Companion","1","50","","50","0"',
+      '', '"Digital books"', '"Daily pace",""', '"Simultaneous groups",""',
+      '"Book","Title","Start page","End page","Current page","Pages","Read pages"', `"1","${who} Digital","1","20","","20","0"`,
+      '', '"Audiobooks"', '"Daily pace",""', '"Simultaneous groups",""',
+      '"Book","Title","Start time","End time","Remaining time","Duration"', `"1","${who} Audio","0:00:00","2:00:30","1:50:30","2:00:30"`,
+    ]);
+    await login(page, who);
+    await publish(page);
+    expect(cloudBooks(cloud.rows.get(who)).planned_quarter.sections[0].books[0].title).toBe('Next story');
+    expect(cloud.rows.get(other)).toEqual(untouched);
+  }
+  for (const who of ['a', 'b']) {
+    await login(page, who);
+    await resume(page);
+    const downloaded = page.waitForEvent('download');
+    await button(page, 'Export CSV plan').click();
+    expect(readFileSync(await (await downloaded).path(), 'utf8')).toBe(exports[who]);
+  }
+});
+
+for (const choice of ['Keep published plan', 'Use saved offline plan']) {
+  test(`both readers resolve an offline offer independently: ${choice}`, async ({ page, context }) => {
+    const cloud = await mock(context);
+    await page.goto('./?test-plan-history=1');
+    await seedReaders(page, 'history-transfer');
+    for (const who of ['a', 'b']) {
+      const other = who === 'a' ? 'b' : 'a', untouched = structuredClone(cloud.rows.get(other));
+      const otherOffers = structuredClone([...cloud.offers.get(other)]), otherArchives = structuredClone([...cloud.archives.get(other)]);
+      await login(page, who);
+      await resume(page);
+      await context.setOffline(true);
+      await button(page, 'Plan').click();
+      await button(page, 'New plan').click();
+      await page.locator('#new-plan-add-book').click();
+      await page.getByLabel('Book name').fill(`${who} offline successor`);
+      await page.locator('#create-plan-dialog').getByLabel('End page', { exact: true }).fill('100');
+      await button(page, 'Create plan').click();
+      await expect(page.locator('#create-plan-dialog')).toBeHidden();
+      const offline = await page.evaluate(() => readBundleFiles().encoded);
+      const published = { revision: randomUUID(), snapshot: {
+        ...changeFile(cloud.rows.get(who).snapshot, 'books.json', books => { books.sections[0].books[0].title = `${who} published successor`; }),
+        lineage: randomUUID(),
+      } };
+      cloud.rows.set(who, published);
+      await context.setOffline(false);
+      await settings(page);
+      await expect(page.locator('#sync-preview')).toContainText(`${who} offline successor`);
+      await expect(page.locator('#sync-preview')).toContainText(`${who} published successor`);
+      await button(page, choice).click();
+      const useOffline = choice === 'Use saved offline plan';
+      await expect(page.locator('#sync-status')).toHaveText(useOffline ? 'Synced' : 'Kept the published plan. Your offline plan is in Past reading plans.');
+      expect(cloud.rows.get(who).snapshot).toEqual(useOffline ? offline : published.snapshot);
+      expect(cloud.rows.get(other)).toEqual(untouched);
+      expect([...cloud.offers.get(other)]).toEqual(otherOffers);
+      expect([...cloud.archives.get(other)]).toEqual(otherArchives);
+      expect([...cloud.offers.get(who).values()]).toMatchObject([{ use_candidate: useOffline, recovery: false }]);
+      expect(cloud.archives.get(who).get((useOffline ? published.snapshot : offline).lineage)).toEqual(useOffline ? published.snapshot : offline);
+      await button(page, 'Books').click();
+      await expect(page.locator('#books-board')).toContainText(`${who} ${useOffline ? 'offline' : 'published'} successor`);
+      await expect(page.locator('#books-board')).not.toContainText(`${other} original book`);
+    }
+  });
+}
+
+test('both readers keep recovered edits separately and cannot activate a recovery offer', async ({ page, context }) => {
+  const cloud = await mock(context);
+  await page.goto('./?test-plan-history=1');
+  await seedReaders(page, 'history-transfer');
+  const offerId = '55555555-5555-4555-8555-555555555555';
+  const archivedId = '44444444-4444-4444-8444-444444444444';
+  for (const who of ['a', 'b']) {
+    const archived = { ...cloud.rows.get(who).snapshot, lineage: archivedId };
+    cloud.archives.get(who).set(archivedId, archived);
+    cloud.offers.get(who).set(offerId, {
+      id: offerId, recovery: true, use_candidate: null,
+      snapshot: changeFile(archived, 'books.json', books => { books.sections[0].books[0].title = `${who} recovered edits`; }),
+    });
+  }
+  for (const who of ['a', 'b']) {
+    const other = who === 'a' ? 'b' : 'a';
+    const original = structuredClone(cloud.rows.get(who)), untouched = structuredClone(cloud.rows.get(other));
+    const otherOffers = structuredClone([...cloud.offers.get(other)]), otherArchives = structuredClone([...cloud.archives.get(other)]);
+    await login(page, who);
+    await expect(button(page, 'Resume automatic sync')).toBeVisible();
+    page.once('dialog', dialog => dialog.accept());
+    await button(page, 'Resume automatic sync').click();
+    await expect(page.locator('#sync-preview')).toContainText(`${who} recovered edits`);
+    await expect(page.locator('#sync-preview')).not.toContainText(`${other} recovered edits`);
+    await expect(button(page, 'Use saved offline plan')).toBeHidden();
+    await button(page, 'Keep published plan').click();
+    await expect(page.locator('#sync-status')).toHaveText('Kept the published plan. Your edits are in Past reading plans.');
+    expect(cloud.rows.get(who)).toEqual(original);
+    expect(cloud.rows.get(other)).toEqual(untouched);
+    expect([...cloud.offers.get(other)]).toEqual(otherOffers);
+    expect([...cloud.archives.get(other)]).toEqual(otherArchives);
+    expect(cloud.offers.get(who).get(offerId).use_candidate).toBe(false);
+    await button(page, 'Plan').click();
+    await button(page, 'Historical data').click();
+    await page.getByText('Past reading plans', { exact: true }).press('Enter');
+    await page.getByRole('button', { name: /^View recovered edits saved/ }).click();
+    await expect(page.locator('#saved-plan-detail')).toContainText(`${who} recovered edits`);
+    await expect(page.locator('#saved-plan-detail')).not.toContainText(`${other} recovered edits`);
+  }
 });

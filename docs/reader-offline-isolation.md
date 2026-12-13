@@ -125,9 +125,83 @@ forecast inputs and book-data erasure. It confirms the other reader is unchanged
 Existing regression coverage retains own-reader quarter activation, schedule
 revisions, all formats, CSV transfers and offline recovery-offer choices.
 The complete cross-product of those workflows with two identities is **not**
-claimed: two-identity queued-quarter activation, all-format CSV workflows and
-every offer-resolution branch still need additional matrix/device evidence.
+claimed. The follow-up below adds queued-quarter activation, all-format CSV and
+the three supported offer decisions; lost replies, stale choices and every
+recovery-creation branch still need a complete two-identity/device matrix.
 The unchanged SQL/PGlite suites were not rerun by this browser-only slice.
+
+### Independent-review follow-up
+
+The cited `reader-storage.js` recovery-record exports and `sync-service.js`
+legacy-session suppression provide preservation, **not** authoritative
+original-reader proof or a legacy-pending recovery/replay mechanism.
+No recovered-legacy-pending rehearsal has passed. **Do not mark all #113
+acceptance criteria satisfied.** The approved quarantine fallback remains.
+
+New checks, using port 4178 and an external results directory:
+
+```powershell
+npx.cmd playwright test web-tests/reader-isolation.spec.js --grep 'both readers' --reporter=line --output=C:/Users/molze/AppData/Local/Temp/opencode/books-readers-113-matrix-results
+npm.cmd run build
+git diff --check
+```
+
+Observed: **5 tests passed (58.7 seconds)**; build and diff checks passed.
+Each matrix test exercises both authenticated identities:
+
+- Colliding queued quarters activate independently, carrying progress without
+  copying sessions; the other current plan is unchanged.
+- Physical, digital and audio CSV data import/export independently, with literal
+  CSV assertions and preserved queued quarters, including switching back.
+- Ordinary offline offers support both keeping published and using offline;
+  the losing copy remains archived and the other reader's offers/archives stay
+  unchanged.
+- Recovery offers support keeping published only, never activation; recovered
+  edits remain independently browsable with colliding offer/archive IDs.
+
+Initial matrix failures were fixture expectations (absent versus null queued
+quarter, the explicit "Kept..." completion status) and missing mocked offer RPCs.
+The mock now models reader-scoped offers/archives; no application code changed.
+The independent verifier's ongoing tests were not duplicated or interrupted.
+
+## Proposed original-reader recovery extension — not implemented
+
+The following is a bounded design proposal, not an accepted migration or a
+claim that legacy recovery works:
+
+1. Capture the sole approved original Auth UUID in private, immutable metadata
+   during the #111 transaction, before a second approval can exist. #112 must
+   require that mapping. A database already containing two approvals must stop:
+   neither earliest Auth creation, existing browser connection, next login nor
+   arbitrary plan ownership establishes the original reader.
+2. Expose a no-argument authenticated RPC returning only whether the approved
+   caller is that original reader. Use the existing constrained `reading_rpc`
+   role, fixed search path, private RLS table and explicit approval check.
+   Clients receive no direct metadata access or mutation privileges. SQL tests
+   must prove original=true, second=false, signed-out/unapproved rejection,
+   forged arguments rejected and direct table/helper/mutation denial.
+3. Offer explicit online recovery only when that proof matches the current
+   project/subject/connection epoch. Metadata proves the destination identity,
+   **not ownership of arbitrary adjacent legacy bytes**. Require a validated,
+   scoped journal with an independently verified server-owned base and an exact
+   captured pending snapshot. Missing/contradictory provenance, uncaptured later
+   local edits and unrelated archives/settings remain quarantined. Never treat a
+   legacy `scope` string alone as authorization or bulk-copy all legacy keys.
+4. Preserve all source strings and their integrity hash. Recover only into an
+   empty original-reader namespace, using a durable installation envelope that
+   blocks editors/sync until completed or safely resumed after a storage failure.
+   Do not delete the source records. Reject concurrent source changes, target
+   work, stale proof or an account transition; repeat clicks must be idempotent.
+   Install recovered work paused, with explicit backup/review before any upload.
+5. Before acceptance, rehearse a captured original-reader pending write through
+   this path with two identities: original proof, installation failure/restart,
+   switch/reload, explicit resume and acknowledged original-only cloud write.
+   Compare every original legacy string and the entire second library before
+   and after. Also deny second-reader recovery, forged scope, stale proof,
+   malformed records and conflicting target data without losing either copy.
+
+This needs a separately reviewed SQL/client patch and tests. Until then, keep
+ambiguous data quarantined and treat recovered-pending acceptance as blocked.
 
 ## Acceptance still requiring external evidence
 
