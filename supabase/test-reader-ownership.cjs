@@ -106,7 +106,38 @@ async function verify() {
     await assert.rejects(db.exec(onboard.replaceAll(owner, 'TEMP_UUID').replaceAll(other, owner)
       .replaceAll('TEMP_UUID', other)), /exactly one original approval/);
     await db.exec('rollback');
+    const onboardingBefore = {};
+    for (const table of tables) onboardingBefore[table] =
+      (await db.query(`select to_jsonb(t) as row from reading_sync.${table} t order by to_jsonb(t)::text`)).rows;
+    for (const role of ['authenticated', 'anon']) {
+      await db.exec(`set role ${role}; set request.jwt.claim.sub = '${owner}'`);
+      await assert.rejects(db.exec(onboard), { code: '42501' }, `${role} cannot execute approval template`);
+      await db.exec('rollback; reset role');
+    }
+    // Simulate incomplete cutover/privilege drift inside rolled-back transactions.
+    for (const drift of [
+      'alter table reading_sync.saved_plan disable row level security',
+      'alter table reading_sync.offline_offer no force row level security',
+      'alter table reading_sync.retained_session drop constraint retained_session_pkey, alter column reader_id drop not null',
+      'grant execute on function public.save_plan(uuid,jsonb) to authenticated',
+      'grant select on reading_sync.plan to anon',
+      'grant execute on function reading_sync.validate_replacement(jsonb) to public',
+      'grant reading_rpc to authenticated',
+      'alter role reading_rpc bypassrls',
+      'alter function public.read_plan() owner to current_user',
+    ]) {
+      await db.exec(`begin; ${drift}`);
+      await assert.rejects(db.exec(onboard), /Incomplete reader ownership schema or ACL/);
+      await db.exec('rollback');
+    }
     await db.exec(onboard);
+    for (const table of tables) {
+      const actual = (await db.query(`select to_jsonb(t) as row from reading_sync.${table} t order by to_jsonb(t)::text`)).rows;
+      assert.deepEqual(table === 'owner' ? actual.filter(({ row }) => row.uid === owner) : actual,
+        onboardingBefore[table], `${table} exact onboarding preservation`);
+      if (table === 'owner') assert.deepEqual(actual.filter(({ row }) => row.uid !== owner),
+        [{ row: { singleton: true, uid: other } }], 'only the approved second identity is added');
+    }
     await assert.rejects(db.exec(onboard), /exactly one original approval/);
     await db.exec('rollback');
     await signIn(other);

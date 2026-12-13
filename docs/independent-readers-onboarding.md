@@ -47,3 +47,36 @@ existing RPC isolation/preservation checks. Bundles carry scheduling, preference
 and queued-quarter data opaquely; round trips do not prove their complete UI
 behavior for two real users. Hosted Auth settings and same-browser storage
 isolation are not established by these checks. Rollout remains closed.
+
+The onboarding check compares every original row, including revisions, opaque
+snapshots, receipts and tombstones, in all five `reading_sync` tables immediately
+before and after approval. Only the second `owner` row may be added. Executing
+the template as `authenticated` or `anon` is denied even with the original UUID.
+Representative partial-schema/ACL drift is rejected (disabled/unforced RLS,
+nullable ownership, reopened legacy writer, direct client table grants,
+bypass role or incorrect function owner). These checks are not a full inventory:
+policy expressions, keys, complete function definitions and unexpected access
+paths still require the #111 operator review.
+
+### Deferred acceptance ledger — after #113, before rollout
+
+These are **not verified by the local SQL or existing browser tests**. Exercise
+each with two actual authenticated identities and record both libraries before
+and after, including colliding identifiers:
+
+- [ ] Scheduling and schedule-revision persistence remain independent.
+- [ ] Queued-quarter editing and activation affect only the owning library.
+- [ ] Preferences save/reload independently.
+- [ ] Import/export and recovery round-trip only the owning reader's data.
+- [ ] Forecasts/projections use only the owning reader's surviving sessions;
+      the other reader's tombstones cannot suppress them.
+- [ ] Same-browser switching, pending offline work and recovery pass #113.
+- [ ] Separate concurrent database connections: hold reader A's current-plan
+      row lock while reader B edits/archives/resolves a colliding plan; B must
+      complete without waiting for A, and neither library may change unexpectedly.
+
+No PGlite locking test is claimed: the installed PGlite 0.3.15 README explicitly
+lists “single user/connection” under Limitations. Concurrent JavaScript promises
+against that connection would not exercise competing database transactions.
+The locking check requires a disposable multi-connection PostgreSQL/Supabase
+instance, not a live production database.
