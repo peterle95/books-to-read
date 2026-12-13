@@ -54,6 +54,10 @@ second approval in production until #112's local-data/account-switching gates pa
 All future privileged functions must use this constrained role and the approval
 check; never replace it with a table-owning or bypass role.
 
+The [#112 onboarding candidate](independent-readers-onboarding.md) documents
+explicit second-reader approval. Production also remains blocked on #113's
+same-browser isolation checks; the candidate does not enable account switching.
+
 ## Required preflight evidence — all outstanding
 
 An authorized operator must record dated, access-controlled evidence without

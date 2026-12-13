@@ -94,7 +94,21 @@ async function verify() {
     await db.exec(`reset role; set role anon; set request.jwt.claim.sub = '${owner}'`);
     for (const [name, args] of forbidden) await assert.rejects(rpc(name, args), { code: '42501' });
     // Provision only inside the test as administrator; no onboarding API exists.
-    await db.exec(`reset role; insert into reading_sync.owner values (true, '${other}')`);
+    await db.exec('reset role');
+    const onboard = sql('reading-second-reader.sql')
+      .replaceAll('REPLACE_WITH_ORIGINAL_READER_UUID', owner)
+      .replaceAll('REPLACE_WITH_SECOND_READER_UUID', other);
+    await assert.rejects(db.exec(onboard.replaceAll(other, owner)), /distinct Auth identities/);
+    await db.exec('rollback');
+    await assert.rejects(db.exec(onboard.replaceAll(other, '10000000-0000-4000-8000-000000000003')),
+      /distinct Auth identities/);
+    await db.exec('rollback');
+    await assert.rejects(db.exec(onboard.replaceAll(owner, 'TEMP_UUID').replaceAll(other, owner)
+      .replaceAll('TEMP_UUID', other)), /exactly one original approval/);
+    await db.exec('rollback');
+    await db.exec(onboard);
+    await assert.rejects(db.exec(onboard), /exactly one original approval/);
+    await db.exec('rollback');
     await signIn(other);
     assert.equal(await rpc('read_plan'), null);
     assert.deepEqual(await rpc('list_saved_reading_plans'), []);
@@ -107,6 +121,12 @@ async function verify() {
     // Same lineage, session IDs, receipts and pending-offer identities are independent.
     let otherRevision = await rpc('save_reading_plan', [null, snapshot(first, false, owner)]);
     assert.ok(otherRevision);
+    // A valid revision from the other reader is not authority to write ours.
+    const otherBefore = await rpc('read_plan');
+    assert.equal(await rpc('save_reading_plan', [revision, snapshot(second, true)]), null);
+    assert.equal(await rpc('start_reading_plan', [revision, snapshot(second, true)]), null);
+    assert.equal(await rpc('archive_offline_reading_plan', [revision, snapshot(second, true)]), null);
+    assert.deepEqual(await rpc('read_plan'), otherBefore);
     otherRevision = await rpc('start_reading_plan', [otherRevision, snapshot(second)]);
     assert.ok(otherRevision);
     assert.ok(await rpc('offer_offline_reading_plan', [offer, snapshot(first), true]));
@@ -167,6 +187,10 @@ async function verifyEmpty() {
   const db = new PGlite();
   try {
     await initialize(db);
+    await assert.rejects(db.exec(sql('reading-second-reader.sql')
+      .replaceAll('REPLACE_WITH_ORIGINAL_READER_UUID', owner)
+      .replaceAll('REPLACE_WITH_SECOND_READER_UUID', other)), /Reader ownership migration required/);
+    await db.exec('rollback');
     await db.exec('delete from reading_sync.owner');
     await assert.rejects(db.exec(sql('reading-reader-ownership.sql')), /Expected exactly one original reader/);
     await db.exec('rollback');
