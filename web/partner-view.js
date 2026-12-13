@@ -14,15 +14,17 @@
   heading.append(title, back);
   const status = document.createElement('p'), picker = document.createElement('label'), select = document.createElement('select');
   status.id = 'partner-library-status'; status.setAttribute('role', 'status');
+  select.id = 'partner-reading-plan';
   select.setAttribute('aria-label', 'Partner reading plan');
   picker.id = 'partner-plan-picker'; picker.append('Partner reading plan', select); picker.hidden = true;
   modal.append(heading, status, picker); document.body.append(modal);
+  window.AndroidControls.select(select);
   let generation = 0, library, shell, timer, controller, frame;
   const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value);
   function discard(message) {
     generation++; clearTimeout(timer); controller?.abort();
     frame?.remove(); frame = null; library = shell = null;
-    select.replaceChildren(); picker.hidden = true;
+    select.replaceChildren(); window.AndroidControls.syncSelect(select); picker.hidden = true;
     status.textContent = message;
   }
   function close() { discard(''); modal.close(); }
@@ -121,7 +123,8 @@
       current(epoch); library = validated; shell = html;
       if (library.current) select.append(new Option('Current reading plan', 'current'));
       library.saved.forEach((row, i) => select.append(new Option(
-        `${row.recovery ? 'Recovered edits' : 'Saved reading plan'} — ${new Date(row.archived_at).toLocaleString()}`, `saved:${i}`)));
+        `${row.recovery ? 'Recovered edits' : 'Saved reading plan'} - ${new Date(row.archived_at).toLocaleString()}`, `saved:${i}`)));
+      window.AndroidControls.syncSelect(select);
       picker.hidden = !select.options.length;
       showPlan();
       timer = setTimeout(() => heartbeat(epoch), 30000);

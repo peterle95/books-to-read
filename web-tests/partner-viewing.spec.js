@@ -62,6 +62,10 @@ async function open(page) {
   }
   await page.getByRole('button', { name: 'View reading partner', exact: true }).click();
 }
+async function choosePlan(page, choice) {
+  await page.getByRole('combobox', { name: 'Partner reading plan', exact: true }).click();
+  await page.getByRole('option', { name: choice === 'saved:0' ? /^Saved reading plan/ : /^Recovered edits/ }).click();
+}
 
 test('partner uses every reading view without actions, own erasures, credentials or own-storage writes', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -71,6 +75,9 @@ test('partner uses every reading view without actions, own erasures, credentials
   const modal = page.getByRole('dialog', { name: 'Reading partner library', exact: true });
   await expect(modal).toBeVisible();
   await expect(modal).toContainText(partner);
+  await expect(page.locator('#partner-reading-plan')).toBeHidden();
+  await expect(modal.getByRole('combobox', { name: 'Partner reading plan', exact: true })).toHaveCount(1);
+  await expect(page.locator('select:not([hidden]):not(.visually-hidden)')).toHaveCount(0);
   const frame = page.frameLocator('#partner-library-frame');
   await expect(frame.locator('#session-formats')).toBeVisible();
   await frame.getByRole('button', { name: 'All', exact: true }).click();
@@ -103,7 +110,7 @@ test('partner uses every reading view without actions, own erasures, credentials
   await frame.getByRole('button', { name: 'Settings', exact: true }).click();
   await expect(frame.getByText('Reading preferences', { exact: true })).toBeVisible();
   await expect(frame.getByRole('button', { name: /Import|Export|Download|Copy|Publish|Sign in|Sign out/ })).toHaveCount(0);
-  await page.getByLabel('Partner reading plan', { exact: true }).selectOption('saved:0');
+  await choosePlan(page, 'saved:0');
   await expect(frame.locator('#history-list')).toBeAttached();
   await frame.getByRole('button', { name: 'Entries', exact: true }).click();
   await expect(frame.locator('#history-list')).toContainText('2026-');
@@ -202,7 +209,7 @@ test('desktop browsing includes queued quarters, all formats, preferences and re
   await frame.getByText('Plan, book and reading-history details (read-only)', { exact: true }).click();
   await expect(frame.locator('.partner-preferences')).toContainText('Partner note <script>literal text</script>');
   await expect(frame.locator('.partner-preferences')).toContainText('"rating": 4');
-  await page.getByLabel('Partner reading plan', { exact: true }).selectOption('saved:1');
+  await choosePlan(page, 'saved:1');
   await expect(frame.locator('#session-formats')).toBeVisible();
   await page.getByRole('button', { name: 'Return to my library', exact: true }).click();
   await page.getByRole('button', { name: 'Done', exact: true }).click();
@@ -218,7 +225,7 @@ test('partner deletion markers and retained tombstones apply to saved plans, not
     format: 'Physical books', date: entries.paper[1].date, position: 30, start_position: 0, deleted: true }];
   const before = await ownRecords(page);
   await open(page);
-  await page.getByLabel('Partner reading plan', { exact: true }).selectOption('saved:0');
+  await choosePlan(page, 'saved:0');
   const frame = page.frameLocator('#partner-library-frame');
   await expect(frame.locator('#session-formats')).toBeVisible();
   const state = await frame.locator('body').evaluate(() => {
@@ -303,5 +310,153 @@ test('a same-browser account change discards the frame and leaves original pendi
   });
   await expect(page.locator('#partner-library-frame')).toHaveCount(0);
   await expect(page.getByRole('dialog', { name: 'Library unavailable', exact: true })).toBeVisible();
+  expect(await ownRecords(page)).toEqual(before);
+});
+
+// Hold exactly one public HTTP exchange; subsequent requests use the normal
+// fixture. Await both receipt and completion rather than sleeping for a race.
+async function holdNext(page, path) {
+  let arrived, reply;
+  const request = new Promise(resolve => { arrived = resolve; });
+  const response = new Promise(resolve => { reply = resolve; });
+  let held = false;
+  await page.route(`${root}${path}`, async route => {
+    if (held) return route.fallback();
+    held = true; arrived(route.request());
+    await route.fulfill(await response);
+  });
+  return {
+    request,
+    release: async (json, status = 200) => {
+      const pending = await request;
+      reply({ json, status });
+      await (await pending.response()).finished();
+      // These cases use empty snapshots / HTTP failures, so no outstanding
+      // checksum work remains after the response and next browser frame.
+      await page.evaluate(() => new Promise(requestAnimationFrame));
+    },
+  };
+}
+
+for (const status of [200, 403]) {
+  test(`a stale heartbeat ${status} completion cannot discard a reopened partner viewer`, async ({ page }) => {
+    await page.clock.install();
+    const { requests } = await setup(page);
+    await open(page);
+    await expect(page.frameLocator('#partner-library-frame').locator('#session-formats')).toBeVisible();
+    const before = await ownRecords(page);
+    const pending = await holdNext(page, '/rest/v1/rpc/read_partner_reading_library');
+    await page.clock.fastForward(30001);
+    await pending.request;
+    await page.getByRole('button', { name: 'Return to my library', exact: true }).click();
+    await open(page);
+    await expect(page.frameLocator('#partner-library-frame').locator('#session-formats')).toBeVisible();
+    const reopened = await page.locator('#partner-library-frame').elementHandle();
+    await pending.release({ reader_id: partner, current: null, saved: [], retained: [] }, status);
+    await expect(page.locator('#partner-library-status')).toContainText('online, read-only');
+    expect(await reopened.evaluate(node => node.isConnected)).toBe(true);
+    // The new viewer's heartbeat must also survive the obsolete completion.
+    await page.clock.fastForward(30001);
+    await expect.poll(() => requests.filter(name => name === 'read_partner_reading_library').length).toBe(3);
+    await expect(page.locator('#partner-library-frame')).toBeVisible();
+    expect(await ownRecords(page)).toEqual(before);
+  });
+}
+
+for (const event of ['hidden', 'pagehide']) {
+  test(`${event} discards partner data and does not restore it on visibility/pageshow`, async ({ page }) => {
+    await setup(page);
+    const before = await ownRecords(page);
+    await open(page);
+    await expect(page.frameLocator('#partner-library-frame').locator('#session-formats')).toBeVisible();
+    await page.evaluate(event => {
+      if (event === 'hidden') {
+        Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+        document.dispatchEvent(new Event('visibilitychange'));
+        delete document.hidden;
+        document.dispatchEvent(new Event('visibilitychange'));
+      } else {
+        dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+        dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+      }
+    }, event);
+    await expect(page.locator('#partner-library-frame')).toHaveCount(0);
+    await expect(page.locator('#partner-reading-plan option')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Return to my library', exact: true }).click();
+    await open(page);
+    await expect(page.frameLocator('#partner-library-frame').locator('#session-formats')).toBeVisible();
+    expect(await ownRecords(page)).toEqual(before);
+  });
+}
+
+test('a changed-library heartbeat discards the old snapshot until an explicit fresh open', async ({ page }) => {
+  await page.clock.install();
+  const { library } = await setup(page);
+  await open(page);
+  await expect(page.frameLocator('#partner-library-frame').locator('#session-formats')).toBeVisible();
+  const before = await ownRecords(page);
+  library.current.snapshot = changed(snapshot(), 'books.json', books => { books.sections[0].books[0].title = 'New partner title'; });
+  await page.clock.fastForward(30001);
+  await expect(page.locator('#partner-library-status')).toContainText('Partner library changed');
+  await expect(page.locator('#partner-library-frame')).toHaveCount(0);
+  await expect(page.locator('#partner-reading-plan option')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Return to my library', exact: true }).click();
+  await open(page);
+  await expect(page.frameLocator('#partner-library-frame').locator('#session-books')).toContainText('New partner title');
+  expect(await ownRecords(page)).toEqual(before);
+});
+
+for (const revoked of [false, true]) {
+  test(`partner opening during token refresh ${revoked ? 'fails closed on revocation' : 'keeps the refreshed own credentials outside the frame'}`, async ({ page }) => {
+    await page.clock.install();
+    const { requests } = await setup(page);
+    const before = await ownRecords(page);
+    await page.evaluate(() => {
+      const key = 'reading-plan-connection-v2', connection = JSON.parse(localStorage.getItem(key));
+      localStorage.setItem(key, JSON.stringify({ ...connection, expires: Date.now() }));
+    });
+    const pending = await holdNext(page, '/auth/v1/token?grant_type=refresh_token');
+    await open(page);
+    const refresh = await pending.request;
+    expect(refresh.postDataJSON()).toEqual({ refresh_token: 'own-refresh' });
+    await expect(page.locator('#partner-library-frame')).toHaveCount(0);
+    const partnerRead = revoked ? null : page.waitForRequest(request => request.url().endsWith('/read_partner_reading_library'));
+    await pending.release(revoked ? { error: 'refresh token revoked' } : {
+      access_token: 'refreshed-own-access', refresh_token: 'refreshed-own-refresh',
+      expires_in: 3600, user: { id: owner },
+    }, revoked ? 400 : 200);
+    if (revoked) {
+      await expect(page.locator('#partner-library-status')).toContainText('unavailable');
+      await expect(page.locator('#partner-library-frame')).toHaveCount(0);
+      expect(requests.filter(name => name === 'read_partner_reading_library')).toEqual([]);
+    } else {
+      expect((await partnerRead).headers().authorization).toBe('Bearer refreshed-own-access');
+      const frame = page.frameLocator('#partner-library-frame');
+      await expect(frame.locator('#session-formats')).toBeVisible();
+      expect(await frame.locator('html').evaluate(node => /refreshed-own-(access|refresh)/.test(node.outerHTML))).toBe(false);
+    }
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem('reading-plan-connection-v2')).owner)).toBe(owner);
+    expect(await ownRecords(page)).toEqual(before);
+  });
+}
+
+test('an account change while the initial partner read is pending rejects its late reply', async ({ page, context }) => {
+  const { library } = await setup(page);
+  const before = await ownRecords(page);
+  const pending = await holdNext(page, '/rest/v1/rpc/read_partner_reading_library');
+  await open(page);
+  await pending.request;
+  const otherTab = await context.newPage();
+  await otherTab.goto('./');
+  await otherTab.evaluate(() => {
+    const key = 'reading-plan-connection-v2', connection = JSON.parse(localStorage.getItem(key));
+    localStorage.setItem(key, JSON.stringify({ ...connection,
+      owner: '10000000-0000-4000-8000-000000000003', epoch: 'changed-during-partner-read' }));
+  });
+  await expect(page.getByRole('dialog', { name: 'Library unavailable', exact: true })).toBeVisible();
+  await pending.release(library);
+  await expect(page.locator('#partner-library-frame')).toHaveCount(0);
+  await expect(page.locator('#partner-reading-plan option')).toHaveCount(0);
+  await expect(page.locator('#partner-library')).not.toBeVisible();
   expect(await ownRecords(page)).toEqual(before);
 });
