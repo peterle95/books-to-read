@@ -29,7 +29,7 @@ const planDate = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeri
 function showPlanSection(name) {
   for (const button of planSections) button.setAttribute('aria-pressed', String(button.dataset.planSection === name));
   for (const panel of planPanels) panel.hidden = panel.dataset.planPanel !== name;
-  scheduleStatus.hidden = name === 'projections';
+  scheduleStatus.hidden = name === 'history';
 }
 planSections.forEach((button) => button.addEventListener('click', () => showPlanSection(button.dataset.planSection)));
 
@@ -403,9 +403,6 @@ window.ReadingCalendar.attach(restDaysEnd);
 const scheduleTable = document.querySelector('#schedule-table');
 const scheduleRows = document.querySelector('#schedule-rows');
 const scheduleEmpty = document.querySelector('#schedule-empty');
-const projectionEmpty = document.querySelector('#projection-empty');
-const projectionTable = document.querySelector('#projection-table');
-const projectionRows = document.querySelector('#projection-rows');
 const groupList = document.querySelector('#group-list');
 let scheduleState = null;
 
@@ -580,48 +577,6 @@ const renderGroups = (sections) => {
   groupList.replaceChildren(...items);
 };
 
-// Projections read recorded history only; they never change the baseline schedule or required pace.
-const renderProjections = (bundle) => {
-  const today = window.ReadingSchedule.today();
-  const rows = [];
-  const retained = window.forecastReadingSessions(bundle);
-  for (const section of bundle.books.sections || []) {
-    const label = String(section.label).trim();
-    const books = section.books || [];
-    if (!books.length) continue;
-    const header = document.createElement('tr'), headerCell = document.createElement('th');
-    header.setAttribute('role', 'row');
-    headerCell.scope = 'rowgroup';
-    headerCell.colSpan = 3;
-    headerCell.textContent = `${label} · ${label === 'Audiobooks' ? 'seconds' : 'pages'}`;
-    header.append(headerCell);
-    rows.push(header);
-    for (const book of books) {
-      const forecast = window.ReadingProjection.forecast({
-        book,
-        sectionLabel: label,
-        sessions: retained ? retained.filter(row => row.book_id === book.id.trim() && (row.format === 'Audiobooks') === (label === 'Audiobooks'))
-          : bundle.sessions[String(book.id).trim()] || [],
-        recordedAmounts: !!retained,
-        restDays: scheduleState.restDays,
-        today,
-      });
-      const row = document.createElement('tr');
-      row.setAttribute('role', 'row');
-      for (const [index, value] of [String(book.title ?? ''), forecast.projectionLabel, forecast.rangeLabel].entries()) {
-        const cell = document.createElement('td');
-        cell.setAttribute('role', 'cell');
-        cell.dataset.label = ['', 'Estimated finish', 'Estimated range'][index];
-        cell.textContent = value;
-        row.append(cell);
-      }
-      rows.push(row);
-    }
-  }
-  projectionRows.replaceChildren(...rows);
-  projectionTable.hidden = !rows.length;
-};
-
 const renderRestDays = () => {
   const ranges = scheduleState?.restDays ?? [];
   restDaysList.replaceChildren(...ranges.map((range, index) => {
@@ -650,7 +605,6 @@ const renderSchedule = () => {
   const bundle = readBundleData();
   renderCurrentScheduleRevisions(!!bundle);
   scheduleEmpty.hidden = !!bundle;
-  projectionEmpty.hidden = !!bundle;
   restDaysOpen.hidden = !bundle;
   if (!bundle) {
     planPeriodDates.textContent = 'No active plan';
@@ -658,8 +612,6 @@ const renderSchedule = () => {
     planRestCount.textContent = planGroupCount.textContent = 'None';
     showPlanActions();
     scheduleTable.hidden = true;
-    projectionTable.hidden = true;
-    projectionRows.replaceChildren();
     restDaysList.replaceChildren();
     restDaysEmpty.hidden = false;
     groupList.replaceChildren();
@@ -710,7 +662,6 @@ const renderSchedule = () => {
   scheduleRows.replaceChildren(...rows);
   scheduleTable.hidden = !rows.length;
   renderGroups(sections);
-  renderProjections(bundle);
   showPlanActions();
   if (!Object.keys(scheduleState.baselines).length) {
     scheduleStatus.textContent = activeBooks ? 'No baseline schedule is saved. The schedule will update when books or rest days change.' : '';
@@ -818,7 +769,6 @@ const digest = async (bytes) => Array.from(
 const currentScheduleRevisions = document.querySelector('#current-schedule-revisions');
 function renderCurrentScheduleRevisions(hasPlan) {
   const revisions = window.ReadingScheduleRevisions;
-  if (!revisions.enabled) return;
   currentScheduleRevisions.hidden = !hasPlan;
   const list = currentScheduleRevisions.lastElementChild;
   if (!hasPlan) list.replaceChildren();

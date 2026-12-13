@@ -188,7 +188,7 @@
     <nav class="session-choices plan-sections" aria-label="Plan sections">
       <button type="button" data-plan-section="setup" aria-pressed="true" aria-controls="plan-setup">Plan</button>
       <button type="button" data-plan-section="schedule" aria-pressed="false" aria-controls="plan-schedule">Reading schedule</button>
-      <button type="button" data-plan-section="projections" aria-pressed="false" aria-controls="plan-projections">Reading projections</button>
+      <button type="button" data-plan-section="history" aria-pressed="false" aria-controls="plan-history">Historical data</button>
     </nav>
     <section id="plan-setup" data-plan-panel="setup" aria-label="Plan actions">
       <div class="plan-heading-row"><h2 class="plan-panel-title">Plan</h2><button id="rest-days-open" type="button" aria-haspopup="dialog" aria-controls="rest-days-dialog">Rest days</button></div>
@@ -224,16 +224,6 @@
         </dialog>
         <p id="new-plan-status" role="status" aria-live="polite"></p>
         <p id="quarter-status" data-testid="quarter-status" role="status" aria-live="polite"></p>
-        <details id="current-schedule-revisions" class="schedule-revisions" hidden>
-          <summary>Current plan schedule revisions</summary>
-          <div></div>
-        </details>
-        <details id="saved-plans" hidden>
-          <summary>Past reading plans</summary>
-          <p id="saved-plans-status" role="status"></p>
-          <ol id="saved-plans-list"></ol>
-          <article id="saved-plan-detail"></article>
-        </details>
       </div>
     <dialog id="rest-days-dialog" aria-labelledby="rest-days-heading">
       <h2 id="rest-days-heading">Rest days</h2>
@@ -261,16 +251,19 @@
       </table>
       <ul id="group-list" aria-label="Simultaneous groups"></ul>
     </section>
-    <section id="plan-projections" data-plan-panel="projections" aria-labelledby="projection-heading" hidden>
-      <h2 class="plan-panel-title" id="projection-heading">Reading projections</h2>
-      <p id="projection-empty" data-testid="projection-empty">Import a bundle to see its reading projections.</p>
-      <table id="projection-table" class="plan-results" role="table" hidden>
-        <caption class="visually-hidden">History-based projection and estimated finish range for each book.</caption>
-        <thead class="visually-hidden" role="rowgroup">
-          <tr role="row"><th scope="col">Book</th><th scope="col">Projection</th><th scope="col">Estimated finish range</th></tr>
-        </thead>
-        <tbody id="projection-rows" role="rowgroup"></tbody>
-      </table>
+    <section id="plan-history" data-plan-panel="history" aria-labelledby="history-heading" hidden>
+      <h2 class="plan-panel-title" id="history-heading">Historical data</h2>
+      <p>Past plans are snapshots and may not contain all reading history.</p>
+      <details id="current-schedule-revisions" class="schedule-revisions" hidden>
+        <summary>Current plan schedule revisions</summary>
+        <div></div>
+      </details>
+      <details id="saved-plans">
+        <summary>Past reading plans</summary>
+        <p id="saved-plans-status" role="status"></p>
+        <ol id="saved-plans-list"></ol>
+        <article id="saved-plan-detail"></article>
+      </details>
     </section>
     <p id="schedule-status" data-testid="schedule-status" role="status" aria-live="polite"></p>
     <dialog id="quarter-dialog" aria-labelledby="quarter-dialog-heading">

@@ -35,7 +35,7 @@ for (const width of [320, 1440]) {
     const sections = page.getByRole('navigation', { name: 'Plan sections' });
     const plan = sections.getByRole('button', { name: 'Plan', exact: true });
     const schedule = sections.getByRole('button', { name: 'Reading schedule' });
-    const projections = sections.getByRole('button', { name: 'Reading projections' });
+    const history = sections.getByRole('button', { name: 'Historical data' });
     await main.getByRole('button', { name: 'Plan' }).click();
     await expect(plan).toHaveAttribute('aria-pressed', 'true');
     const restDays = page.getByRole('button', { name: 'Rest days', exact: true });
@@ -52,17 +52,17 @@ for (const width of [320, 1440]) {
     await expect(page.locator('#schedule-rows input, #schedule-rows button')).toHaveCount(0);
     await expect(page.locator('#plan-setup')).toBeHidden();
     await expect(restDays).toBeHidden();
-    await projections.click();
-    await expect(projections).toHaveAttribute('aria-pressed', 'true');
+    await history.click();
+    await expect(history).toHaveAttribute('aria-pressed', 'true');
     await expect(schedule).toHaveAttribute('aria-pressed', 'false');
-    await expect(page.locator('#plan-projections')).toBeVisible();
-    await expect(page.locator('#projection-table')).toBeVisible();
+    await expect(page.locator('#plan-history')).toBeVisible();
+    await expect(page.locator('#saved-plans')).toBeVisible();
     await expect(page.locator('#plan-schedule')).toBeHidden();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await main.getByRole('button', { name: 'Books' }).click();
     await main.getByRole('button', { name: 'Plan' }).click();
     await expect(plan).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.locator('#plan-projections')).toBeHidden();
+    await expect(page.locator('#plan-history')).toBeHidden();
     await schedule.click();
     await expect(page.locator('#plan-schedule')).toBeVisible();
     // Settings is only offered on the Session tab.

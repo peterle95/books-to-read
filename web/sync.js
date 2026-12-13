@@ -12,8 +12,7 @@
   const same = (a, b) => !!a && !!b && a.lineage === b.lineage && bundleNames.every(n => a[n] === b[n]);
   const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value);
   const text = message => { status.textContent = message; };
-  // Deliberate opt-in on a loopback test installation only. Deployed pages
-  // must not start calling history RPCs before a separate cutover.
+  // History writes remain opt-in on loopback; browsing is read-only.
   const { loopback, enabled: historyEnabled } = window.ReadingScheduleRevisions;
   // Separate from the normal comparison base: sign-out, recovery and ordinary
   // sync bookkeeping must not overwrite an unacknowledged queue.
@@ -112,6 +111,8 @@
       const value = JSON.stringify({ scope, rows });
       if (value !== localStorage.getItem(retainedKey)) {
         localStorage.setItem(retainedKey, value);
+        clearHistory();
+        if (history.open) historyStatus.textContent = 'History changed. Close and reopen past reading plans to refresh.';
         renderSchedule();
       }
     } catch (error) {
@@ -120,12 +121,10 @@
     }
   }
   function historyConnection(c) {
-    if (!historyEnabled) return;
     const scope = signedInScope(c);
     if (scope === historyScope) return;
     historyScope = scope;
     history.open = false;
-    history.hidden = !scope;
     clearHistory();
   }
   async function readHistory(read, display) {
@@ -135,18 +134,18 @@
       const value = await read();
       if (active()) display(value);
     } catch (error) {
-      if (active()) historyStatus.textContent = error.message;
+      if (active()) historyStatus.textContent = `Past reading plans unavailable. ${error.message}`;
     }
   }
-  function showSavedPlan(data) {
+  function showSavedPlan(data, current, retained) {
     const heading = document.createElement('h3'), period = document.createElement('p');
     const plan = data['plan.json'], sessions = data['sessions.json'].sessions;
     // Hide erased data even on a device that never saw the deletion: the
     // current plan's marker and the server's tombstones both apply.
-    let current = null;
-    try { current = JSON.parse(decodeFile(JSON.parse(raw()), 'sessions.json')); } catch { /* No local plan. */ }
-    const erased = window.erasedReadingBooks(data['sessions.json'], current);
-    const tombstones = new Set((retainedSessions() || []).filter(row => row.deleted).map(row => row.id));
+    let local = null;
+    try { local = JSON.parse(decodeFile(JSON.parse(raw()), 'sessions.json')); } catch { /* No local plan. */ }
+    const erased = window.erasedReadingBooks(data['sessions.json'], current, local);
+    const tombstones = new Set(retained.filter(row => row.deleted).map(row => row.id.trim()));
     const visible = (book) => Object.hasOwn(erased, book.id.trim()) ? []
       : (sessions[book.id.trim()] || []).filter(session => !tombstones.has(session.id.trim()));
     heading.textContent = 'Saved plan (read-only)';
@@ -163,12 +162,39 @@
       for (const book of section.books || []) {
         const row = document.createElement('li'), entries = document.createElement('ul');
         row.textContent = `${book.title} (${section.label})`;
-        for (const { session, position } of window.visibleReadingSessions(book, visible(book), section.label)) {
+        const shown = window.visibleReadingSessions(book, visible(book), section.label);
+        for (const { session, position } of shown) {
           const item = document.createElement('li');
           const progress = section.label.trim() === 'Audiobooks' ? `Listened to ${window.formatReadingTime(position)}` : `Read to page ${position}`;
           item.textContent = Number.isFinite(position) ? `${session.date} — ${progress}` : session.date;
           entries.append(item);
         }
+        const pace = document.createElement('p');
+        const audio = section.label.trim() === 'Audiobooks';
+        const eligible = shown.filter(({ session }) => session.date <= window.ReadingSchedule.today());
+        const rawSessions = sessions[book.id.trim()] || [];
+        const hasDeleted = rawSessions.some(session => session.deleted || tombstones.has(session.id.trim()));
+        const explicit = ({ session }) => audio
+          ? (session.remaining_time_seconds != null && Number.isFinite(Number(book.end_time_seconds ?? book.duration_seconds ?? book.pages))
+            ? Number(book.end_time_seconds ?? book.duration_seconds ?? book.pages) - Number(session.remaining_time_seconds)
+            : session.current_time_seconds)
+          : session.current_page;
+        const positions = eligible.map(explicit);
+        const baseline = Number.isSafeInteger(book.carry_position) && book.carry_position <= positions[0]
+          ? book.carry_position : null;
+        if (!Object.hasOwn(erased, book.id.trim()) && !hasDeleted && eligible.length
+            && (eligible.length > 1 || baseline !== null)
+            && positions.every(Number.isSafeInteger) && positions.every((value, i) => !i || value >= positions[i - 1])) {
+          const first = eligible[0].session.date, last = eligible.at(-1).session.date;
+          const days = window.ReadingSchedule.parseDate(last) - window.ReadingSchedule.parseDate(first) + 1;
+          const before = baseline ?? positions[0];
+          const partial = baseline === null;
+          const amount = positions.at(-1) - before;
+          pace.textContent = `Recorded pace${partial ? ' (partial)' : ''}: ${Number((amount / days).toFixed(2))} ${audio ? 'seconds' : 'pages'}/calendar day, ${first} to ${last}. ${partial ? 'First session amount is unknown; ' : ''}Unlogged reading is not included.`;
+        } else {
+          pace.textContent = 'Recorded pace: insufficient reliable session data.';
+        }
+        row.append(pace);
         if (entries.childElementCount) row.append(entries);
         books.append(row);
       }
@@ -187,16 +213,31 @@
     historyDetail.append(revisions);
     heading.focus();
   }
-  if (historyEnabled) {
+  {
     addEventListener('storage', event => {
       const previous = historyScope;
       historyConnection(service.load());
+      if (event.key === retainedKey || event.key === offlineKey || event.key === 'reading-plan-erased-books-v1') {
+        clearHistory();
+        if (history.open) historyStatus.textContent = 'History changed. Close and reopen past reading plans to refresh.';
+      }
       if (event.key === retainedKey || event.key === offlineKey || historyScope !== previous) renderSchedule();
+    });
+    addEventListener('offline', () => {
+      clearHistory();
+      if (history.open) historyStatus.textContent = 'Past reading plans are unavailable offline.';
+    });
+    addEventListener('reading-plan-saved', () => {
+      clearHistory();
+      if (history.open) historyStatus.textContent = 'Plan changed. Close and reopen past reading plans to refresh.';
     });
     history.addEventListener('toggle', () => {
       clearHistory();
-      if (!history.open || !historyScope) return;
-      readHistory(() => service.rpc('list_saved_reading_plans'), plans => {
+      if (!history.open) return;
+      if (!historyScope) { historyStatus.textContent = 'Sign in to browse past reading plans.'; return; }
+      if (!navigator.onLine) { historyStatus.textContent = 'Past reading plans are unavailable offline.'; return; }
+      const scope = historyScope;
+      readHistory(() => service.rpc('list_saved_reading_plans', {}, scope), plans => {
         if (!Array.isArray(plans) || plans.some(plan => !uuid(plan?.id) || !Number.isFinite(Date.parse(plan.archived_at)))) {
           throw Error('Could not read the list of past plans.');
         }
@@ -210,18 +251,27 @@
             historyStatus.textContent = '';
             historyDetail.replaceChildren();
             readHistory(async () => {
+              const retained = await service.rpc('read_retained_reading_sessions', {}, scope);
+              if (!Array.isArray(retained) || retained.some(row => typeof row?.id !== 'string'
+                  || !row.id.trim() || typeof row.book_id !== 'string' || !row.book_id.trim()
+                  || !uuid(row.plan_id) || typeof row.deleted !== 'boolean'
+                  || !['Physical books', 'Digital books', 'Audiobooks'].includes(row.format)
+                  || !Number.isSafeInteger(row.position) || !Number.isSafeInteger(row.start_position)
+                  || !Number.isFinite(window.ReadingSchedule.parseDate(row.date)))) throw Error('Deletion information is unavailable.');
+              const published = await service.rpc('read_plan', {}, scope);
+              const current = (await validate(published?.snapshot))['sessions.json'];
               if (plan.recovery) {
-                const offer = await service.rpc('read_offline_reading_plan', { offer_id: plan.id }, historyScope);
+                const offer = await service.rpc('read_offline_reading_plan', { offer_id: plan.id }, scope);
                 if (offer?.id !== plan.id || !offer.recovery || offer.use_candidate !== false) throw Error('Could not read the recovered edits.');
-                return { data: await validate(offer.snapshot), snapshot: offer.snapshot };
+                return { data: await validate(offer.snapshot), snapshot: offer.snapshot, current, retained };
               }
-              const snapshot = await service.rpc('read_saved_reading_plan', { plan_id: plan.id });
+              const snapshot = await service.rpc('read_saved_reading_plan', { plan_id: plan.id }, scope);
               if (!uuid(snapshot?.lineage) || snapshot.lineage.toLowerCase() !== plan.id.toLowerCase()) {
                 throw Error('Could not read this saved plan.');
               }
-              return { data: await validate(snapshot) };
-            }, ({ data, snapshot }) => {
-              showSavedPlan(data);
+              return { data: await validate(snapshot), current, retained };
+            }, ({ data, snapshot, current, retained }) => {
+              showSavedPlan(data, current, retained);
               if (snapshot) {
                 const download = document.createElement('button');
                 download.type = 'button';
@@ -235,8 +285,10 @@
         }
       });
     });
-    window.ReadingPlanHistory = { start: startPlan, retainedSessions };
-    showPlanActions();
+    if (historyEnabled) {
+      window.ReadingPlanHistory = { start: startPlan, retainedSessions };
+      showPlanActions();
+    }
   }
   // Journal a local installation together with its new comparison base. A
   // crash between the two localStorage writes must never imply an upload.
