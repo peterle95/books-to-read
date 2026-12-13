@@ -27,6 +27,37 @@ grant usage on schema reading_sync, auth, public to reading_rpc;
 grant execute on function auth.uid() to reading_rpc;
 alter table reading_sync.owner drop constraint owner_pkey;
 alter table reading_sync.owner add primary key (uid);
+-- Capture provenance while the sole approval is still authoritative. Never
+-- derive this later from a browser connection or from multiple approvals.
+create table reading_sync.original_reader (
+  singleton boolean primary key default true check (singleton),
+  reader_id uuid not null unique references reading_sync.owner(uid)
+);
+insert into reading_sync.original_reader (reader_id) select uid from reading_sync.owner;
+alter table reading_sync.original_reader enable row level security;
+alter table reading_sync.original_reader force row level security;
+create policy original_reader_scope on reading_sync.original_reader to reading_rpc
+  using (reader_id = (select auth.uid())) with check (reader_id = (select auth.uid()));
+revoke all on reading_sync.original_reader from public, anon, authenticated;
+grant select on reading_sync.original_reader to reading_rpc;
+create function reading_sync.prevent_original_reader_change() returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  raise exception 'Original reader mapping is immutable';
+end $$;
+revoke all on function reading_sync.prevent_original_reader_change() from public, anon, authenticated;
+create trigger original_reader_immutable before update or delete or truncate on reading_sync.original_reader
+  for each statement execute function reading_sync.prevent_original_reader_change();
+create function public.is_original_reading_reader() returns boolean
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if not exists (select from reading_sync.owner where uid = (select auth.uid())) then
+    raise insufficient_privilege using message = 'Owner sign-in required';
+  end if;
+  return exists (select from reading_sync.original_reader where reader_id = (select auth.uid()));
+end $$;
+revoke all on function public.is_original_reading_reader() from public, anon, authenticated;
+grant execute on function public.is_original_reading_reader() to authenticated;
 -- The original approval is preserved. Only an administrator can add approvals;
 -- second-reader onboarding and browser account switching remain gated on #112.
 
@@ -186,6 +217,8 @@ end $$;
 -- Tables remain administrator-owned, so even these definers obey RLS on
 -- reads, writes, archive/offer guards, locks and retention triggers.
 grant create on schema public, reading_sync to reading_rpc;
+alter function public.is_original_reading_reader() owner to reading_rpc;
+alter function reading_sync.prevent_original_reader_change() owner to reading_rpc;
 alter function public.read_plan() owner to reading_rpc;
 alter function public.save_plan(uuid,jsonb) owner to reading_rpc;
 alter function public.save_reading_plan(uuid,jsonb) owner to reading_rpc;

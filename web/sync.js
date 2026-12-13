@@ -216,14 +216,15 @@
   {
     addEventListener('storage', event => {
       const key = readerStorage.eventKey(event);
+      const recovered = key === readerStorage.recoveryKey;
       try { readerStorage.assertCurrent(); } catch { return; }
       const previous = historyScope;
       historyConnection(service.load());
-      if (key === retainedKey || key === offlineKey || key === 'reading-plan-erased-books-v1') {
+      if (recovered || key === retainedKey || key === offlineKey || key === 'reading-plan-erased-books-v1') {
         clearHistory();
         if (history.open) historyStatus.textContent = 'History changed. Close and reopen past reading plans to refresh.';
       }
-      if (key === retainedKey || key === offlineKey || historyScope !== previous) renderSchedule();
+      if (recovered || key === retainedKey || key === offlineKey || historyScope !== previous) renderSchedule();
     });
     addEventListener('offline', () => {
       clearHistory();
@@ -907,6 +908,15 @@
   } catch (error) { text(error.message); }
   el('legacy-open').onclick = async () => {
     try { await service.openLegacy(); } catch (error) { text(error.message); }
+  };
+  el('legacy-recover').onclick = async () => {
+    const button = el('legacy-recover'), status = el('legacy-recovery-status');
+    button.disabled = true;
+    try {
+      const installed = await window.ReadingLegacyRecovery.recover();
+      if (installed === false) status.textContent = 'This captured source is already recovered. Existing reader work was not overwritten.';
+    } catch (error) { status.textContent = `Recovery refused. ${error.message}`; }
+    finally { button.disabled = false; }
   };
   function downloadRecovery(records, localOnly) {
     readerStorage.assertCurrent();

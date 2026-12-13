@@ -322,6 +322,8 @@
         <p>Older browser data has no verified reader identity. It stays separate and is never uploaded by signing in. Keep a raw recovery download before changing anything. Opening it does not connect it to an account.</p>
         <button id="legacy-download" type="button">Download local-only recovery records</button>
         <button id="legacy-open" type="button">Open local-only recovery library</button>
+        <button id="legacy-recover" type="button">Recover verified legacy pending work</button>
+        <p id="legacy-recovery-status" role="status">Recovery requires online original-reader proof, a captured pending operation, a matching published base, and an empty destination. Unbound data remains quarantined. Download raw recovery records first.</p>
         <p>In the local-only library you can export plan ZIPs and inspect saved plans. Keep the raw download too: it includes pending sync and recovery records that ZIPs do not contain. Verify the original owner independently before manually restoring a ZIP into an account. Do not clear browser data or import recovery records into another reader's library.</p>
       </section>
       <details id="sync-settings"><summary>Connection and recovery</summary>
@@ -406,6 +408,7 @@
   <script src="./charts.js" defer></script>
   <script src="./sync-service.js" defer></script>
   <script src="./sync-merge.js" defer></script>
+  <script src="./legacy-recovery.js" defer></script>
   <script src="./sync.js" defer></script>
 </body>
 </html>

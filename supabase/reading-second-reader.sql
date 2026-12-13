@@ -25,6 +25,14 @@ begin
   ) then
     raise exception 'Reader ownership migration required';
   end if;
+  if to_regclass('reading_sync.original_reader') is null
+     or to_regprocedure('public.is_original_reading_reader()') is null then
+    raise exception 'Original reader provenance migration required';
+  end if;
+  if (select count(*) from reading_sync.original_reader) <> 1 or
+     not exists (select from reading_sync.original_reader where reader_id = original) then
+    raise exception 'Original reader provenance does not match';
+  end if;
   -- Fail closed on common partial-migration or privilege-drift states.
   -- This is not a replacement for the full operator schema/definition inventory.
   if not exists (select from pg_roles where rolname = 'reading_rpc'
@@ -37,12 +45,12 @@ begin
            'list_saved_reading_plans', 'read_saved_reading_plan',
            'archive_offline_reading_plan', 'offer_offline_reading_plan',
            'read_offline_reading_plan', 'resolve_offline_reading_plan',
-           'read_retained_reading_sessions')))
+           'read_retained_reading_sessions', 'is_original_reading_reader')))
          and p.proowner <> 'reading_rpc'::regrole
      ) then
     raise exception 'Incomplete reader ownership schema or ACL';
   end if;
-  foreach name in array array['plan', 'saved_plan', 'offline_offer', 'retained_session'] loop
+  foreach name in array array['plan', 'saved_plan', 'offline_offer', 'retained_session', 'original_reader'] loop
     if not exists (
       select from pg_class c join pg_namespace n on n.oid = c.relnamespace
       join pg_attribute a on a.attrelid = c.oid
@@ -63,7 +71,7 @@ begin
        ) then
       raise exception 'Incomplete reader ownership schema or ACL';
     end if;
-    foreach name in array array['owner', 'plan', 'saved_plan', 'offline_offer', 'retained_session'] loop
+    foreach name in array array['owner', 'plan', 'saved_plan', 'offline_offer', 'retained_session', 'original_reader'] loop
       if has_table_privilege(client, 'reading_sync.' || name, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') then
         raise exception 'Incomplete reader ownership schema or ACL';
       end if;

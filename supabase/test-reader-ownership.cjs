@@ -80,6 +80,7 @@ async function verify() {
     assert.ok(revision);
     // Unapproved identities cannot use any entry point, even with known IDs.
     const forbidden = [
+      ['is_original_reading_reader', []],
       ['read_plan', []], ['save_plan', [revision, successor]], ['save_reading_plan', [revision, successor]],
       ['start_reading_plan', [revision, original]], ['list_saved_reading_plans', []],
       ['read_saved_reading_plan', [first]], ['read_retained_reading_sessions', []],
@@ -204,7 +205,8 @@ async function verify() {
     const helpers = (await db.query(`select p.oid::regprocedure::text as signature, r.rolname as owner
       from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       join pg_roles r on r.oid = p.proowner where n.nspname = 'reading_sync'`)).rows;
-    assert.equal(helpers.length, 6);
+    assert.equal(helpers.length, 7);
+    assert.ok(helpers.some(helper => helper.signature === 'reading_sync.prevent_original_reader_change()'));
     for (const helper of helpers) {
       assert.equal(helper.owner, 'reading_rpc', helper.signature);
       for (const role of ['authenticated', 'anon']) {

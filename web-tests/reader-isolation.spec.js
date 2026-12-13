@@ -72,6 +72,14 @@ async function mock(context) {
     }
     const who = request.headers().authorization?.slice(-1);
     if (!ids[who]) return route.fulfill({ status: 401 });
+    if (path.endsWith('/is_original_reading_reader')) {
+      if (cloud.beforeProof) {
+        const before = cloud.beforeProof; cloud.beforeProof = null;
+        await before();
+      }
+      if (cloud.denyProof) return route.fulfill({ status: 403 });
+      return reply(who === 'a');
+    }
     if (path.endsWith('/read_plan')) {
       if (cloud.beforeRead) {
         const beforeRead = cloud.beforeRead; cloud.beforeRead = null;
@@ -706,3 +714,211 @@ test('both readers keep recovered edits separately and cannot activate a recover
     await expect(page.locator('#saved-plan-detail')).not.toContainText(`${other} recovered edits`);
   }
 });
+
+async function legacyPending(page, cloud, queue = false) {
+  const base = { revision: randomUUID(), snapshot: { lineage: '33333333-3333-4333-8333-333333333333',
+    ...Object.fromEntries(Object.entries(fixtureBundle('history-transfer')).map(([name, bytes]) => [name, bytes.toString('base64')])) } };
+  let pending = changeFile(base.snapshot, 'books.json', books => { books.sections[0].books[0].title = 'Original captured pending edits'; });
+  pending = changeFile(pending, 'sessions.json', sessions => {
+    sessions.erased_books = { retired: '2026-11-25' };
+    sessions.retained = { tombstone: { id: 'tombstone', book_id: 'retired', format: 'Physical books',
+      plan_id: base.snapshot.lineage, date: '2026-11-25', start_position: 0, position: 0, deleted: true } };
+  });
+  if (queue) pending.lineage = '44444444-4444-4444-8444-444444444444';
+  cloud.rows.set('a', base);
+  cloud.rows.set('b', { revision: randomUUID(), snapshot: changeFile(base.snapshot, 'books.json',
+    books => { books.sections[0].books[0].title = 'Second reader unchanged'; }) });
+  const scope = `${root}/${ids.a}`;
+  const records = {
+    'reading-plan-bundle-v1': JSON.stringify(queue ? base.snapshot : pending, null, 2),
+    'reading-plan-sync-v1': JSON.stringify({ scope, base, ...(!queue && {
+      attempt: { expected: base.revision, captured: pending, candidate: pending, review: false },
+    }) }, null, 2),
+    'reading-plan-erased-books-v1': queue ? '{}' : '{ "retired": "2026-11-25" }',
+    'reading-plan-backup-archives-v1': 'ambiguous archives remain quarantined',
+  };
+  if (queue) records['reading-plan-offline-starts-v1'] = JSON.stringify({
+    scope, expected: base.revision, lineage: pending.lineage, older: [],
+    install: { from: records['reading-plan-bundle-v1'], to: JSON.stringify(pending) },
+  }, null, 2);
+  await page.evaluate(records => { for (const [key, value] of Object.entries(records)) localStorage.setItem(key, value); }, records);
+  return { records, pending, base };
+}
+async function recover(page) {
+  page.once('dialog', dialog => dialog.accept());
+  await button(page, 'Recover verified legacy pending work').click();
+}
+for (const queue of [false, true]) {
+  test(`verified original-reader recovery preserves ${queue ? 'an interrupted queue' : 'a pending write'} and syncs only as original`, async ({ page, context }) => {
+    const cloud = await mock(context);
+    await page.goto('./?test-plan-history=1');
+    const { records, pending } = await legacyPending(page, cloud, queue);
+    const second = structuredClone(cloud.rows.get('b'));
+    await login(page, 'a');
+    await recover(page);
+    await expect(button(page, 'Resume automatic sync')).toBeVisible();
+    expect(await firstTitle(page)).toBe('Original captured pending edits');
+    expect(cloud.writes).toEqual([]);
+    expect(await page.evaluate(records => Object.fromEntries(Object.keys(records).map(key => [key, localStorage.getItem(key)])), records)).toEqual(records);
+    const download = page.waitForEvent('download');
+    await button(page, 'Download this library recovery records').click();
+    const raw = JSON.parse(readFileSync(await (await download).path(), 'utf8'));
+    const receipt = JSON.parse(raw.records['reading-plan-recovered-library-v1']);
+    expect(receipt.source['reading-plan-sync-v1']).toBe(records['reading-plan-sync-v1']);
+    expect(receipt.source['reading-plan-offline-starts-v1']).toBe(records['reading-plan-offline-starts-v1'] ?? null);
+    expect(receipt.source['reading-plan-erased-books-v1']).toBe(records['reading-plan-erased-books-v1']);
+    expect(raw.records['reading-plan-backup-archives-v1']).toBeUndefined();
+    await recover(page); // Same captured source is idempotent, not a second import.
+    await expect(button(page, 'Resume automatic sync')).toBeVisible();
+    await login(page, 'b');
+    expect(await firstTitle(page)).toBeUndefined();
+    expect(cloud.rows.get('b')).toEqual(second);
+    await login(page, 'a');
+    await resume(page);
+    expect(cloud.rows.get('a').snapshot).toEqual(pending);
+    expect(cloud.rows.get('b')).toEqual(second);
+    expect(cloud.writes.every(write => write.who === 'a')).toBe(true);
+    expect(await page.evaluate(records => Object.fromEntries(Object.keys(records).map(key => [key, localStorage.getItem(key)])), records)).toEqual(records);
+  });
+}
+
+test('legacy recovery denies second/unapproved readers and forged or unbound provenance without writes', async ({ page, context }) => {
+  const cloud = await mock(context);
+  await page.goto('./?test-plan-history=1');
+  const { records } = await legacyPending(page, cloud);
+  await login(page, 'b');
+  await button(page, 'Recover verified legacy pending work').click();
+  await expect(page.locator('#legacy-recovery-status')).toContainText('original reader');
+  expect(await firstTitle(page)).toBeUndefined();
+  await login(page, 'a');
+  cloud.denyProof = true;
+  await button(page, 'Recover verified legacy pending work').click();
+  await expect(page.locator('#legacy-recovery-status')).toContainText('configured owner');
+  cloud.denyProof = false;
+  for (const corruption of ['project', 'reader', 'base', 'captured', 'unbound', 'markers', 'queue']) {
+    await page.evaluate(({ records, corruption }) => {
+      for (const [key, value] of Object.entries(records)) localStorage.setItem(key, value);
+      const state = JSON.parse(records['reading-plan-sync-v1']);
+      if (corruption === 'project') state.scope = 'https://foreign.supabase.co/original';
+      if (corruption === 'reader') state.scope = 'https://reader-isolation.supabase.co/22222222-2222-4222-8222-222222222222';
+      if (corruption === 'base') state.base.revision = '99999999-9999-4999-8999-999999999999';
+      if (corruption === 'captured') state.attempt.captured = state.base.snapshot;
+      if (corruption === 'unbound') delete state.scope;
+      if (corruption === 'markers') localStorage.setItem('reading-plan-erased-books-v1', '{"foreign":"2026-11-25"}');
+      if (corruption === 'queue') localStorage.setItem('reading-plan-offline-starts-v1', 'false');
+      localStorage.setItem('reading-plan-sync-v1', JSON.stringify(state));
+    }, { records, corruption });
+    await button(page, 'Recover verified legacy pending work').click();
+    await expect(page.locator('#legacy-recovery-status')).toContainText('quarantined');
+    expect(await firstTitle(page)).toBeUndefined();
+  }
+  expect(cloud.writes).toEqual([]);
+});
+
+test('an interrupted atomic recovery commit preserves source bytes and safely retries after reload', async ({ page, context }) => {
+  const cloud = await mock(context);
+  await page.goto('./?test-plan-history=1');
+  const { records } = await legacyPending(page, cloud);
+  await login(page, 'a');
+  await page.evaluate(() => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(key, value) {
+      if (key === readerStorage.physicalKey('reading-plan-recovered-library-v1')) throw new DOMException('Recovery quota interruption', 'QuotaExceededError');
+      return set.call(this, key, value);
+    };
+  });
+  await recover(page);
+  await expect(page.locator('#legacy-recovery-status')).toContainText('Recovery quota interruption');
+  expect(await firstTitle(page)).toBeUndefined();
+  expect(cloud.writes).toEqual([]);
+  await page.reload();
+  await settings(page);
+  await recover(page);
+  await expect(button(page, 'Resume automatic sync')).toBeVisible();
+  await resume(page);
+  expect(await page.evaluate(records => Object.fromEntries(Object.keys(records).map(key => [key, localStorage.getItem(key)])), records)).toEqual(records);
+  expect(cloud.writes.every(write => write.who === 'a')).toBe(true);
+});
+
+test('installing recovered work blocks another same-reader tab opened on the empty destination', async ({ page, context }) => {
+  const cloud = await mock(context);
+  await page.goto('./?test-plan-history=1');
+  await legacyPending(page, cloud);
+  await login(page, 'a');
+  const other = await context.newPage();
+  await other.goto('./?test-plan-history=1');
+  await button(other, 'Plan').click();
+  await button(other, 'New plan').click();
+  await recover(page);
+  await expect(button(page, 'Resume automatic sync')).toBeVisible();
+  await expect(other.getByRole('dialog', { name: 'Library unavailable' })).toBeVisible();
+  await expect(other.locator('#create-plan-dialog')).toBeHidden();
+  expect(cloud.writes).toEqual([]);
+});
+
+test('a late original-reader proof cannot install after a cross-tab account change', async ({ page, context }) => {
+  const cloud = await mock(context);
+  await page.goto('./?test-plan-history=1');
+  const { records } = await legacyPending(page, cloud);
+  await login(page, 'a');
+  const other = await context.newPage();
+  await other.goto('./?test-plan-history=1');
+  const arrived = Promise.withResolvers(), release = Promise.withResolvers();
+  cloud.beforeProof = async () => { arrived.resolve(); await release.promise; };
+  await button(page, 'Recover verified legacy pending work').click();
+  await arrived.promise;
+  try { await login(other, 'b'); } finally { release.resolve(); }
+  await expect(page.getByRole('dialog', { name: 'Library unavailable' })).toBeVisible();
+  expect(await firstTitle(other)).toBeUndefined();
+  expect(cloud.writes).toEqual([]);
+  expect(await other.evaluate(records => Object.fromEntries(Object.keys(records).map(key => [key, localStorage.getItem(key)])), records)).toEqual(records);
+  await login(other, 'a');
+  expect(await firstTitle(other)).toBeUndefined();
+});
+
+test('recovery refuses a nonempty destination without overwriting either copy', async ({ page, context }) => {
+  const cloud = await mock(context);
+  await page.goto('./?test-plan-history=1');
+  const { records } = await legacyPending(page, cloud);
+  await login(page, 'a');
+  await button(page, 'Sign out on this device').click();
+  await importPlan(page, 'queued-quarter');
+  await login(page, 'a');
+  const before = await page.evaluate(() => readBundleFiles().encoded);
+  await recover(page);
+  await expect(page.locator('#legacy-recovery-status')).toContainText('empty reader library');
+  expect(await page.evaluate(() => readBundleFiles().encoded)).toEqual(before);
+  expect(await page.evaluate(records => Object.fromEntries(Object.keys(records).map(key => [key, localStorage.getItem(key)])), records)).toEqual(records);
+  expect(cloud.writes).toEqual([]);
+});
+
+for (const fault of ['invalid values', 'conflicting key']) {
+  test(`a recovered library fails closed on ${fault} without losing legacy bytes`, async ({ page, context }) => {
+    const cloud = await mock(context);
+    await page.goto('./?test-plan-history=1');
+    const { records } = await legacyPending(page, cloud);
+    await login(page, 'a');
+    await recover(page);
+    await expect(button(page, 'Resume automatic sync')).toBeVisible();
+    const intact = await page.evaluate(fault => {
+      const key = readerStorage.physicalKey(readerStorage.recoveryKey), raw = localStorage.getItem(key);
+      if (fault === 'invalid values') {
+        const broken = JSON.parse(raw); broken.values = 42; localStorage.setItem(key, JSON.stringify(broken));
+      } else localStorage.setItem(readerStorage.physicalKey('reading-plan-bundle-v1'), 'conflicting target bytes');
+      return raw;
+    }, fault);
+    await page.reload();
+    await expect(page.getByRole('dialog', { name: 'Library unavailable' })).toContainText('Conflicting or unreadable recovered library');
+    expect(cloud.writes).toEqual([]);
+    expect(await page.evaluate(records => Object.fromEntries(Object.keys(records).map(key => [key, localStorage.getItem(key)])), records)).toEqual(records);
+    // Restore only the known fault injected by this test, not application data.
+    await page.evaluate(({ intact, fault }) => {
+      if (fault === 'invalid values') localStorage.setItem(readerStorage.physicalKey(readerStorage.recoveryKey), intact);
+      else localStorage.removeItem(readerStorage.physicalKey('reading-plan-bundle-v1'));
+    }, { intact, fault });
+    await button(page, 'Reload library').click();
+    await settings(page);
+    await resume(page);
+    expect(cloud.writes.every(write => write.who === 'a')).toBe(true);
+  });
+}

@@ -9,6 +9,13 @@ No switching path or Google OAuth provider is enabled by this slice.
 See the separate [#113 browser candidate](reader-offline-isolation.md) for
 same-profile account switching, local-data quarantine and recovery limits.
 That candidate is not permission to onboard either production device.
+The current template also requires immutable original-reader provenance and its
+proof RPC. For an older #111 installation, apply the reviewed additive
+`reading-original-reader.sql` candidate while exactly one approval remains,
+after all inventory/backup/restore gates. If multiple approvals already exist
+without provenance, stop rather than guessing an original reader.
+The additive template requires a verified historical original UUID from
+pre-#111 ownership/backup evidence; a lone remaining approval is not enough.
 
 ## Future operator procedure, after both gates pass
 
