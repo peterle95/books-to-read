@@ -1207,7 +1207,7 @@ const offerUpdate = (registration, worker) => {
   updateNotice.hidden = false;
 };
 
-if ('serviceWorker' in navigator) {
+if (!window.ReadingPartnerFrame && 'serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (applyingUpdate) window.location.reload();
   });
