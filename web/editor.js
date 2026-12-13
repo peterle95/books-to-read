@@ -65,7 +65,7 @@ const editorAction = async (change, status = editorStatus) => {
     const current = readBundleFiles();
     if (!current) throw new Error('Import a bundle first.');
     const originalSessions = JSON.stringify(current.sessions);
-    const legacy = localStorage.getItem(scheduleKey);
+    const legacy = readerStorage.getItem(scheduleKey);
     // Merge legacy settings in memory; rejected edits must not migrate storage.
     if (legacy) {
       const state = scheduleState || loadSchedule(readBundleData());
@@ -93,7 +93,7 @@ const editorAction = async (change, status = editorStatus) => {
     await writeBundleFiles({ ...(legacy ? { 'plan.json': current.plan } : {}), 'books.json': current.books,
       ...(JSON.stringify(current.sessions) !== originalSessions ? { 'sessions.json': current.sessions } : {}) },
       false, undefined, changedLabels.length ? 'baseline' : null);
-    if (legacy) localStorage.removeItem(scheduleKey);
+    if (legacy) readerStorage.removeItem(scheduleKey);
     scheduleState = null;
   } catch (error) {
     editorStatus.textContent = error.message;
@@ -124,7 +124,7 @@ const groupIds = (section) => {
 };
 // Unmigrated local schedule settings still decide which books are read together.
 const displayGroups = (section) => {
-  if (localStorage.getItem(scheduleKey)) {
+  if (readerStorage.getItem(scheduleKey)) {
     try {
       const bundle = readBundleData();
       const saved = sectionsForState(bundle, loadSchedule(bundle)).find((item) => item.label === section.label);
@@ -219,7 +219,7 @@ const editorButton = (text, label, action) => {
 // Lane actions were offered for the books on screen; refuse them if storage moved on.
 const laneAction = async (label, change, focusKey) => {
   const saved = await editorAction((current) => {
-    if (localStorage.getItem(bundleKey) !== renderTokens.bundle || localStorage.getItem(scheduleKey) !== renderTokens.legacy) {
+    if (readerStorage.getItem(bundleKey) !== renderTokens.bundle || readerStorage.getItem(scheduleKey) !== renderTokens.legacy) {
       throw new Error('The plan changed. Check the list and try again.');
     }
     const section = findSection(current, label);
@@ -678,7 +678,7 @@ document.querySelector('#confirm-erase-book').addEventListener('click', removeBo
 
 window.renderEditor = () => {
   const current = readBundleFiles();
-  renderTokens = { bundle: localStorage.getItem(bundleKey), legacy: localStorage.getItem(scheduleKey) };
+  renderTokens = { bundle: readerStorage.getItem(bundleKey), legacy: readerStorage.getItem(scheduleKey) };
   document.querySelector('#books-empty').hidden = !!current;
   document.querySelector('#books-content').hidden = !current;
   if (current) renderBooks(current);

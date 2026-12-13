@@ -118,6 +118,12 @@ async function setup({ page, context, finish, existing, url = './?test-plan-hist
   });
   await cloud.connect(context);
   await page.goto(url);
+  await button(page, 'Settings').click();
+  await page.getByText('Connection and recovery', { exact: true }).click();
+  await signIn(page);
+  await expect(page.locator('#reader-library-status')).toContainText('reader@example.invalid');
+  await button(page, 'Sign out on this device').click();
+  await expect(button(page, 'Sign in')).toBeVisible();
   if (!existing) {
     await button(page, 'Plan').click();
     await draft(page, 'Archived paperback');
@@ -133,7 +139,7 @@ async function setup({ page, context, finish, existing, url = './?test-plan-hist
 async function link(page, choice) {
   await button(page, 'Session').click();
   await button(page, 'Settings').click();
-  await page.getByText('Connection and recovery', { exact: true }).click();
+  await page.locator('#sync-settings').evaluate(node => { node.open = true; });
   await signIn(page);
   page.once('dialog', dialog => dialog.accept());
   await button(page, choice).click();
