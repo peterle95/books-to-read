@@ -2,8 +2,28 @@
 
 **Not deployed. No production inventory, backup, restore, hosted Auth or device
 acceptance has been verified. This is not authorization to migrate live data.**
-The accepted independent-reader decision (ADR 0004, supplied separately during
-implementation) requires preservation first; onboarding remains gated on #112.
+The accepted decision, `docs/adr/0004-independent-readers-with-partner-viewing.md`
+(read from the original working tree as a design input), requires preservation
+first; onboarding remains gated on #112.
+
+## Accepted boundaries
+
+- Two invite-only readers use separate logins in the existing Supabase project.
+  Each independently owns and edits their library; the second starts empty.
+- Later partner viewing covers the entire reading library, including supported
+  plans, books, progress, history, notes, ratings and preferences. Credentials
+  and security tokens remain account-private.
+- Partner mode is online-only and view-only: no editing, exports, backup
+  downloads or copying into the viewer's library. It cannot prevent manual
+  copying of visible information. This migration grants no partner access.
+- Each reader's own library remains offline-capable. Account switching requires
+  internet; local data, pending edits, recovery records and deletion markers
+  must stay associated with their original reader before #112 enables it.
+- Public registration, subscriptions, household administration, per-item privacy
+  controls and a shared editable library are outside scope.
+
+Ownership rolls out before the second independent account, then partner viewing.
+The ADR does not authorize application changes or a live migration by itself.
 
 ## What changes
 
@@ -115,6 +135,8 @@ Use the scratch PGlite 0.3.15 setup in [pwa-plan-history-test.md](pwa-plan-histo
 no project URL or credentials are used:
 
 ```powershell
+npm.cmd ci
+npx.cmd playwright install chromium
 node supabase/test-plan-history.cjs
 node supabase/test-retained-sessions.cjs
 node supabase/test-reader-ownership.cjs
@@ -131,3 +153,9 @@ preservation, reader-colliding IDs, forged retained ownership, scoped guards,
 archive retries, and private helper/role access. Concurrency under hosted load,
 live preservation, real Auth, device/offline acceptance and backup recovery
 remain manual gates; local passes do not satisfy them.
+
+Migrated pending-offer checks exercise activation, keeping current while
+archiving the offer, and keeping a separate recovery copy. Each branch checks
+current/saved snapshots, receipts, retained tombstones, stale decisions, late
+exact/opposite retries after another edit, and an unchanged second-reader
+library with colliding plan/session/offer IDs.

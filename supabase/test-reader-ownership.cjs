@@ -180,5 +180,73 @@ async function verifyEmpty() {
     assert.equal((await db.query('select public.read_plan() as plan')).rows[0].plan.revision, revision);
   } finally { await db.close(); }
 }
-verify().then(verifyEmpty).then(() => console.log('Reader ownership: preservation, RPC authorization and cross-reader isolation passed.'))
+async function verifyOfferResolution(useCandidate, recovery) {
+  const db = new PGlite();
+  const rpc = async (name, args = []) => (await db.query(
+    `select public.${name}(${args.map((_, i) => `$${i + 1}`).join(',')}) as result`, args
+  )).rows[0].result;
+  const signIn = uid => db.exec(`reset role; set role authenticated; set request.jwt.claim.sub = '${uid}'`);
+  const library = async () => {
+    const state = {};
+    for (const [name, args] of [['read_plan', []], ['list_saved_reading_plans', []],
+      ['read_saved_reading_plan', [first]], ['read_saved_reading_plan', [second]],
+      ['read_retained_reading_sessions', []], ['read_offline_reading_plan', [offer]]]) {
+      state[`${name}:${args}`] = await rpc(name, args);
+    }
+    return state;
+  };
+  try {
+    await initialize(db);
+    await signIn(owner);
+    const original = snapshot(first);
+    let expected = await rpc('save_reading_plan', [null, original]);
+    if (recovery) expected = await rpc('start_reading_plan', [expected, snapshot(second)]);
+    const candidate = snapshot(recovery ? first : second, true);
+    assert.ok(await rpc('offer_offline_reading_plan', [offer, candidate, recovery]));
+    await db.exec('reset role');
+    await db.exec(sql('reading-reader-ownership.sql'));
+    await db.exec(`insert into reading_sync.owner values (true, '${other}')`);
+    // Colliding plan, session and offer IDs must not share a decision or tombstone.
+    await signIn(other);
+    let peerRevision = await rpc('save_reading_plan', [null, snapshot(first, true)]);
+    if (recovery) peerRevision = await rpc('start_reading_plan', [peerRevision, snapshot(second, true)]);
+    assert.ok(await rpc('offer_offline_reading_plan', [offer, snapshot(recovery ? first : second), recovery]));
+    const peerBefore = await library();
+    await signIn(owner);
+    const before = await rpc('read_plan');
+    assert.equal(await rpc('resolve_offline_reading_plan', [offer, peerRevision, useCandidate]), null);
+    if (recovery) assert.equal(await rpc('resolve_offline_reading_plan', [offer, expected, true]), null);
+    const result = await rpc('resolve_offline_reading_plan', [offer, expected, useCandidate]);
+    assert.ok(result, 'successful migrated resolution returns a receipt');
+    if (useCandidate) assert.notEqual(result, expected, 'activation advances the revision');
+    else assert.equal(result, expected, 'keeping current does not advance the revision');
+    const current = await rpc('read_plan');
+    assert.deepEqual(current, useCandidate ? { revision: result, snapshot: candidate } : before);
+    assert.deepEqual(await rpc('read_saved_reading_plan', [first]), recovery || useCandidate ? original : null);
+    assert.deepEqual(await rpc('read_saved_reading_plan', [second]), !recovery && !useCandidate ? candidate : null);
+    const history = await rpc('list_saved_reading_plans');
+    assert.equal(history.length, recovery ? 2 : 1);
+    if (recovery) assert.equal(history.filter(entry => entry.id === offer && entry.recovery === true).length, 1);
+    const receipt = await rpc('read_offline_reading_plan', [offer]);
+    assert.equal(receipt.use_candidate, useCandidate);
+    assert.equal(receipt.resolved_revision, result);
+    assert.deepEqual(receipt.snapshot, candidate);
+    assert.equal(await rpc('read_offline_reading_plan', [null]), null);
+    assert.equal((await rpc('read_retained_reading_sessions'))[0].deleted, !recovery,
+      'published/archive deletion is retained, but a recovery copy does not apply its deletion');
+    const advanced = await rpc('save_reading_plan', [result, current.snapshot]);
+    assert.ok(advanced && advanced !== result);
+    const afterEdit = await library();
+    assert.equal(await rpc('resolve_offline_reading_plan', [offer, expected, useCandidate]), result);
+    assert.equal(await rpc('resolve_offline_reading_plan', [offer, expected, !useCandidate]), null);
+    assert.deepEqual(await library(), afterEdit, 'late exact/opposite retries leave all library state unchanged');
+    await signIn(other);
+    assert.deepEqual(await library(), peerBefore, 'resolution and retries do not touch the other reader');
+    console.log(`Migrated offline resolution: activate=${useCandidate}, recovery=${recovery} passed.`);
+  } finally { await db.close(); }
+}
+verify().then(verifyEmpty).then(() => verifyOfferResolution(true, false))
+  .then(() => verifyOfferResolution(false, false))
+  .then(() => verifyOfferResolution(false, true))
+  .then(() => console.log('Reader ownership: preservation, RPC authorization and cross-reader isolation passed.'))
   .catch(error => { console.error(error); process.exitCode = 1; });
