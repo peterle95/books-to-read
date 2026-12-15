@@ -2,8 +2,12 @@ name: OpenWiki Update
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "0 8 * * *"
+  # Daily schedule paused: the openai-chatgpt provider authenticates through a
+  # browser login with no unattended equivalent, and no CI credentials are
+  # wired up, so scheduled runs fail. Re-enable once an API-key provider is
+  # configured as a repo secret:
+  # schedule:
+  #   - cron: "0 8 * * *"
 
 permissions:
   contents: write
