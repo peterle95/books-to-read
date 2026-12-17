@@ -75,7 +75,7 @@
         const name = node.getAttribute('src')?.split('/').at(-1);
         if (name === 'reader-storage.js') node.setAttribute('src', './partner-frame.js');
         else if (!['schedule.js', 'projection.js', 'quarter.js', 'bundle-validator.js', 'history.js',
-          'schedule-revisions.js', 'android-controls.js', 'android-calendar.js', 'app.js', 'editor.js', 'charts.js'].includes(name)) node.remove();
+          'schedule-revisions.js', 'plan-history-board.js', 'android-controls.js', 'android-calendar.js', 'app.js', 'editor.js', 'charts.js'].includes(name)) node.remove();
       });
       doc.querySelectorAll('link[rel="manifest"], link[rel="preload"]').forEach(node => node.remove());
       const base = doc.createElement('base'); base.href = new URL('./', location.href).href;

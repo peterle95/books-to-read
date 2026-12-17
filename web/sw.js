@@ -1,7 +1,7 @@
 const CACHE = 'reading-plan-__VERSION__-sync-v1';
 const ASSETS = ['./', './index.html', './style.css', './android-native.css', './android-calendar.css', './assets/android/Roboto-Regular.woff2', './assets/android/ic-menu-manage-api35-xxhdpi.png', './assets/android/LICENSE-Apache-2.0.txt', './assets/android/THIRD-PARTY-NOTICES.md', './schedule.js', './projection.js', './quarter.js', './bundle-validator.js', './bundle-export.js', './history.js', './android-controls.js', './android-calendar.js', './app.js', './editor.js', './csv.js', './charts.js', './manifest.webmanifest', './icon-v2-192.png', './icon-v2-512.png', './icon-v2-maskable-512.png'];
 
-ASSETS.push('./reader-storage.js', './schedule-revisions.js', './sync-service.js', './sync-merge.js', './legacy-recovery.js', './sync.js');
+ASSETS.push('./reader-storage.js', './schedule-revisions.js', './plan-history-board.js', './sync-service.js', './sync-merge.js', './legacy-recovery.js', './sync.js');
 ASSETS.push('./partner-view.js', './partner-frame.js', './partner-view.css');
 ASSETS.push('./password-setup.js', './startup.js');
 self.addEventListener('install', (event) => {

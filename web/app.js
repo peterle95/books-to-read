@@ -30,6 +30,7 @@ function showPlanSection(name) {
   for (const button of planSections) button.setAttribute('aria-pressed', String(button.dataset.planSection === name));
   for (const panel of planPanels) panel.hidden = panel.dataset.planPanel !== name;
   scheduleStatus.hidden = name === 'history';
+  window.dispatchEvent(new CustomEvent('reading-plan-section', { detail: name }));
 }
 planSections.forEach((button) => button.addEventListener('click', () => showPlanSection(button.dataset.planSection)));
 
@@ -767,18 +768,12 @@ const digest = async (bytes) => Array.from(
   (byte) => byte.toString(16).padStart(2, '0'),
 ).join('');
 
-const currentScheduleRevisions = document.querySelector('#current-schedule-revisions');
 function renderCurrentScheduleRevisions(hasPlan) {
-  const revisions = window.ReadingScheduleRevisions;
-  currentScheduleRevisions.hidden = !hasPlan;
-  const list = currentScheduleRevisions.lastElementChild;
-  if (!hasPlan) list.replaceChildren();
-  else if (currentScheduleRevisions.open) {
-    const { plan, books } = readBundleFiles();
-    revisions.display(list, revisions.entries(plan, books));
-  }
+  const board = window.ReadingPlanHistoryBoard;
+  if (!board) return;
+  const current = hasPlan ? readBundleFiles() : null;
+  board.update({ current: current ? board.sourceFromBundle(current) : null });
 }
-currentScheduleRevisions.addEventListener('toggle', () => renderCurrentScheduleRevisions(!!readBundleFiles()));
 
 // Rewrite the changed files, keep the rest byte for byte, and re-checksum the bundle.
 let bundleWritePending = false;

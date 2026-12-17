@@ -172,10 +172,13 @@
     const initialDays = scheduledStart < start ? availableDayCount(iso(scheduledStart), iso(start - 1), state.restDays) : 0;
     let plannedDays = initialDays;
     const completed = Math.min(progress.total, Math.max(0, forecast.completed));
-    const liveRemaining = Math.max(0, progress.total - completed);
-    const targetFrom = completed > 0 && day > scheduledStart ? day : scheduledStart;
+    // Freeze the target at the start of today: reading logged today moves Actual only.
+    const todayRead = dailyRead.get(day) || 0;
+    const completedBefore = Math.min(progress.total, Math.max(0, completed - todayRead));
+    const targetRemaining = Math.max(0, progress.total - completedBefore);
+    const targetFrom = completedBefore > 0 && day > scheduledStart ? day : scheduledStart;
     const targetDays = availableDayCount(iso(Math.max(day, scheduledStart)), iso(deadline), state.restDays);
-    const targetPace = targetDays ? liveRemaining / targetDays : 0;
+    const targetPace = targetDays ? targetRemaining / targetDays : 0;
     let targetSeen = targetFrom < day ? availableDayCount(iso(targetFrom), iso(day - 1), state.restDays) : 0;
     const data = [];
     let daysRemaining = availableDayCount(iso(Math.max(start, scheduledStart)), iso(Math.max(start, deadline)), state.restDays);
@@ -188,9 +191,9 @@
       let target = -1;
       if (date >= day && date >= targetFrom) {
         if (date <= deadline && isReading) targetSeen += 1;
-        if (liveRemaining <= 0 || date > deadline) target = progress.total;
-        else if (targetPace > 0) target = Math.min(progress.total, completed + Math.ceil(targetPace * targetSeen - 1e-9));
-        else target = completed;
+        if (targetRemaining <= 0 || date > deadline) target = progress.total;
+        else if (targetPace > 0) target = Math.min(progress.total, completedBefore + Math.ceil(targetPace * targetSeen - 1e-9));
+        else target = completedBefore;
       }
       data.push({ date, planned: date > deadline ? progress.total : Math.min(progress.total, Math.ceil((baseline?.dailyTarget || 0) * plannedDays - 1e-9)),
         target, actual, required,

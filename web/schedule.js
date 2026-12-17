@@ -373,8 +373,9 @@
     };
   };
 
-  // Session targets use the live required pace, not the saved baseline daily target.
-  const sessionTarget = (planFile, booksFile, sectionLabel, bookId, dateIso, todayIso = window.ReadingSchedule.today()) => {
+  // Session targets freeze at the start of each day: reading logged today does not move them.
+  // They use the live required pace, not the saved baseline daily target.
+  const sessionTarget = (planFile, booksFile, sectionLabel, bookId, dateIso, todayIso = window.ReadingSchedule.today(), sessions = []) => {
     const sections = sectionsFromBooksFile(booksFile);
     const section = sections.find((item) => item.label === sectionLabel.trim());
     const book = section?.books.find((item) => item.id === bookId);
@@ -388,11 +389,31 @@
     if (!baseline) throw new Error('No target available.');
     const start = parse(baseline.startDate), deadline = parse(baseline.deadline);
     const dailyPace = paceForWindow(book, start, deadline, today, rest);
+    const amountKey = section.audio ? 'time_listened_seconds' : 'pages_read';
+    const todayRead = (sessions || []).reduce((sum, session) => {
+      if (!session || session.deleted) return sum;
+      let sessionDay;
+      try { sessionDay = parse(String(session.date)); } catch { return sum; }
+      if (sessionDay !== today) return sum;
+      const amount = Number(session[amountKey]);
+      return sum + (Number.isFinite(amount) ? Math.max(0, amount) : 0);
+    }, 0);
+    const completedBefore = Math.min(book.total, Math.max(0, book.completed - todayRead));
+    const remainingBefore = book.total - completedBefore;
+    const frozenPace = remainingBefore > 0
+      ? paceForWindow({ ...book, remaining: remainingBefore }, start, deadline, today, rest) : 0;
     let target = book.completed;
-    if (!book.remaining || date > deadline) target = book.total;
-    else if (date >= start && dailyPace > 0) {
-      const from = book.completed && today > start ? today : start;
-      if (date >= from) target = Math.min(book.total, book.completed + Math.ceil(dailyPace * countDays(from, date, rest) - 1e-9));
+    if (date > deadline || (!book.remaining && date < today)) target = book.total;
+    else if (date < today) {
+      // Past dates keep the previous rule, based on current progress.
+      if (date >= start && dailyPace > 0) {
+        const from = book.completed && today > start ? today : start;
+        if (date >= from) target = Math.min(book.total, book.completed + Math.ceil(dailyPace * countDays(from, date, rest) - 1e-9));
+      }
+    } else if (remainingBefore <= 0) target = book.total;
+    else if (date >= start && frozenPace > 0) {
+      const from = completedBefore && today > start ? today : start;
+      if (date >= from) target = Math.min(book.total, completedBefore + Math.ceil(frozenPace * countDays(from, date, rest) - 1e-9));
     }
     const raw = booksFile.sections.find((item) => item.label.trim() === section.label).books.find((item) => item.id === bookId);
     const first = Number(section.audio ? raw.start_time_seconds ?? 0 : raw.start_page ?? 1);

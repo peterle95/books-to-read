@@ -52,11 +52,9 @@ test('backfill: adopting a pre-history plan writes nothing and invents no past p
   expect(cloud.published.snapshot).toEqual(existing);
   const history = page.locator('#saved-plans');
   await button(page, 'Historical data').click();
-  await page.getByText('Past reading plans', { exact: true }).press('Enter');
-  await expect(history.getByRole('status')).toHaveText('No past reading plans.');
+  await expect(history.locator('#saved-plans-status')).toHaveText('No past reading plans.');
   const revisions = page.locator('#current-schedule-revisions');
-  await revisions.getByText('Current plan schedule revisions').press('Enter');
-  await expect(revisions.locator('summary').filter({ hasText: 'Surviving baseline (date unknown)' })).toBeVisible();
+  await expect(revisions.locator('.b-step').filter({ hasText: 'Surviving baseline (date unknown)' })).toBeVisible();
 });
 
 test('schedule revisions are published, appended and survive reload', async ({ page, context }) => {
@@ -79,8 +77,7 @@ test('schedule revisions are published, appended and survive reload', async ({ p
   await button(page, 'Plan').click();
   const revisions = page.locator('#current-schedule-revisions');
   await button(page, 'Historical data').click();
-  await revisions.getByText('Current plan schedule revisions').press('Enter');
-  await expect(revisions.locator('details')).toHaveCount(2);
+  await expect(revisions.locator('.b-step')).toHaveCount(2);
 });
 
 test('offline rollover on two devices goes to conflict review and keeps both plans', async ({ page, context, browser, baseURL }) => {

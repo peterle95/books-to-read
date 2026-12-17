@@ -719,7 +719,8 @@ const updateSessionTarget = () => {
   sessionMetrics.dataset.completed = String(!!book && sessionDate.value === window.ReadingSchedule.today() && book.target_completed_date === sessionDate.value);
   if (!book || !window.AndroidControls.sync(sessionDate) || !sessionDate.value) return;
   try {
-    const target = window.ReadingSchedule.sessionTarget(current.plan, current.books, section.label, book.id, sessionDate.value);
+    const sessions = current.sessions.sessions[book.id] || [];
+    const target = window.ReadingSchedule.sessionTarget(current.plan, current.books, section.label, book.id, sessionDate.value, undefined, sessions);
     targetValue.textContent = target.value;
     paceValue.textContent = target.dailyPace;
   } catch { /* An invalid or unavailable date has no target. */ }
@@ -788,7 +789,7 @@ const saveReadingSession = (current, bookId, dateValue, positionValue, sessionId
   const position = window.parseReadingUnits(positionValue, audio);
   const today = window.ReadingSchedule.today();
   const before = !existing && date === today
-    ? window.ReadingSchedule.sessionTarget(current.plan, current.books, section.label, book.id, date, today) : null;
+    ? window.ReadingSchedule.sessionTarget(current.plan, current.books, section.label, book.id, date, today, sessions) : null;
   const completedBefore = before && before.units > before.completed &&
     (audio ? end - position - Number(book.start_time_seconds ?? 0) : position - Number(book.start_page ?? 1) + 1) >= before.units;
   const session = existing || { id: crypto.randomUUID() };
@@ -798,7 +799,7 @@ const saveReadingSession = (current, bookId, dateValue, positionValue, sessionId
   if (!existing) sessions.push(session);
   window.recalculateReadingHistory(book, sessions, section.label);
   if (completedBefore) book.target_completed_date = today;
-  if (existing) window.clearReadingTargetCompletion(current.plan, current.books, section.label, book, today);
+  if (existing) window.clearReadingTargetCompletion(current.plan, current.books, section.label, book, today, sessions);
 };
 sessionForm.addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -843,7 +844,7 @@ document.querySelector('#session-entry-form').addEventListener('submit', async (
     const { section, book, sessions, existing } = resolveSession(current, bookId, sessionId);
     existing.deleted = true;
     window.recalculateReadingHistory(book, sessions, section.label);
-    window.clearReadingTargetCompletion(current.plan, current.books, section.label, book);
+    window.clearReadingTargetCompletion(current.plan, current.books, section.label, book, window.ReadingSchedule.today(), sessions);
   }, document.querySelector('#session-entry-status'));
   if (saved) entryDialog.close();
 });
