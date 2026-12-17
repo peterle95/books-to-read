@@ -17,7 +17,7 @@
     expandedPlot = null;
     cancelAnimationFrame(chartFrame);
   };
-  let showProjection = true;
+  let showProjection = true, showHistory = false;
   const text = (tag, value) => { const element = document.createElement(tag); element.textContent = value; return element; };
   // Same disclosure and drill-in behavior as FermentStation's BatchMenu.
   const menu = document.querySelector('#chart-menu');
@@ -29,6 +29,8 @@
   const menuBack = document.querySelector('#chart-menu-back');
   const bookControl = document.querySelector('#chart-book-control');
   const projectionToggle = document.querySelector('#chart-projection-toggle');
+  const planToggle = document.querySelector('#chart-plan-toggle');
+  const legendPlan = document.querySelector('.chart-legend-plan');
   const forecastContent = document.querySelector('#chart-forecast');
   const scheduleContent = document.querySelector('#chart-schedule');
   const chartHeight = () => Math.max(360, Math.floor(document.querySelector('.tab-bar').getBoundingClientRect().top
@@ -94,6 +96,7 @@
     else { window.closeChartMenu(); menuToggle.focus({ preventScroll: true }); }
   });
   projectionToggle.addEventListener('change', () => { showProjection = projectionToggle.checked; window.renderCharts(); });
+  planToggle.addEventListener('change', () => { showHistory = planToggle.checked; window.renderCharts(); });
   let chartCount = 0;
   // Cap the daily strip near real reading so the no-progress spike cannot squash it.
   const dailyAxis = (data, day, audio, full = false) => {
@@ -168,6 +171,12 @@
     for (const session of ordered) dailyRead.set(parseDate(session.date), (dailyRead.get(parseDate(session.date)) || 0) + Number(audio ? session.time_listened_seconds : session.pages_read));
     const initialDays = scheduledStart < start ? availableDayCount(iso(scheduledStart), iso(start - 1), state.restDays) : 0;
     let plannedDays = initialDays;
+    const completed = Math.min(progress.total, Math.max(0, forecast.completed));
+    const liveRemaining = Math.max(0, progress.total - completed);
+    const targetFrom = completed > 0 && day > scheduledStart ? day : scheduledStart;
+    const targetDays = availableDayCount(iso(Math.max(day, scheduledStart)), iso(deadline), state.restDays);
+    const targetPace = targetDays ? liveRemaining / targetDays : 0;
+    let targetSeen = targetFrom < day ? availableDayCount(iso(targetFrom), iso(day - 1), state.restDays) : 0;
     const data = [];
     let daysRemaining = availableDayCount(iso(Math.max(start, scheduledStart)), iso(Math.max(start, deadline)), state.restDays);
     for (let date = start; date <= end; date += 1) {
@@ -176,8 +185,15 @@
       const actual = date < day ? actualOn(date) : forecast.completed;
       const required = date > deadline ? -1 : date < day ? dailyRead.get(date) || 0
         : date >= scheduledStart && isReading && daysRemaining ? Math.ceil((progress.total - actual) / daysRemaining - 1e-9) : 0;
+      let target = -1;
+      if (date >= day && date >= targetFrom) {
+        if (date <= deadline && isReading) targetSeen += 1;
+        if (liveRemaining <= 0 || date > deadline) target = progress.total;
+        else if (targetPace > 0) target = Math.min(progress.total, completed + Math.ceil(targetPace * targetSeen - 1e-9));
+        else target = completed;
+      }
       data.push({ date, planned: date > deadline ? progress.total : Math.min(progress.total, Math.ceil((baseline?.dailyTarget || 0) * plannedDays - 1e-9)),
-        actual, required,
+        target, actual, required,
         projection: date >= day ? forecast.atDay(date) : -1,
         lower: date >= day && forecast.rangeAvailable ? forecast.atDay(date, 0) : -1,
         upper: date >= day && forecast.rangeAvailable ? forecast.atDay(date, 2) : -1 });
@@ -193,7 +209,7 @@
     svg.style.cssText = `display:block;width:100%;min-width:0;height:${height}px;`;
     figure.append(svg);
     chartContainer.append(figure);
-    svg.append(svgElement('desc', {}, `${audio ? 'Time (top); time/day (bottom strip)' : 'Pages (top); pages/day (bottom strip)'}. Daily strip: actual daily reading before today; required pace from today, assuming no further progress, through the deadline. Tap a day to read its planned, read and daily amounts.${showProjection ? ` ${forecast.projectionLabel}. ${forecast.rangeLabel}.` : ''}`));
+    svg.append(svgElement('desc', {}, `${audio ? 'Time (top); time/day (bottom strip)' : 'Pages (top); pages/day (bottom strip)'}. Daily strip: actual daily reading before today; required pace from today, assuming no further progress, through the deadline. Tap a day to read its target, read and daily amounts.${showHistory ? ' Original plan line shown.' : ''}${showProjection ? ` ${forecast.projectionLabel}. ${forecast.rangeLabel}.` : ''}`));
     forecastContent.replaceChildren(text('p', forecast.projectionLabel), text('p', forecast.rangeLabel),
       text('p', `${label}: observed pace ${formatUnits(forecast.pace)} ${audio ? 'seconds' : 'pages'}/reading day. ${forecast.limitation}`),
       text('p', forecast.formula));
@@ -262,8 +278,15 @@
       const clip = svgElement('clipPath', { id: clipId });
       clip.append(svgElement('rect', { x: left, y: stripTop - 1, width: right - left, height: stripHeight + 1 }));
       plot.append(clip);
-      for (const [key, color, scale] of [['planned', '#6f4e37'], ['actual', '#3d6b4f'], ['required', '#b56b3c', yDaily], ...(showProjection ? [['projection', '#7c3aed']] : [])]) {
-        plot.append(svgElement('polyline', { points: points(key, data, scale), fill: 'none', stroke: color, 'stroke-width': key === 'planned' ? 3 : 2,
+      const series = [
+        ...(showHistory ? [['planned', '#6f4e37']] : []),
+        ['target', '#2a6f97'],
+        ['actual', '#3d6b4f'],
+        ['required', '#b56b3c', yDaily],
+        ...(showProjection ? [['projection', '#7c3aed']] : []),
+      ];
+      for (const [key, color, scale] of series) {
+        plot.append(svgElement('polyline', { points: points(key, data, scale), fill: 'none', stroke: color, 'stroke-width': key === 'target' ? 3 : 2,
           ...(key === 'projection' ? { 'stroke-dasharray': '4 4' } : key === 'required' ? { 'stroke-dasharray': '7 5', 'clip-path': `url(#${clipId})` } : {}) }));
       }
       for (const [panelTop, panelBottom] of [[top, mainBottom], [stripTop, bottom]]) {
@@ -295,7 +318,9 @@
         const px = x(chosen.date);
         for (const [panelTop, panelBottom] of [[top, mainBottom], [stripTop, bottom]]) plot.append(svgElement('line', {
           x1: px, x2: px, y1: panelTop, y2: panelBottom, stroke: '#3a241a', 'stroke-width': 1, 'stroke-dasharray': '2 3', opacity: .5 }));
-        for (const [key, color, scale, panelTop, panelBottom] of [['planned', '#6f4e37', y, top, mainBottom],
+        for (const [key, color, scale, panelTop, panelBottom] of [
+          ...(showHistory ? [['planned', '#6f4e37', y, top, mainBottom]] : []),
+          ['target', '#2a6f97', y, top, mainBottom],
           ['actual', '#3d6b4f', y, top, mainBottom], ...(showProjection ? [['projection', '#7c3aed', y, top, mainBottom]] : []),
           ['required', '#b56b3c', yDaily, stripTop, bottom]]) {
           const cy = scale(chosen[key]);
@@ -305,11 +330,14 @@
         const cardX = left + 8, cardTop = (expandedPlot === 'daily' ? stripTop : top) + 8;
         const cardWidth = Math.min(236, Math.max(160, right - left - 20));
         const amount = (value) => formatValue(Math.round(value));
-        const totals = [`Plan ${amount(chosen.planned)}`];
+        const totals = [];
+        if (chosen.target >= 0) totals.push(`Target ${amount(chosen.target)}`);
         if (chosen.date <= day) totals.push(`Read ${amount(chosen.actual)}`);
         else if (showProjection && chosen.projection >= 0) totals.push(`Projected ${amount(chosen.projection)}`);
-        const lines = [dateLabel(iso(chosen.date)), totals.join(' · '), ...(chosen.required < 0 ? [] : [chosen.date < day
-          ? `${audio ? 'Time' : 'Pages'}/day ${amount(chosen.required)}` : `Need ${amount(chosen.required)}/day`])];
+        const lines = [dateLabel(iso(chosen.date)), ...(totals.length ? [totals.join(' · ')] : []),
+          ...(showHistory && chosen.planned >= 0 ? [`Plan ${amount(chosen.planned)}`] : []),
+          ...(chosen.required < 0 ? [] : [chosen.date < day
+            ? `${audio ? 'Time' : 'Pages'}/day ${amount(chosen.required)}` : `Need ${amount(chosen.required)}/day`])];
         const card = svgElement('g', { class: 'chart-day-readout' });
         card.append(svgElement('rect', { x: cardX, y: cardTop, width: cardWidth, height: 14 + lines.length * 14, rx: 9,
           fill: '#fff8f0', 'fill-opacity': .96, stroke: '#d6baa1' }));
@@ -419,6 +447,7 @@
       scheduleContent.textContent = '';
     }
     document.querySelector('#chart-projection-summary').textContent = showProjection ? 'On' : 'Off';
+    legendPlan.hidden = !showHistory;
     if (dialog.open || wideMetrics.matches) renderMetrics();
   };
   all.addEventListener('click', () => {

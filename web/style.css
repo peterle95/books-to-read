@@ -139,9 +139,10 @@ body:has(#screen-charts:not([hidden])) main { padding-top: 0; }
 #chart-menu-back { border: 0; border-radius: 999px; padding: 0 12px; min-height: 44px; white-space: nowrap; color: #000; }
 #chart-menu [data-chart-panel] { overflow-wrap: anywhere; }
 .chart-legend { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 16px; font-size: .75rem; }
-.chart-legend span:first-child { color: #6f4e37; }
+.chart-legend span:first-child { color: #2a6f97; }
 .chart-legend span:nth-child(2) { color: #3d6b4f; }
-.chart-legend span:last-child { color: #b56b3c; }
+.chart-legend span:nth-child(3) { color: #b56b3c; }
+.chart-legend .chart-legend-plan { color: #6f4e37; }
 #chart-forecast { color: #7c3aed; font-size: .875rem; margin-top: 12px; }
 #chart-schedule { font-size: .75rem; color: #59616b; }
 @media (prefers-reduced-motion: reduce) {
