@@ -41,7 +41,8 @@
             <div class="chart-menu-tool-head"><button id="chart-menu-back" type="button" aria-label="Back to chart menu">← Menu</button><h3 id="chart-menu-title"></h3></div>
             <div data-chart-panel="projection" hidden>
               <label class="chart-projection-toggle"><input id="chart-projection-toggle" type="checkbox" checked> Show projection and estimated finish range</label>
-              <div class="chart-legend"><span>Plan</span><span>Actual</span><span>Read / required</span></div>
+              <label class="chart-projection-toggle"><input id="chart-plan-toggle" type="checkbox"> Show original plan line</label>
+              <div class="chart-legend"><span>Target</span><span>Actual</span><span>Read / required</span><span class="chart-legend-plan" hidden>Original plan</span></div>
               <div id="chart-forecast"></div>
               <p id="chart-schedule"></p>
             </div>

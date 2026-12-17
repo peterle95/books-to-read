@@ -243,7 +243,8 @@ test('expanded charts add gridlines, dates and a tap-a-day readout, then restore
   await page.mouse.click(box.x + box.width * .62, box.y + box.height * .4);
   const readout = svg.locator('.chart-day-readout');
   await expect(readout).toBeVisible();
-  await expect(readout).toContainText('Plan');
+  await expect(readout).toContainText('Target');
+  await expect(readout).not.toContainText('Plan');
   await expect(svg.locator('circle')).not.toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('day-readout.png') });
   await page.mouse.click(box.x + box.width * .62, box.y + box.height * .4);
@@ -310,13 +311,14 @@ test('settled screenshot fixture carries Actual through plot end with native pag
       await expect(svg.locator('.chart-daily-tick')).toHaveText(['0', '5', '10']);
       await expect(svg.locator('.chart-daily-peak')).toHaveCount(0);
       const points = await svg.evaluate((element) => {
-        const series = [...element.querySelectorAll('polyline')].map((line) => [...line.points].map(({ x, y }) => ({ x, y })));
+        const of = (color) => [...element.querySelector(`polyline[stroke="${color}"]`).points].map(({ x, y }) => ({ x, y }));
         const today = element.querySelector('line[stroke="#9f3a2b"]');
-        return { plan: series[0], actual: series[1], todayX: Number(today.getAttribute('x1')),
+        return { target: of('#2a6f97'), actual: of('#3d6b4f'), todayX: Number(today.getAttribute('x1')),
           top: Number(today.getAttribute('y1')), bottom: Number(today.getAttribute('y2')) };
       });
-      expect(points.actual.length).toBe(points.plan.length);
-      expect(points.actual.at(-1).x).toBe(points.plan.at(-1).x);
+      expect(points.target.at(-1).x).toBeCloseTo(points.actual.at(-1).x, 0);
+      expect(points.target[0].x).toBeCloseTo(points.todayX, 0);
+      expect(points.actual.length).toBeGreaterThan(points.target.length);
       const future = points.actual.filter(({ x }) => x >= points.todayX);
       expect(future.length).toBeGreaterThan(1);
       for (const { y } of future) expect(y).toBe(Math.fround(points.bottom - .3 * (points.bottom - points.top)));
@@ -324,11 +326,36 @@ test('settled screenshot fixture carries Actual through plot end with native pag
   }
   await openChartPanel(page, 'book');
   await page.locator('#chart-book-control').getByRole('button', { name: /seconds history/ }).click();
-  const ends = await svg.locator('polyline').evaluateAll((lines) => lines.slice(0, 2).map((line) => ({
-    x: line.points.getItem(line.points.numberOfItems - 1).x, count: line.points.numberOfItems,
-  })));
-  expect(ends[1]).toEqual(ends[0]);
+  const ends = await svg.locator('polyline').evaluateAll((lines) => Object.fromEntries(lines.map((line) => [
+    line.getAttribute('stroke'), { x: line.points.getItem(line.points.numberOfItems - 1).x, count: line.points.numberOfItems },
+  ])));
+  expect(ends['#3d6b4f'].x).toBeCloseTo(ends['#2a6f97'].x, 0);
   expect(await storage()).toEqual(original);
+});
+
+test('target line is the default and the original plan line switches on from Projection and legend', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-11-06T12:00:00'));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await importFixture(page, screenshotFixture());
+  await page.getByRole('button', { name: 'Charts', exact: true }).click();
+  const svg = page.locator('#charts svg');
+  const strokes = () => svg.locator('polyline').evaluateAll((lines) => lines.map((line) => line.getAttribute('stroke')));
+  await expect.poll(strokes).toEqual(['#2a6f97', '#3d6b4f', '#b56b3c', '#7c3aed']);
+  await openChartPanel(page, 'projection');
+  const planToggle = page.getByRole('checkbox', { name: 'Show original plan line' });
+  await expect(planToggle).not.toBeChecked();
+  await expect(page.locator('.chart-legend-plan')).toBeHidden();
+  await planToggle.check();
+  await expect.poll(strokes).toEqual(['#6f4e37', '#2a6f97', '#3d6b4f', '#b56b3c', '#7c3aed']);
+  await expect(page.locator('.chart-legend-plan')).toBeVisible();
+  await page.locator('.app-header').click({ position: { x: 2, y: 2 } });
+  await expect(page.locator('#chart-menu')).toBeHidden();
+  const box = await svg.boundingBox();
+  await page.mouse.click(box.x + box.width * .6, box.y + box.height * .4);
+  const readout = svg.locator('.chart-day-readout');
+  await expect(readout).toContainText('Target');
+  await expect(readout).toContainText('Plan');
+  await expect(readout).not.toContainText('Read');
 });
 
 test('Metrics tabs show every format without rewriting imported false options', async ({ page }) => {

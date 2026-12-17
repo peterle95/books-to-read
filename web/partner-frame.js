@@ -59,7 +59,7 @@ const readerStorage = (() => {
   document.head.append(style);
   function readOnlyFields() {
     document.querySelectorAll('input, textarea, select').forEach(node => {
-      if (!['entries-book', 'session-book', 'chart-projection-toggle'].includes(node.id)) node.disabled = true;
+      if (!['entries-book', 'session-book', 'chart-projection-toggle', 'chart-plan-toggle'].includes(node.id)) node.disabled = true;
     });
     const quarter = document.getElementById('quarter-shortcut');
     if (quarter) {
