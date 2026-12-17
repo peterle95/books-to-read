@@ -358,6 +358,41 @@ test('target line is the default and the original plan line switches on from Pro
   await expect(readout).not.toContainText('Read');
 });
 
+test('target line and Session target stay fixed while reading today', async ({ page }) => {
+  const today = date(0);
+  await page.clock.setFixedTime(new Date(`${today}T12:00:00`));
+  const baseline_schedule = { start_date: date(-10), deadline: date(40), daily_target: 2 };
+  await importFixture(page, {
+    'plan.json': { schema_version: 2, start_date: date(-10), end_date: date(40), end_label: 'Quarter end',
+      stats_options: { book_counts: false, page_share: false, average_pages: false, reading_period: false, pace_driver: false } },
+    'books.json': { schema_version: 2, sections: [
+      { label: 'Physical books', simultaneous_groups: [], books: [{ id: 'paper', number: 1, title: 'Paper', start_page: 1, end_page: 100,
+        current_page: 30, baseline_schedule }] },
+      { label: 'Digital books', simultaneous_groups: [], books: [] },
+      { label: 'Audiobooks', simultaneous_groups: [], books: [] },
+    ] },
+    'sessions.json': { schema_version: 2, sessions: {
+      paper: [{ id: 'yesterday', date: date(-1), current_page: 30, pages_read: 30 }],
+    } },
+  });
+  await page.getByRole('button', { name: 'Charts', exact: true }).click();
+  const svg = page.locator('#charts svg');
+  const targetStart = () => svg.locator('polyline[stroke="#2a6f97"]').evaluate((line) => {
+    const point = line.points[0];
+    return { x: point.x, y: point.y };
+  });
+  const before = await targetStart();
+  await page.getByRole('button', { name: 'Session', exact: true }).click();
+  await page.getByRole('button', { name: 'Choose book Paper' }).click();
+  await expect(page.locator('#session-form')).toContainText(/Target page\s*32/);
+  await page.locator('#session-position').fill('35');
+  await page.getByRole('button', { name: 'Add session' }).click();
+  await expect.poll(() => page.evaluate(() => readBundleFiles().sessions.sessions.paper.length)).toBe(2);
+  await expect(page.locator('#session-form')).toContainText(/Target page\s*32/);
+  await page.getByRole('button', { name: 'Charts', exact: true }).click();
+  await expect.poll(targetStart).toEqual(before);
+});
+
 test('Metrics tabs show every format without rewriting imported false options', async ({ page }) => {
   const original = await importFixture(page);
   await page.getByRole('button', { name: 'Charts', exact: true }).click();

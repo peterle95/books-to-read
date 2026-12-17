@@ -42,6 +42,7 @@ test('session targets and completion track recorded, corrected and deleted progr
     await page.getByRole('button', { name: 'Add session' }).click();
     await expect(page.getByTestId('editor-status')).toBeEmpty();
     await page.waitForFunction(() => typeof bundleWritePending === 'undefined' || !bundleWritePending);
+    await expect(page.locator('#session-form')).toContainText(/Target page\s*2/);
     expect((await getBook('paper')).target_completed_date).toBe(today);
 
     await edit('paper', today);
@@ -53,7 +54,7 @@ test('session targets and completion track recorded, corrected and deleted progr
     await page.locator('#session-entry-position').fill('8');
     await page.locator('#session-entry-save').click();
     await page.locator('#close-entries').click();
-    await expect(page.locator('#session-form')).toContainText(/Target page\s*8/);
+    await expect(page.locator('#session-form')).toContainText(/Target page\s*2/);
     await remove('paper', today);
     expect((await getBook('paper')).current_page).toBeNull();
 
