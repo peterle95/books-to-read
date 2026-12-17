@@ -5,9 +5,9 @@
   const el = id => document.getElementById(id);
   const form = el('sync-login'), status = el('sync-status'), preview = el('sync-preview'), actions = el('sync-actions');
   const key = 'reading-plan-sync-v1';
-  const readState = () => JSON.parse(localStorage.getItem(key)) || {};
-  const store = state => localStorage.setItem(key, JSON.stringify(state));
-  const raw = () => localStorage.getItem(bundleKey);
+  const readState = () => JSON.parse(readerStorage.getItem(key)) || {};
+  const store = state => readerStorage.setItem(key, JSON.stringify(state));
+  const raw = () => readerStorage.getItem(bundleKey);
   const scoped = scope => ({ scope, recovery: true });
   const same = (a, b) => !!a && !!b && a.lineage === b.lineage && bundleNames.every(n => a[n] === b[n]);
   const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value);
@@ -17,8 +17,8 @@
   // Separate from the normal comparison base: sign-out, recovery and ordinary
   // sync bookkeeping must not overwrite an unacknowledged queue.
   const offlineKey = 'reading-plan-offline-starts-v1';
-  const offlineRaw = () => loopback ? localStorage.getItem(offlineKey) : null;
-  const saveOffline = batch => batch ? localStorage.setItem(offlineKey, JSON.stringify(batch)) : localStorage.removeItem(offlineKey);
+  const offlineRaw = () => loopback ? readerStorage.getItem(offlineKey) : null;
+  const saveOffline = batch => batch ? readerStorage.setItem(offlineKey, JSON.stringify(batch)) : readerStorage.removeItem(offlineKey);
   const history = el('saved-plans');
   const historyStatus = el('saved-plans-status'), historyList = el('saved-plans-list'), historyDetail = el('saved-plan-detail');
   let historyScope, historyRequest = 0;
@@ -73,7 +73,7 @@
   const signedInScope = c => c?.refresh ? service.scope(c) : null;
   function cachedRetained(scope) {
     try {
-      const saved = JSON.parse(localStorage.getItem(retainedKey));
+      const saved = JSON.parse(readerStorage.getItem(retainedKey));
       if (saved?.scope === scope && Array.isArray(saved.rows)) return saved.rows;
     } catch { /* The retained cache is replaceable; pending snapshots are not. */ }
     return [];
@@ -86,7 +86,7 @@
     });
   }
   function retainedSessions(lineage) {
-    const scope = signedInScope(service.load());
+    const scope = readerStorage.scope;
     try {
       if (!scope || readState().scope !== scope) return null;
       const retained = cachedRetained(scope), batch = JSON.parse(offlineRaw());
@@ -109,8 +109,8 @@
         || !Number.isSafeInteger(row.position) || !Number.isSafeInteger(row.start_position)
         || !Number.isFinite(window.ReadingSchedule.parseDate(row.date)))) throw Error('Unreadable retained sessions.');
       const value = JSON.stringify({ scope, rows });
-      if (value !== localStorage.getItem(retainedKey)) {
-        localStorage.setItem(retainedKey, value);
+      if (value !== readerStorage.getItem(retainedKey)) {
+        readerStorage.setItem(retainedKey, value);
         clearHistory();
         if (history.open) historyStatus.textContent = 'History changed. Close and reopen past reading plans to refresh.';
         renderSchedule();
@@ -215,13 +215,16 @@
   }
   {
     addEventListener('storage', event => {
+      const key = readerStorage.eventKey(event);
+      const recovered = key === readerStorage.recoveryKey;
+      try { readerStorage.assertCurrent(); } catch { return; }
       const previous = historyScope;
       historyConnection(service.load());
-      if (event.key === retainedKey || event.key === offlineKey || event.key === 'reading-plan-erased-books-v1') {
+      if (recovered || key === retainedKey || key === offlineKey || key === 'reading-plan-erased-books-v1') {
         clearHistory();
         if (history.open) historyStatus.textContent = 'History changed. Close and reopen past reading plans to refresh.';
       }
-      if (event.key === retainedKey || event.key === offlineKey || historyScope !== previous) renderSchedule();
+      if (recovered || key === retainedKey || key === offlineKey || historyScope !== previous) renderSchedule();
     });
     addEventListener('offline', () => {
       clearHistory();
@@ -294,7 +297,7 @@
   // crash between the two localStorage writes must never imply an upload.
   function installBundle({ from, to }, message) {
     const source = raw();
-    if (source === from) localStorage.setItem(bundleKey, to);
+    if (source === from) readerStorage.setItem(bundleKey, to);
     else if (source !== to) throw Error(message);
   }
   function finish(state) {
@@ -427,7 +430,7 @@
       // Hand off to the scoped cache before removing the pending overlay,
       // including when the archive reply is available before a refresh is.
       const rows = overlaySnapshot(new Map(cachedRetained(batch.scope).map(row => [row.id, row])), snapshot);
-      localStorage.setItem(retainedKey, JSON.stringify({ scope: batch.scope, rows: [...rows.values()] }));
+      readerStorage.setItem(retainedKey, JSON.stringify({ scope: batch.scope, rows: [...rows.values()] }));
       update({ ...batch, older: batch.older.slice(1) });
     }
     const alreadyPublished = same(localSnapshot, batch.archived);
@@ -496,7 +499,7 @@
   async function sendRollover(state, active, inWriter = false) {
     const { source, candidate, expected } = state.rollover;
     const unconfirmed = 'Could not confirm the new plan. Check sync before trying again.';
-    const unchanged = () => raw() === source && (!bundleWritePending || inWriter) && !localStorage.getItem(scheduleKey);
+    const unchanged = () => raw() === source && (!bundleWritePending || inWriter) && !readerStorage.getItem(scheduleKey);
     let revision, row;
     try {
       active();
@@ -533,14 +536,14 @@
     if (!scope || state.scope !== scope || state.paused || state.review
         || state.attempt || state.rebase || state.recovery || state.apply || state.rollover || !uuid(base?.revision)
         || (batch ? batch.scope !== scope || batch.lineage !== previous?.lineage || batch.install || batch.attempt || batch.keep || batch.archived || batch.offer
-          : !same(previous, base.snapshot)) || localStorage.getItem(scheduleKey)) {
+          : !same(previous, base.snapshot)) || readerStorage.getItem(scheduleKey)) {
       throw Error('Sign in and sync the current plan before starting a new one.');
     }
     busy = true;
     try {
       const candidate = { ...encoded, lineage: crypto.randomUUID() };
       await validate(candidate);
-      if (raw() !== source || localStorage.getItem(scheduleKey) || epoch !== generation || scope !== signedInScope(service.load())
+      if (raw() !== source || readerStorage.getItem(scheduleKey) || epoch !== generation || scope !== signedInScope(service.load())
           || offlineRaw() !== offline || JSON.stringify(readState()) !== JSON.stringify(state)) throw Error('The local plan or connection changed.');
       if (!navigator.onLine || batch) {
         const next = { scope, expected: batch ? batch.expected : base.revision, lineage: candidate.lineage,
@@ -567,15 +570,12 @@
       if (queued) { queued = false; schedule(0); }
     }
   }
-  function pauseConnection() {
+  async function pauseConnection() {
     let state;
     try { state = readState(); } catch { state = scoped(service.scope(service.load())); }
     if (state.base || state.attempt || state.recovery) store({ ...state, paused: true });
-    service.signout(); connection(); showSourceStatus();
-    if (historyEnabled) {
-      localStorage.removeItem(retainedKey);
-      renderSchedule();
-    }
+    await service.signout(); connection(); showSourceStatus();
+    if (historyEnabled) renderSchedule();
   }
   function display(mode, token, local, remote, conflicts = [], choices = new Map()) {
     const labels = JSON.stringify(conflicts.map(x => x.label));
@@ -665,7 +665,7 @@
       if (trustworthy) state = finish(state);
       else { state = scoped(bound); store(state); }
     }
-    if (localStorage.getItem(scheduleKey)) throw Error('Export a bundle ZIP to include your locally saved schedule before syncing.');
+    if (readerStorage.getItem(scheduleKey)) throw Error('Export a bundle ZIP to include your locally saved schedule before syncing.');
     if (!navigator.onLine) throw Error('Offline.');
     const row = batch ? await service.rpc('read_plan', {}, bound) : await service.rpc('read_plan');
     active();
@@ -859,8 +859,10 @@
         failures++;
         clear(); text(`Saved on this device. ${error.message}`);
         if (error.status === 401 || error.status === 403) {
-          pauseConnection(); el('sync-settings').open = true;
-          text('Saved on this device. Sign in with the configured owner to resume.');
+          try {
+            await pauseConnection(); el('sync-settings').open = true;
+            text('Saved on this device. Sign in with the configured owner to resume.');
+          } catch (failure) { text(`Could not pause sync. ${failure.message} Download recovery records before continuing.`); }
         } else action('Retry now', () => run());
       }
     } finally {
@@ -873,14 +875,18 @@
     event.preventDefault();
     const button = form.querySelector('button'); button.disabled = true;
     try {
-      await service.login(Object.fromEntries(new FormData(form)));
+      const switching = await service.login(Object.fromEntries(new FormData(form)));
+      if (switching) return;
       form.elements.password.value = ''; generation++; showSourceStatus(); await run();
     } catch (error) { text(`Saved on this device. ${error.message}`); }
     finally { button.disabled = false; }
   };
-  el('sync-signout').onclick = () => {
-    generation++; pauseConnection(); clearTimeout(timer);
-    clear(); text('Saved on this device. Sign in to sync.');
+  el('sync-signout').onclick = async () => {
+    generation++; clearTimeout(timer);
+    try {
+      await pauseConnection();
+      clear(); text('Saved on this device. Sign in to sync.');
+    } catch (error) { text(`Could not sign out. ${error.message}`); }
   };
   function wake() {
     if (!service.load()?.refresh) return;
@@ -893,5 +899,44 @@
   window.addEventListener('online', wake);
   window.addEventListener('offline', wake);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); });
-  if (connection()?.refresh) run();
+  const initial = connection();
+  el('reader-library-status').textContent = readerStorage.scope
+    ? `Reading library: ${initial?.email || initial?.owner}. Sign in online to switch readers.`
+    : 'Local-only library. Not associated with an authenticated reader.';
+  try {
+    el('legacy-library').hidden = !Object.keys(readerStorage.legacyRecords()).length;
+  } catch (error) { text(error.message); }
+  el('legacy-open').onclick = async () => {
+    try { await service.openLegacy(); } catch (error) { text(error.message); }
+  };
+  el('legacy-recover').onclick = async () => {
+    const button = el('legacy-recover'), status = el('legacy-recovery-status');
+    button.disabled = true;
+    try {
+      const installed = await window.ReadingLegacyRecovery.recover();
+      if (installed === false) status.textContent = 'This captured source is already recovered. Existing reader work was not overwritten.';
+    } catch (error) { status.textContent = `Recovery refused. ${error.message}`; }
+    finally { button.disabled = false; }
+  };
+  function downloadRecovery(records, localOnly) {
+    readerStorage.assertCurrent();
+    const url = URL.createObjectURL(new Blob([JSON.stringify({ version: 1, local_only: localOnly, scope: localOnly ? null : readerStorage.scope, records })], { type: 'application/json' }));
+    const link = document.createElement('a'); link.href = url;
+    link.download = localOnly ? 'local-only-reading-recovery.json' : 'reader-library-recovery.json'; link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  el('legacy-download').onclick = () => {
+    try {
+      downloadRecovery(readerStorage.legacyRecords(), true);
+    } catch (error) { text(`Recovery download failed. ${error.message}`); }
+  };
+  el('reader-recovery-download').onclick = () => {
+    try { downloadRecovery(readerStorage.records(), !readerStorage.scope); }
+    catch (error) { text(`Recovery download failed. ${error.message}`); }
+  };
+  if (location.hash === '#connection') {
+    showScreen('settings'); el('sync-settings').open = true;
+    window.history.replaceState(null, '', location.pathname + location.search);
+  }
+  if (initial?.refresh) run();
 })();

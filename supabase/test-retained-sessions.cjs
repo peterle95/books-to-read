@@ -35,14 +35,21 @@ async function verify() {
     await db.exec(sql('reading-plan.sql').replace('REPLACE_WITH_OWNER_USER_UUID', owner));
     await db.exec(sql('reading-plan-history.sql'));
     const session = { id: 'session', date: '2026-03-30', current_page: 10, pages_read: 10 };
+    let ownership = false;
     const call = async (name, args = []) => (await db.query(
-      `select public.${name}(${args.length ? '$1::uuid, $2::jsonb' : ''}) as result`, args
+      `select public.${ownership && name === 'save_plan' ? 'save_reading_plan' : name}(${args.length ? '$1::uuid, $2::jsonb' : ''}) as result`, args
     )).rows[0].result;
     await db.exec(`set role authenticated; set request.jwt.claim.sub = '${owner}';`);
     let revision = await call('save_plan', [null, snapshot(first, [session])]);
     await db.exec('reset role');
     await db.exec(sql('reading-sessions-retention.sql'));
     await db.exec(sql('reading-plan-offline.sql'));
+    if (process.env.TEST_READER_OWNERSHIP === '1') {
+      await db.exec(sql('reading-plan-legacy-block.sql'));
+      await db.exec(sql('reading-reader-ownership.sql'));
+      await db.exec(sql('reading-auth-identity.sql'));
+      ownership = true;
+    }
     await db.exec('set role authenticated');
     const read = () => call('read_retained_reading_sessions');
     const row = { id: 'session', plan_id: first, book_id: 'book', format: 'Physical books', date: '2026-03-30',

@@ -136,11 +136,11 @@ window.forecastReadingSessions = bundle => {
 const erasedBooksKey = 'reading-plan-erased-books-v1';
 window.erasedReadingBooks = (...files) => {
   let saved = {};
-  try { saved = JSON.parse(localStorage.getItem(erasedBooksKey)) || {}; } catch { /* Bundle markers still apply. */ }
+  try { saved = JSON.parse(readerStorage.getItem(erasedBooksKey)) || {}; } catch { /* Bundle markers still apply. */ }
   return Object.assign(saved, ...files.map(file => file?.erased_books));
 };
 window.rememberErasedReadingBooks = (markers) => {
-  localStorage.setItem(erasedBooksKey, JSON.stringify(window.erasedReadingBooks({ erased_books: markers })));
+  readerStorage.setItem(erasedBooksKey, JSON.stringify(window.erasedReadingBooks({ erased_books: markers })));
 };
 // Remove from this plan: keep the book's sessions as retained rows so
 // forecasts and other plans still see them.

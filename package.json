@@ -3,7 +3,8 @@
   "scripts": {
     "dev": "node web-tests/server.js",
     "build": "node scripts/check-web.cjs",
-    "test:web": "playwright test"
+    "test:web": "playwright test",
+    "verify:readers": "node scripts/verify-readers.cjs"
   },
   "devDependencies": {
     "@playwright/test": "1.64.1"
