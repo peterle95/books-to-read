@@ -255,18 +255,9 @@
       <ul id="group-list" aria-label="Simultaneous groups"></ul>
     </section>
     <section id="plan-history" data-plan-panel="history" aria-labelledby="history-heading" hidden>
-      <h2 class="plan-panel-title" id="history-heading">Historical data</h2>
-      <p>Past plans are snapshots and may not contain all reading history.</p>
-      <details id="current-schedule-revisions" class="schedule-revisions" hidden>
-        <summary>Current plan schedule revisions</summary>
-        <div></div>
-      </details>
-      <details id="saved-plans">
-        <summary>Past reading plans</summary>
-        <p id="saved-plans-status" role="status"></p>
-        <ol id="saved-plans-list"></ol>
-        <article id="saved-plan-detail"></article>
-      </details>
+      <h2 id="history-heading" class="visually-hidden">Historical data</h2>
+      <div id="history-board"></div>
+      <div id="plan-history-toast" class="toast" role="status" aria-live="polite"></div>
     </section>
     <p id="schedule-status" data-testid="schedule-status" role="status" aria-live="polite"></p>
     <dialog id="quarter-dialog" aria-labelledby="quarter-dialog-heading">
@@ -405,6 +396,7 @@
   <script src="./bundle-export.js" defer type="application/x-reading-app"></script>
   <script src="./history.js" defer type="application/x-reading-app"></script>
   <script src="./schedule-revisions.js" defer type="application/x-reading-app"></script>
+  <script src="./plan-history-board.js" defer type="application/x-reading-app"></script>
   <script src="./android-controls.js" defer type="application/x-reading-app"></script>
   <script src="./android-calendar.js" defer type="application/x-reading-app"></script>
   <script src="./app.js" defer type="application/x-reading-app"></script>

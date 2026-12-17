@@ -708,10 +708,12 @@ test('both readers keep recovered edits separately and cannot activate a recover
     expect(cloud.offers.get(who).get(offerId).use_candidate).toBe(false);
     await button(page, 'Plan').click();
     await button(page, 'Historical data').click();
-    await page.getByText('Past reading plans', { exact: true }).press('Enter');
-    await page.getByRole('button', { name: /^View recovered edits saved/ }).click();
-    await expect(page.locator('#saved-plan-detail')).toContainText(`${who} recovered edits`);
-    await expect(page.locator('#saved-plan-detail')).not.toContainText(`${other} recovered edits`);
+    const past = page.locator('#saved-plan-detail');
+    const recovery = past.locator('.b-past-card').filter({ hasText: 'Recovered edits' });
+    await expect(recovery).toHaveCount(1);
+    await recovery.locator('summary').first().click();
+    await expect(recovery).toContainText(`${who} recovered edits`);
+    await expect(recovery).not.toContainText(`${other} recovered edits`);
   }
 });
 

@@ -95,8 +95,8 @@ test('partner uses every reading view without actions, own erasures, credentials
   await frame.getByRole('button', { name: 'Reading schedule', exact: true }).click();
   await expect(frame.locator('#schedule-rows')).not.toBeEmpty();
   await frame.getByRole('button', { name: 'Historical data', exact: true }).click();
-  await frame.getByText('Current plan schedule revisions', { exact: true }).click();
-  await expect(frame.locator('#current-schedule-revisions')).toContainText('schedule');
+  await expect(frame.locator('#current-schedule-revisions')).toContainText('Schedule revisions');
+  await expect(frame.locator('#history-board .b-book-grid')).toContainText('Paper history');
   await frame.getByRole('button', { name: 'Charts', exact: true }).click();
   await frame.locator('#chart-book-toggle').click();
   await frame.getByRole('button', { name: 'Reading Now', exact: true }).click();

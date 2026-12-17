@@ -20,9 +20,13 @@ test('history browsing works without the test flag and never changes the current
   cloud.saved.set(archived.lineage, archived);
   const before = await page.evaluate(() => readerStorage.getItem('reading-plan-bundle-v1'));
   await button(page, 'Historical data').click();
-  await page.getByText('Past reading plans', { exact: true }).press('Enter');
-  await page.getByRole('button', { name: /^View plan saved/ }).click();
-  await expect(page.locator('#saved-plan-detail')).toContainText('Recorded pace (partial): 10 pages/calendar day, 2026-11-01 to 2026-11-02');
+  const past = page.locator('#saved-plan-detail');
+  await expect(past.locator('.b-past-card')).toHaveCount(1);
+  await past.locator('.b-past-card > summary').click();
+  await expect(past).toContainText('Ordered');
+  const book = past.locator('details.plain').filter({ has: page.locator('summary b', { hasText: 'Ordered' }) });
+  await book.locator('summary').click();
+  await expect(book.locator('.b-session-line .r')).toHaveText(['p. 10 · +10 pages', 'p. 30 · +20 pages']);
   expect(await page.evaluate(() => readerStorage.getItem('reading-plan-bundle-v1'))).toBe(before);
   expect(cloud.published.snapshot).toEqual(existing);
   expect(cloud.writes).toEqual([]);
@@ -35,13 +39,11 @@ test('history withholds saved sessions when deletion information is unavailable'
   cloud.saved.set(archived.lineage, archived);
   await context.route(`${root}/rest/v1/rpc/read_retained_reading_sessions`, route => route.fulfill({ status: 503 }));
   await button(page, 'Historical data').click();
-  await page.getByText('Past reading plans', { exact: true }).press('Enter');
-  await page.getByRole('button', { name: /^View plan saved/ }).click();
   await expect(page.locator('#saved-plans-status')).toContainText('unavailable');
   await expect(page.locator('#saved-plan-detail')).toBeEmpty();
 });
 
-test('historical pace keeps audio separate and excludes future sessions', async ({ page, context }) => {
+test('historical audio sessions stay separate and offline hides past plans', async ({ page, context }) => {
   await page.clock.setFixedTime(new Date('2026-11-25T12:00:00'));
   const cloud = await setup({ page, context });
   let archived = { lineage: randomUUID(), ...Object.fromEntries(
@@ -58,11 +60,18 @@ test('historical pace keeps audio separate and excludes future sessions', async 
   });
   cloud.saved.set(archived.lineage, archived);
   await button(page, 'Historical data').click();
-  await page.getByText('Past reading plans', { exact: true }).press('Enter');
-  await page.getByRole('button', { name: /^View plan saved/ }).click();
-  await expect(page.locator('#saved-plan-detail')).toContainText('1200 seconds/calendar day, 2026-11-01 to 2026-11-02');
+  const past = page.locator('#saved-plan-detail');
+  await expect(past.locator('.b-past-card')).toHaveCount(1);
+  await past.locator('.b-past-card > summary').click();
+  const audio = past.locator('details.plain').filter({ has: page.locator('summary b', { hasText: 'Audio history' }) });
+  await audio.locator('summary').click();
+  await expect(audio.locator('.b-session-line .r')).toHaveText([
+    '0:10:00 · +10m',
+    '0:50:00 · +40m',
+    '1:00:00 · +10m',
+  ]);
   await context.setOffline(true);
-  await expect(page.locator('#saved-plan-detail')).toBeEmpty();
+  await expect(past).toBeEmpty();
   await expect(page.locator('#saved-plans-status')).toContainText('unavailable offline');
 });
 
@@ -122,8 +131,6 @@ test('activating a queued quarter keeps the same book and projects from its surv
   expect(files('sessions.json').sessions[book.id]).toEqual([]);
   expect(files('books.json').sections[0].books[0]).toMatchObject({ id: book.id, current_page: 30, carry_position: 30 });
   await button(page, 'Historical data').click();
-  await page.getByText('Past reading plans', { exact: true }).press('Enter');
-  await page.getByRole('button', { name: /^View plan saved/ }).click();
   await expect(page.locator('#saved-plan-detail')).toContainText('Archived paperback');
 });
 
@@ -160,21 +167,20 @@ test('an explicit rollover keeps the prior plan browsable without making it curr
   await expect(page.getByRole('status').filter({ hasText: /^Synced$/ })).toBeVisible();
   await button(page, 'Plan').click();
   await button(page, 'Historical data').click();
-  await page.getByText('Past reading plans', { exact: true }).press('Enter');
-  await expect(history.getByRole('status')).toHaveText('No past reading plans.');
+  await expect(history.locator('#saved-plans-status')).toHaveText('No past reading plans.');
   await page.locator('[data-plan-section="setup"]').click();
   await draft(page, 'Current ebook');
   await expect(page.getByText('The published plan will be saved in Past reading plans.')).toBeVisible();
   await button(page, 'Create plan').click();
   await expect(page.getByRole('dialog', { name: 'New plan' })).toBeHidden();
-  await expect(history).not.toHaveAttribute('open', '');
   await button(page, 'Historical data').click();
-  await page.getByText('Past reading plans', { exact: true }).press('Enter');
-  await history.getByRole('button', { name: /^View plan saved/ }).click();
-  const past = history.getByRole('heading', { name: 'Saved plan (read-only)' });
-  await expect(past).toBeFocused();
+  const pastCard = history.locator('.b-past-card');
+  await expect(pastCard).toHaveCount(1);
+  await pastCard.locator('summary').first().click();
   await expect(history).toContainText('Archived paperback');
-  await expect(history.getByText(/Read to page 12$/)).toBeVisible();
+  const pastBook = pastCard.locator('details.plain').filter({ has: page.locator('summary b', { hasText: 'Archived paperback' }) });
+  await pastBook.locator('summary').click();
+  await expect(pastBook.locator('.b-session-line .r')).toHaveText(['p. 12 · +12 pages']);
   await expect(history).not.toContainText('Current ebook');
   await button(page, 'Books').click();
   await expect(page.locator('#books-board')).toContainText('Current ebook');
@@ -413,11 +419,13 @@ test('a late rollover receipt preserves newer edits as a recovery ZIP without bl
     expect(cloud.saved.get(committed.snapshot.lineage)).toEqual(finalArchived);
     await button(page, 'Plan').click();
     await button(page, 'Historical data').click();
-    await page.getByText('Past reading plans', { exact: true }).press('Enter');
-    await page.getByRole('button', { name: /View recovered edits saved/ }).click();
-    await expect(page.locator('#saved-plan-detail')).toContainText('Later unsynced edit');
+    const past = page.locator('#saved-plan-detail');
+    const recovery = past.locator('.b-past-card').filter({ hasText: 'Recovered edits' });
+    await expect(recovery).toHaveCount(1);
+    await recovery.locator('summary').first().click();
+    await expect(recovery).toContainText('Later unsynced edit');
     const download = page.waitForEvent('download');
-    await button(page, 'Download recovered plan ZIP').click();
+    await recovery.getByRole('button', { name: 'Download recovered plan ZIP', exact: true }).click();
     expect((await download).suggestedFilename()).toBe('recovered-reading-plan.zip');
     await page.locator('[data-plan-section="setup"]').click();
     await draft(page, 'New start after recovery');
@@ -582,12 +590,12 @@ test('a saved plan shows same-day sessions by position, not file or ID order', a
 
   const history = page.locator('#saved-plans');
   await button(page, 'Historical data').click();
-  await page.getByText('Past reading plans', { exact: true }).press('Enter');
-  await history.getByRole('button', { name: /^View plan saved/ }).click();
-  await expect(history.getByText(/Read to page/)).toHaveText([
-    '2026-11-01 — Read to page 10',
-    '2026-11-01 — Read to page 30',
-  ]);
+  const card = history.locator('.b-past-card');
+  await expect(card).toHaveCount(1);
+  await card.locator('summary').first().click();
+  const book = card.locator('details.plain').filter({ has: page.locator('summary b', { hasText: 'Ordered' }) });
+  await book.locator('summary').click();
+  await expect(book.locator('.b-session-line .r')).toHaveText(['p. 10 · +10 pages', 'p. 30 · +20 pages']);
 });
 
 test('after reconnect, a device without a deletion marker hides tombstoned sessions in saved plans', async ({ page, context }) => {
@@ -599,13 +607,9 @@ test('after reconnect, a device without a deletion marker hides tombstoned sessi
   ) });
   const history = page.locator('#saved-plans');
   await button(page, 'Historical data').click();
-  const view = async () => {
-    await page.getByText('Past reading plans', { exact: true }).press('Enter');
-    await history.getByRole('button', { name: /^View plan saved/ }).click();
-  };
-  await view();
-  await expect(history.getByText(/Read to page/)).toHaveCount(2);
-  await page.getByText('Past reading plans', { exact: true }).press('Enter');
+  const card = history.locator('.b-past-card');
+  await expect(card).toHaveCount(1);
+  await expect(card.locator('.b-session-line')).toHaveCount(2);
   // Another device erased the book; only the server's tombstones arrive here.
   const sessions = JSON.parse(files['sessions.json']).sessions.ordered;
   cloud.retained = sessions.map(({ id, date }) => ({ id, plan_id: lineage, book_id: 'ordered',
@@ -614,9 +618,8 @@ test('after reconnect, a device without a deletion marker hides tombstoned sessi
   await context.setOffline(false);
   await expect.poll(() => page.evaluate(() => JSON.parse(readerStorage.getItem('reading-plan-erased-books-v1')))).toBeNull();
   await expect.poll(() => page.evaluate(() => window.ReadingPlanHistory.retainedSessions()?.length)).toBe(2);
-  await view();
-  await expect(history.getByText('Ordered', { exact: false }).first()).toBeVisible();
-  await expect(history.getByText(/Read to page/)).toHaveCount(0);
+  await expect(card.locator('.b-session-line')).toHaveCount(0);
+  await expect(history).toContainText('Ordered');
 });
 
 test('explicit schedule revisions retain the targets before progress, rest days and a deadline override', async ({ page, context }) => {
@@ -625,18 +628,16 @@ test('explicit schedule revisions retain the targets before progress, rest days 
   const cloud = await setup({ page, context, finish: '2026-12-04' });
   const revisions = page.locator('#current-schedule-revisions');
   await button(page, 'Historical data').click();
-  await revisions.locator('summary').first().press('Enter');
-  const initial = revisions.locator('details').filter({ has: page.getByText('Initial schedule', { exact: true }) });
-  await initial.locator('summary').press('Enter');
-  await expect(initial.locator('time')).toHaveAttribute('datetime', created.toISOString());
-  await expect(initial).toContainText('10 pages/day');
+  await expect(revisions.locator('.b-step')).toHaveCount(1);
+  await expect(revisions.locator('.b-step')).toContainText('Initial schedule');
+  await expect(revisions.locator('.b-step')).toContainText(/25 Nov 2026, \d{2}:\d{2}/);
 
   await button(page, 'Session').click();
   await page.locator('#session-position').fill('12');
   await button(page, 'Add session').click();
   await expect(page.locator('#session-position')).toHaveValue('');
   await button(page, 'Plan').click();
-  await expect(revisions.locator('details')).toHaveCount(1);
+  await expect(revisions.locator('.b-step')).toHaveCount(1);
 
   await button(page, 'Rest days').click();
   const rest = page.getByRole('dialog', { name: 'Rest days' });
@@ -660,16 +661,12 @@ test('explicit schedule revisions retain the targets before progress, rest days 
   await expect(page.locator('#sync-status')).toHaveText('Synced');
   await button(page, 'Plan').click();
   await button(page, 'Historical data').click();
-  await expect(revisions.locator('details')).toHaveCount(3);
-  await expect(initial.getByText(/10 pages\/day/)).toBeVisible();
-  const recalculation = revisions.locator('details').filter({ has: page.getByText('Baseline recalculation', { exact: true }) });
-  await recalculation.locator('summary').press('Enter');
-  await expect(recalculation.getByText(/11\.11 pages\/day/)).toBeVisible();
-  await expect(recalculation).toContainText('Rest days: 2026-11-26');
-  const override = revisions.locator('details').filter({ has: page.getByText('Deadline override', { exact: true }) });
-  await override.locator('summary').press('Enter');
-  await expect(override.getByText(/2026-11-30; 17\.6 pages\/day/)).toBeVisible();
-  await expect(override).toContainText('Rest days: 2026-11-26');
+  await expect(revisions.locator('.b-step')).toHaveCount(3);
+  for (const kind of ['Initial schedule', 'Baseline recalculation', 'Deadline override']) {
+    await expect(revisions.locator('.b-step').filter({ hasText: kind })).toHaveCount(1);
+  }
+  await expect(revisions.locator('.b-diff')).toContainText('17.60 pages/day');
+  await expect(revisions.locator('.b-diff')).toContainText('30 Nov 2026');
 
   const beforeRefresh = cloud.published;
   await page.clock.setFixedTime(new Date('2026-11-27T12:00:00'));
@@ -679,8 +676,7 @@ test('explicit schedule revisions retain the targets before progress, rest days 
   await expect(page.locator('#sync-status')).toHaveText('Synced');
   await button(page, 'Plan').click();
   await button(page, 'Historical data').click();
-  await revisions.locator('summary').first().press('Enter');
-  await expect(revisions.locator('details')).toHaveCount(3);
+  await expect(revisions.locator('.b-step')).toHaveCount(3);
   expect(cloud.published).toEqual(beforeRefresh);
 
   await page.locator('[data-plan-section="setup"]').click();
@@ -689,15 +685,23 @@ test('explicit schedule revisions retain the targets before progress, rest days 
   await expect(page.getByRole('dialog', { name: 'New plan' })).toBeHidden();
   expect(cloud.saved.size).toBe(1);
   await button(page, 'Historical data').click();
-  await page.getByText('Past reading plans', { exact: true }).press('Enter');
   const past = page.locator('#saved-plan-detail');
-  await page.getByRole('button', { name: /^View plan saved/ }).click();
-  await expect(past.locator('summary')).toHaveText([
-    'Schedule revisions', /Initial schedule/, /Baseline recalculation/, /Deadline override/,
-  ]);
-  await past.getByText('Schedule revisions', { exact: true }).press('Enter');
-  await past.locator('summary').filter({ hasText: 'Initial schedule' }).press('Enter');
-  await expect(past.getByText(/10 pages\/day/)).toBeVisible();
+  const card = past.locator('.b-past-card');
+  await expect(card).toHaveCount(1);
+  await card.locator('summary').first().click();
+  const revDetails = card.locator('.b-past-rev details.plain');
+  await expect(revDetails).toHaveCount(3);
+  const initial = revDetails.filter({ has: page.locator('summary', { hasText: 'Initial schedule' }) });
+  await initial.locator('summary').click();
+  await expect(initial).toContainText('10.00 pages/day');
+  const recalculation = revDetails.filter({ has: page.locator('summary', { hasText: 'Baseline recalculation' }) });
+  await recalculation.locator('summary').click();
+  await expect(recalculation).toContainText('11.11 pages/day');
+  await expect(recalculation).toContainText('26 Nov 2026');
+  const override = revDetails.filter({ has: page.locator('summary', { hasText: 'Deadline override' }) });
+  await override.locator('summary').click();
+  await expect(override).toContainText('17.60 pages/day');
+  await expect(override).toContainText('30 Nov 2026');
 });
 
 test('a pre-existing plan shows only its undated surviving baseline until the first schedule change', async ({ page, context }) => {
@@ -708,13 +712,9 @@ test('a pre-existing plan shows only its undated surviving baseline until the fi
   const cloud = await setup({ page, context, existing });
   const revisions = page.locator('#current-schedule-revisions');
   await button(page, 'Historical data').click();
-  await revisions.getByText('Current plan schedule revisions').press('Enter');
-  const surviving = revisions.locator('summary').filter({ hasText: 'Surviving baseline (date unknown)' });
-  await surviving.press('Enter');
-  await expect(revisions.locator('details')).toHaveCount(1);
-  await expect(revisions.locator('time')).toHaveCount(0);
-  const survivingTarget = revisions.locator('li').filter({ hasText: /^First .*0\.44 pages\/day$/ });
-  await expect(survivingTarget).toBeVisible();
+  await expect(revisions.locator('.b-step')).toHaveCount(1);
+  const surviving = revisions.locator('.b-step').filter({ hasText: 'Surviving baseline (date unknown)' });
+  await expect(surviving).toContainText('date unknown · 3 books');
   expect(cloud.published.snapshot).toEqual(existing);
   expect(cloud.writes).toEqual([]);
 
@@ -727,9 +727,10 @@ test('a pre-existing plan shows only its undated surviving baseline until the fi
   await expect(rest.locator('li')).toHaveCount(1);
   await page.locator('#close-rest-days').click();
   await button(page, 'Historical data').click();
-  await expect(revisions.locator('details')).toHaveCount(2);
-  await expect(revisions.locator('time')).toHaveCount(1);
-  await expect(survivingTarget).toBeVisible();
+  await expect(revisions.locator('.b-step')).toHaveCount(2);
+  await expect(revisions.locator('.b-step').filter({ hasText: 'Surviving baseline (date unknown)' })).toContainText('date unknown');
+  await expect(revisions.locator('.b-step').filter({ hasText: 'Baseline recalculation' })).toContainText('20 Jan 2026');
+  await expect(revisions.locator('.b-diff')).toContainText('1 Feb – 2 Feb 2026');
   await button(page, 'Session').click();
   await button(page, 'Settings').click();
   await expect(page.locator('#sync-status')).toHaveText('Synced');
@@ -737,10 +738,9 @@ test('a pre-existing plan shows only its undated surviving baseline until the fi
   await page.reload();
   await button(page, 'Plan').click();
   await button(page, 'Historical data').click();
-  await revisions.getByText('Current plan schedule revisions').press('Enter');
-  await expect(revisions.locator('summary')).toHaveText([
-    'Current plan schedule revisions', 'Surviving baseline (date unknown)', /Baseline recalculation/,
-  ]);
+  await expect(revisions.locator('.b-step')).toHaveCount(2);
+  await expect(revisions.locator('.b-step').filter({ hasText: 'Surviving baseline (date unknown)' })).toBeVisible();
+  await expect(revisions.locator('.b-step').filter({ hasText: 'Baseline recalculation' })).toBeVisible();
 });
 
 test('offline revision history joins the other device’s revisions without a conflict or a new recalculation', async ({ page, context }) => {
@@ -771,10 +771,9 @@ test('offline revision history joins the other device’s revisions without a co
   await button(page, 'Plan').click();
   const revisions = page.locator('#current-schedule-revisions');
   await button(page, 'Historical data').click();
-  await revisions.getByText('Current plan schedule revisions').press('Enter');
-  await expect(revisions.locator('details')).toHaveCount(3);
+  await expect(revisions.locator('.b-step')).toHaveCount(3);
   for (const kind of ['Initial schedule', 'Baseline recalculation', 'Deadline override']) {
-    await expect(revisions.getByText(kind, { exact: true })).toBeVisible();
+    await expect(revisions.locator('.b-step').filter({ hasText: kind })).toHaveCount(1);
   }
 });
 

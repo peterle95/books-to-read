@@ -43,6 +43,7 @@ const readerStorage = (() => {
     '[data-chart-view]', '#metrics-open', '#metrics-close', '.metrics-tabs button', '.metrics-plan-toggle',
     '.forecast-drill', '.forecast-back', '[data-forecast^="chip:"]',
     '#entries-dialog .android-select-trigger', '#android-select-options [role="option"]',
+    '#history-board button', '#history-board select', '#history-board input',
   ].join(',');
   document.addEventListener('submit', event => { event.preventDefault(); event.stopImmediatePropagation(); }, true);
   document.addEventListener('click', event => {
@@ -51,7 +52,8 @@ const readerStorage = (() => {
   }, true);
   const style = document.createElement('style');
   style.textContent = `button:not(:is(${browse})), a, #update-notice, #sync-review-notice,
-    #saved-plans, #session-position, label[for="session-position"], .session-entry-fields,
+    #saved-plans, .b-supabase, dialog.b-json, #plan-history-toast,
+    #session-position, label[for="session-position"], .session-entry-fields,
     #screen-settings > :not(.settings-heading):not(.partner-preferences) { display:none !important; }
     #screen-settings .partner-preferences { display:block !important; }
     input:disabled { opacity:1; -webkit-text-fill-color:currentColor; }
@@ -59,7 +61,8 @@ const readerStorage = (() => {
   document.head.append(style);
   function readOnlyFields() {
     document.querySelectorAll('input, textarea, select').forEach(node => {
-      if (!['entries-book', 'session-book', 'chart-projection-toggle', 'chart-plan-toggle'].includes(node.id)) node.disabled = true;
+      if (!['entries-book', 'session-book', 'chart-projection-toggle', 'chart-plan-toggle'].includes(node.id)
+          && !node.closest('#history-board')) node.disabled = true;
     });
     const quarter = document.getElementById('quarter-shortcut');
     if (quarter) {

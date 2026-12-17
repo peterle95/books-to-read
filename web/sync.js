@@ -19,9 +19,10 @@
   const offlineKey = 'reading-plan-offline-starts-v1';
   const offlineRaw = () => loopback ? readerStorage.getItem(offlineKey) : null;
   const saveOffline = batch => batch ? readerStorage.setItem(offlineKey, JSON.stringify(batch)) : readerStorage.removeItem(offlineKey);
-  const history = el('saved-plans');
-  const historyStatus = el('saved-plans-status'), historyList = el('saved-plans-list'), historyDetail = el('saved-plan-detail');
-  let historyScope, historyRequest = 0;
+  const board = window.ReadingPlanHistoryBoard;
+  const historyPanel = el('plan-history');
+  const isHistoryVisible = () => !el('screen-plan').hidden && !historyPanel.hidden;
+  let historyScope, historyRequest = 0, pastSources = [], serverRetainedRows = null;
   const retainedKey = 'reading-plan-retained-sessions-v1';
   let busy = false, queued = false, nextCommand, timer, failures = 0, view, generation = 0;
   function clear() { preview.replaceChildren(); actions.replaceChildren(); el('sync-review-notice').hidden = true; view = null; }
@@ -66,9 +67,9 @@
   }
   function clearHistory() {
     historyRequest++;
-    historyStatus.textContent = '';
-    historyList.replaceChildren();
-    historyDetail.replaceChildren();
+    pastSources = [];
+    serverRetainedRows = null;
+    board?.update({ past: [], retainedRows: null, pastStatus: '' });
   }
   const signedInScope = c => c?.refresh ? service.scope(c) : null;
   function cachedRetained(scope) {
@@ -111,8 +112,8 @@
       const value = JSON.stringify({ scope, rows });
       if (value !== readerStorage.getItem(retainedKey)) {
         readerStorage.setItem(retainedKey, value);
-        clearHistory();
-        if (history.open) historyStatus.textContent = 'History changed. Close and reopen past reading plans to refresh.';
+        if (isHistoryVisible()) loadHistory();
+        else clearHistory();
         renderSchedule();
       }
     } catch (error) {
@@ -124,94 +125,135 @@
     const scope = signedInScope(c);
     if (scope === historyScope) return;
     historyScope = scope;
-    history.open = false;
     clearHistory();
   }
-  async function readHistory(read, display) {
-    const scope = historyScope, request = ++historyRequest;
-    const active = () => history.open && scope && scope === signedInScope(service.load()) && request === historyRequest;
+  const validRetained = rows => Array.isArray(rows) && rows.every(row => typeof row?.id === 'string'
+    && row.id.trim() && typeof row.book_id === 'string' && row.book_id.trim()
+    && uuid(row.plan_id) && typeof row.deleted === 'boolean'
+    && ['Physical books', 'Digital books', 'Audiobooks'].includes(row.format)
+    && Number.isSafeInteger(row.position) && Number.isSafeInteger(row.start_position)
+    && Number.isFinite(window.ReadingSchedule.parseDate(row.date)));
+  function localSessionsFile() {
     try {
-      const value = await read();
-      if (active()) display(value);
-    } catch (error) {
-      if (active()) historyStatus.textContent = `Past reading plans unavailable. ${error.message}`;
-    }
+      const encoded = raw();
+      return encoded ? JSON.parse(decodeFile(JSON.parse(encoded), 'sessions.json')) : null;
+    } catch { return null; }
   }
-  function showSavedPlan(data, current, retained) {
-    const heading = document.createElement('h3'), period = document.createElement('p');
-    const plan = data['plan.json'], sessions = data['sessions.json'].sessions;
-    // Hide erased data even on a device that never saw the deletion: the
-    // current plan's marker and the server's tombstones both apply.
-    let local = null;
-    try { local = JSON.parse(decodeFile(JSON.parse(raw()), 'sessions.json')); } catch { /* No local plan. */ }
-    const erased = window.erasedReadingBooks(data['sessions.json'], current, local);
+  // Hide erased data even on a device that never saw the deletion: the
+  // current plan's marker and the server's tombstones both apply.
+  function hideErasedPastData(data, currentSessions, local, retained) {
+    const sessionsFile = data['sessions.json'], booksFile = data['books.json'];
+    const erased = window.erasedReadingBooks(sessionsFile, currentSessions, local);
     const tombstones = new Set(retained.filter(row => row.deleted).map(row => row.id.trim()));
-    const visible = (book) => Object.hasOwn(erased, book.id.trim()) ? []
-      : (sessions[book.id.trim()] || []).filter(session => !tombstones.has(session.id.trim()));
-    heading.textContent = 'Saved plan (read-only)';
-    heading.tabIndex = -1;
-    period.textContent = `${plan.start_date} to ${plan.end_date}`;
-    historyDetail.append(heading, period);
-    if (plan.rest_days?.length) {
-      const restDays = document.createElement('p');
-      restDays.textContent = `Rest days: ${plan.rest_days.map(range => `${range.start_date} to ${range.end_date}`).join(', ')}`;
-      historyDetail.append(restDays);
-    }
-    const books = document.createElement('ul');
-    for (const section of data['books.json'].sections) {
+    for (const section of booksFile.sections) {
+      const audio = String(section.label ?? '').trim() === 'Audiobooks';
       for (const book of section.books || []) {
-        const row = document.createElement('li'), entries = document.createElement('ul');
-        row.textContent = `${book.title} (${section.label})`;
-        const shown = window.visibleReadingSessions(book, visible(book), section.label);
-        for (const { session, position } of shown) {
-          const item = document.createElement('li');
-          const progress = section.label.trim() === 'Audiobooks' ? `Listened to ${window.formatReadingTime(position)}` : `Read to page ${position}`;
-          item.textContent = Number.isFinite(position) ? `${session.date} — ${progress}` : session.date;
-          entries.append(item);
+        const id = String(book.id ?? '').trim();
+        if (Object.hasOwn(erased, id)) {
+          if (audio) { book.current_time_seconds = null; book.time_listened_seconds = 0; book.remaining_time_seconds = null; }
+          else { book.current_page = null; book.pages_read = 0; }
+          delete book.carry_position;
+          if (book.target_completed_date) book.target_completed_date = null;
         }
-        const pace = document.createElement('p');
-        const audio = section.label.trim() === 'Audiobooks';
-        const eligible = shown.filter(({ session }) => session.date <= window.ReadingSchedule.today());
-        const rawSessions = sessions[book.id.trim()] || [];
-        const hasDeleted = rawSessions.some(session => session.deleted || tombstones.has(session.id.trim()));
-        const explicit = ({ session }) => audio
-          ? (session.remaining_time_seconds != null && Number.isFinite(Number(book.end_time_seconds ?? book.duration_seconds ?? book.pages))
-            ? Number(book.end_time_seconds ?? book.duration_seconds ?? book.pages) - Number(session.remaining_time_seconds)
-            : session.current_time_seconds)
-          : session.current_page;
-        const positions = eligible.map(explicit);
-        const baseline = Number.isSafeInteger(book.carry_position) && book.carry_position <= positions[0]
-          ? book.carry_position : null;
-        if (!Object.hasOwn(erased, book.id.trim()) && !hasDeleted && eligible.length
-            && (eligible.length > 1 || baseline !== null)
-            && positions.every(Number.isSafeInteger) && positions.every((value, i) => !i || value >= positions[i - 1])) {
-          const first = eligible[0].session.date, last = eligible.at(-1).session.date;
-          const days = window.ReadingSchedule.parseDate(last) - window.ReadingSchedule.parseDate(first) + 1;
-          const before = baseline ?? positions[0];
-          const partial = baseline === null;
-          const amount = positions.at(-1) - before;
-          pace.textContent = `Recorded pace${partial ? ' (partial)' : ''}: ${Number((amount / days).toFixed(2))} ${audio ? 'seconds' : 'pages'}/calendar day, ${first} to ${last}. ${partial ? 'First session amount is unknown; ' : ''}Unlogged reading is not included.`;
-        } else {
-          pace.textContent = 'Recorded pace: insufficient reliable session data.';
+        for (const key of Object.keys(sessionsFile.sessions || {})) {
+          if (String(key).trim() !== id) continue;
+          const list = sessionsFile.sessions[key];
+          if (!Array.isArray(list)) continue;
+          if (Object.hasOwn(erased, id)) { sessionsFile.sessions[key] = []; continue; }
+          const deletedIds = new Set(list.filter(session => session?.deleted === true).map(session => String(session.id ?? '').trim()));
+          sessionsFile.sessions[key] = list.filter(session => session && session.deleted !== true
+            && !deletedIds.has(String(session.id ?? '').trim())
+            && !tombstones.has(String(session.id ?? '').trim()));
         }
-        row.append(pace);
-        if (entries.childElementCount) row.append(entries);
-        books.append(row);
       }
     }
-    if (books.childElementCount) historyDetail.append(books);
-    else {
-      const empty = document.createElement('p');
-      empty.textContent = 'No books in this plan.';
-      historyDetail.append(empty);
+  }
+  function makePastSource(plan, data, snapshot, offer) {
+    const recovery = !!plan.recovery;
+    const lineage = String(snapshot?.lineage || offer?.plan_id || plan.id || '').toLowerCase();
+    return {
+      key: `${recovery ? 'offer' : 'saved'}:${plan.id}`,
+      title: recovery ? 'Recovered edits' : 'Saved plan',
+      kind: recovery ? 'recovery' : 'saved',
+      id: plan.id, lineage, revision: null,
+      archivedAt: plan.archived_at || null,
+      offeredAt: recovery ? (offer?.offered_at || plan.archived_at || null) : null,
+      sourceTable: recovery ? 'reading_sync.offline_offer' : 'reading_sync.saved_plan',
+      receipt: null,
+      offer: recovery && offer ? Object.fromEntries(Object.entries(offer).filter(([key]) => key !== 'snapshot')) : null,
+      snapshot: recovery ? snapshot : null,
+      data: {
+        plan: data['plan.json'], books: data['books.json'],
+        sessions: data['sessions.json'], manifest: data['manifest.json'],
+      },
+    };
+  }
+  async function loadHistory() {
+    const scope = historyScope;
+    if (!scope) {
+      historyRequest++;
+      pastSources = []; serverRetainedRows = null;
+      board?.update({ past: [], retainedRows: null, pastStatus: 'Sign in to browse past reading plans.' });
+      return;
     }
-    const revisions = document.createElement('details'), label = document.createElement('summary'), list = document.createElement('div');
-    revisions.className = 'schedule-revisions';
-    label.textContent = 'Schedule revisions';
-    window.ReadingScheduleRevisions.display(list, window.ReadingScheduleRevisions.entries(plan, data['books.json']));
-    revisions.append(label, list);
-    historyDetail.append(revisions);
-    heading.focus();
+    if (!navigator.onLine) {
+      historyRequest++;
+      pastSources = []; serverRetainedRows = null;
+      board?.update({ past: [], retainedRows: null, pastStatus: 'Past reading plans are unavailable offline.' });
+      return;
+    }
+    const request = ++historyRequest;
+    pastSources = []; serverRetainedRows = null;
+    board?.update({ past: [], retainedRows: null, pastStatus: 'Loading past reading plans…' });
+    const active = () => scope === historyScope && scope === signedInScope(service.load()) && request === historyRequest;
+    try {
+      const [plans, retained, published] = await Promise.all([
+        service.rpc('list_saved_reading_plans', {}, scope),
+        service.rpc('read_retained_reading_sessions', {}, scope),
+        service.rpc('read_plan', {}, scope),
+      ]);
+      if (!active()) return;
+      if (!Array.isArray(plans) || plans.some(plan => !uuid(plan?.id) || !Number.isFinite(Date.parse(plan.archived_at)))) {
+        throw Error('Could not read the list of past plans.');
+      }
+      if (!validRetained(retained)) throw Error('Deletion information is unavailable.');
+      const currentSessions = published?.snapshot ? (await validate(published.snapshot))['sessions.json'] : null;
+      if (!active()) return;
+      const local = localSessionsFile();
+      const loaded = await Promise.all(plans.map(async plan => {
+        if (plan.recovery) {
+          const offer = await service.rpc('read_offline_reading_plan', { offer_id: plan.id }, scope);
+          if (offer?.id !== plan.id || !offer.recovery || offer.use_candidate !== false) throw Error('Could not read the recovered edits.');
+          const data = await validate(offer.snapshot);
+          hideErasedPastData(data, currentSessions, local, retained);
+          return makePastSource(plan, data, offer.snapshot, offer);
+        }
+        const snapshot = await service.rpc('read_saved_reading_plan', { plan_id: plan.id }, scope);
+        if (!uuid(snapshot?.lineage) || snapshot.lineage.toLowerCase() !== plan.id.toLowerCase()) {
+          throw Error('Could not read this saved plan.');
+        }
+        const data = await validate(snapshot);
+        hideErasedPastData(data, currentSessions, local, retained);
+        return makePastSource(plan, data, snapshot, null);
+      }));
+      if (!active()) return;
+      pastSources = loaded;
+      serverRetainedRows = retained;
+      let revision = null;
+      try { const state = readState(); if (state.scope === scope) revision = state.base?.revision ?? null; } catch { /* No sync base. */ }
+      const currentBundle = readBundleFiles();
+      board?.update({
+        current: currentBundle ? board.sourceFromBundle(currentBundle) : null,
+        revision,
+        past: pastSources,
+        retainedRows: serverRetainedRows,
+        pastStatus: plans.length ? '' : 'No past reading plans.',
+      });
+    } catch (error) {
+      if (!active()) return;
+      pastSources = []; serverRetainedRows = null;
+      board?.update({ past: [], retainedRows: null, pastStatus: `Past reading plans unavailable. ${error.message}` });
+    }
   }
   {
     addEventListener('storage', event => {
@@ -220,73 +262,32 @@
       try { readerStorage.assertCurrent(); } catch { return; }
       const previous = historyScope;
       historyConnection(service.load());
-      if (recovered || key === retainedKey || key === offlineKey || key === 'reading-plan-erased-books-v1') {
-        clearHistory();
-        if (history.open) historyStatus.textContent = 'History changed. Close and reopen past reading plans to refresh.';
+      const changed = recovered || key === retainedKey || key === offlineKey || key === 'reading-plan-erased-books-v1' || historyScope !== previous;
+      if (changed) {
+        if (isHistoryVisible()) loadHistory();
+        else clearHistory();
       }
       if (recovered || key === retainedKey || key === offlineKey || historyScope !== previous) renderSchedule();
     });
     addEventListener('offline', () => {
-      clearHistory();
-      if (history.open) historyStatus.textContent = 'Past reading plans are unavailable offline.';
+      historyRequest++;
+      pastSources = []; serverRetainedRows = null;
+      if (isHistoryVisible()) board?.update({ past: [], retainedRows: null, pastStatus: 'Past reading plans are unavailable offline.' });
+      else clearHistory();
     });
     addEventListener('reading-plan-saved', () => {
-      clearHistory();
-      if (history.open) historyStatus.textContent = 'Plan changed. Close and reopen past reading plans to refresh.';
+      if (isHistoryVisible()) {
+        historyRequest++;
+        pastSources = []; serverRetainedRows = null;
+        board?.update({ past: [], retainedRows: null, pastStatus: 'Plan changed. Reopen Historical data to refresh.' });
+      } else clearHistory();
     });
-    history.addEventListener('toggle', () => {
-      clearHistory();
-      if (!history.open) return;
-      if (!historyScope) { historyStatus.textContent = 'Sign in to browse past reading plans.'; return; }
-      if (!navigator.onLine) { historyStatus.textContent = 'Past reading plans are unavailable offline.'; return; }
-      const scope = historyScope;
-      readHistory(() => service.rpc('list_saved_reading_plans', {}, scope), plans => {
-        if (!Array.isArray(plans) || plans.some(plan => !uuid(plan?.id) || !Number.isFinite(Date.parse(plan.archived_at)))) {
-          throw Error('Could not read the list of past plans.');
-        }
-        historyStatus.textContent = plans.length ? '' : 'No past reading plans.';
-        for (const [index, plan] of plans.entries()) {
-          const item = document.createElement('li'), open = document.createElement('button');
-          open.type = 'button';
-          open.textContent = `${plan.recovery ? 'View recovered edits saved' : 'View plan saved'} ${new Date(plan.archived_at).toLocaleString()}`;
-          open.setAttribute('aria-label', `${open.textContent} (${index + 1} of ${plans.length})`);
-          open.addEventListener('click', () => {
-            historyStatus.textContent = '';
-            historyDetail.replaceChildren();
-            readHistory(async () => {
-              const retained = await service.rpc('read_retained_reading_sessions', {}, scope);
-              if (!Array.isArray(retained) || retained.some(row => typeof row?.id !== 'string'
-                  || !row.id.trim() || typeof row.book_id !== 'string' || !row.book_id.trim()
-                  || !uuid(row.plan_id) || typeof row.deleted !== 'boolean'
-                  || !['Physical books', 'Digital books', 'Audiobooks'].includes(row.format)
-                  || !Number.isSafeInteger(row.position) || !Number.isSafeInteger(row.start_position)
-                  || !Number.isFinite(window.ReadingSchedule.parseDate(row.date)))) throw Error('Deletion information is unavailable.');
-              const published = await service.rpc('read_plan', {}, scope);
-              const current = (await validate(published?.snapshot))['sessions.json'];
-              if (plan.recovery) {
-                const offer = await service.rpc('read_offline_reading_plan', { offer_id: plan.id }, scope);
-                if (offer?.id !== plan.id || !offer.recovery || offer.use_candidate !== false) throw Error('Could not read the recovered edits.');
-                return { data: await validate(offer.snapshot), snapshot: offer.snapshot, current, retained };
-              }
-              const snapshot = await service.rpc('read_saved_reading_plan', { plan_id: plan.id }, scope);
-              if (!uuid(snapshot?.lineage) || snapshot.lineage.toLowerCase() !== plan.id.toLowerCase()) {
-                throw Error('Could not read this saved plan.');
-              }
-              return { data: await validate(snapshot), current, retained };
-            }, ({ data, snapshot, current, retained }) => {
-              showSavedPlan(data, current, retained);
-              if (snapshot) {
-                const download = document.createElement('button');
-                download.type = 'button';
-                download.textContent = 'Download recovered plan ZIP';
-                download.onclick = () => downloadBundle(snapshot, 'recovered-reading-plan.zip');
-                historyDetail.append(download);
-              }
-            });
-          });
-          item.append(open); historyList.append(item);
-        }
-      });
+    addEventListener('reading-plan-section', event => {
+      if (event.detail === 'history') loadHistory();
+    });
+    board?.setDownloadHandler(key => {
+      const source = pastSources.find(item => item.key === key);
+      if (source?.snapshot) downloadBundle(source.snapshot, 'recovered-reading-plan.zip');
     });
     if (historyEnabled) {
       window.ReadingPlanHistory = { start: startPlan, retainedSessions };
@@ -519,7 +520,6 @@
     if (revision === null) return 'stale';
     if (row?.revision !== revision || !same(row.snapshot, candidate) || !unchanged()) return 'changed';
     stage(source, candidate, { scope: state.scope, base: row }, { rollover: true, inWriter });
-    history.open = false;
     clearHistory();
     clear(); text('Synced');
   }
