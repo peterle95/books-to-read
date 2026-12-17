@@ -2,15 +2,41 @@
 
 This context defines the language for planning books across a quarterly reading period and tracking progress against that plan.
 
+## Readers
+
+**Reader**:
+A person with their own reading plans, reading history, and reading preferences.
+_Avoid_: Shared login, household
+
+**Reading library**:
+A reader's collection of books, current and saved reading plans, reading history, and reading preferences.
+_Avoid_: Shared plan, book catalogue
+
+**Reading partner**:
+The other reader permitted to view a reader's entire reading library, but not change it.
+_Avoid_: Co-owner, editor
+
 ## Planning
 
 **Reading plan**:
 A dated set of books, reading relationships, deadlines, and rest days that describes the intended reading work for a planning period.
 _Avoid_: Daily calculation, rolling plan
 
+**Current reading plan**:
+The single reading plan in use by a reader. Starting another plan moves that reader's previous one into reading-plan history.
+_Avoid_: Latest saved copy, queued quarter
+
+**Queued quarter**:
+A draft for a future reading period. It becomes a reading plan when activated.
+_Avoid_: Current reading plan, archived plan
+
 **Baseline schedule**:
 The persisted schedule created when a reading plan is calculated, including each book's planned start date, deadline, and daily reading target.
 _Avoid_: Current pace, estimate
+
+**Schedule revision**:
+A saved version of a reading plan's schedule. An explicit baseline recalculation or deadline override creates a new revision; logging progress does not.
+_Avoid_: Sync revision, pace refresh
 
 **Current required pace**:
 The daily amount needed from the present date to finish a book's remaining work by its deadline; it does not alter the baseline schedule.
@@ -55,6 +81,22 @@ _Avoid_: Entry, log item
 **Reading history**:
 The collection of a book's reading sessions, used to review and manage how reading progressed over time.
 _Avoid_: Entries list, activity feed
+
+**Carry-forward progress**:
+The position at which an unfinished book starts in a new reading plan. It reflects earlier reading without counting it as a new session.
+_Avoid_: Opening session, copied sessions
+
+**Remove from plan**:
+Take a book out of the current reading plan while keeping its reading history. Deleting the book's data is a separate choice.
+_Avoid_: Delete book data
+
+**Delete book data**:
+Erase a book's recorded reading sessions and progress across plans while retaining its planned targets and deadlines. Restoring an older copy does not undo the deletion.
+_Avoid_: Remove from plan
+
+**Observed reading pace**:
+The rate of actual reading over a period, calculated from reading history.
+_Avoid_: Daily target, current required pace, reading projection
 
 **Day group**:
 A reading-history summary for one calendar date, combining that day's total reading and, when applicable, its individual reading sessions.
