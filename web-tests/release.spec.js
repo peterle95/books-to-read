@@ -331,7 +331,7 @@ test('charts default to unfinished reading, All includes finished books, and met
     const metrics = page.locator('#metrics-panel');
     await expect(metrics.locator('.metrics-stats')).toContainText('70pages left');
     await metrics.getByRole('tab', { name: 'Forecast' }).click();
-    await expect(metrics.locator('.forecast-card')).toHaveCount(1);
+    await expect(metrics.locator('.forecast-row')).toHaveCount(2);
   });
 });
 

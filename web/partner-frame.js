@@ -41,7 +41,7 @@ const readerStorage = (() => {
     '#quarter-shortcut', '#cancel-quarter', '#quarter-list button',
     '#chart-menu-toggle', '#chart-menu-back', '#chart-book-toggle', '#chart-book-menu button', '#chart-explore', '#chart-reset',
     '[data-chart-view]', '#metrics-open', '#metrics-close', '.metrics-tabs button', '.metrics-plan-toggle',
-    '.forecast-drill', '.forecast-back', '[data-forecast^="chip:"]',
+    '.chart-lines button', '.forecast-chips button',
     '#entries-dialog .android-select-trigger', '#android-select-options [role="option"]',
     '#history-board button', '#history-board select', '#history-board input',
   ].join(',');

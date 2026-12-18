@@ -97,6 +97,34 @@ test('one category capacity serves the queue and simultaneous members proportion
   expect(result.unchanged).toBe(true);
 });
 
+test('flat pace keeps exact boundaries, same-day transitions, rest days and the horizon', async ({ page }) => {
+  await page.goto('./');
+  const result = await page.evaluate(() => {
+    const { model, flatPace } = window.ReadingProjection;
+    const { parseDate, iso } = window.ReadingSchedule;
+    const today = '2026-10-01', day = parseDate(today);
+    const books = [5, 5, 4, 8, 3].map((total, index) => ({
+      id: `${index}`, number: index + 1, total, completed: index ? 0 : total, remaining: index ? total : 0,
+    }));
+    const format = model({ sections: [{ label: 'Physical books', books, groups: [[3, 4]] }], today }).formats[0];
+    const state = { startDate: today, restDays: [{ start: '2026-10-03', end: '2026-10-03' }] };
+    const summarize = (pace, horizon = '2026-10-31') => [...flatPace(format, state, today, horizon, pace)]
+      .map(([id, book]) => [id, book.start === null ? null : iso(book.start), book.finish === null ? null : iso(book.finish),
+        [1, 2, 3].map((offset) => book.atDay(day + offset))]);
+    return { fast: summarize(10), exact: summarize(5), paused: summarize(0), bounded: summarize(5, '2026-10-04') };
+  });
+  expect(result.fast).toEqual([
+    ['1', '2026-10-02', '2026-10-02', [5, 5, 5]],
+    ['2', '2026-10-02', '2026-10-04', [1, 1, 4]],
+    ['3', '2026-10-02', '2026-10-04', [3, 3, 8]],
+    ['4', '2026-10-04', '2026-10-04', [0, 0, 3]],
+  ]);
+  expect(result.exact[1].slice(1, 3)).toEqual(['2026-10-04', '2026-10-06']);
+  expect(result.paused.every(([, start, finish, values]) => start === null && finish === null && values.every((value) => value === 0))).toBe(true);
+  expect(result.bounded[1].slice(1, 3)).toEqual(['2026-10-04', null]);
+  expect(result.bounded[3].slice(1, 3)).toEqual([null, null]);
+});
+
 test('sampled finish quantiles match progress crossings, retain zeros and are deterministic', async ({ page }) => {
   await page.goto('./');
   const result = await page.evaluate(() => {
@@ -188,7 +216,7 @@ test('unfinished paths keep a censored late bound and finished books consume no 
   expect(result.open.lowerEnd).toBeLessThan(60);
 });
 
-test('chart legend, Overview, Forecast and Timeline agree without changing imported data', async ({ page }) => {
+test('natural estimates stay independent of the Date ledger experiment and never change imported data', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-10-01T12:00:00'));
   const baseline_schedule = { start_date: '2026-09-01', deadline: '2026-10-02', daily_target: 2 };
   const data = {
@@ -227,12 +255,12 @@ test('chart legend, Overview, Forecast and Timeline agree without changing impor
   const panel = page.locator('#metrics-panel');
   await expect(panel.locator('.metrics-callout')).toContainText('Forecast deadline risk: Projection example');
   await panel.getByRole('tab', { name: 'Forecast' }).click();
-  await expect(panel.locator('.forecast-result b')).toHaveText('Oct 13');
-  await expect(panel.locator('.forecast-result')).toContainText('P10–P90 range Oct 13');
-  await expect(panel.getByRole('slider')).toHaveAttribute('aria-valuetext', '10 p');
-  await panel.getByRole('slider').fill('20');
-  await expect(panel.locator('.forecast-result')).toContainText('Hypothetical');
-  await expect(panel.locator('.forecast-result b')).toHaveText('Oct 7');
+  await expect(panel.locator('.forecast-summary b').first()).toHaveText('Oct 13');
+  await expect(panel.getByRole('spinbutton')).toHaveValue('10');
+  await panel.getByRole('spinbutton').fill('20');
+  await expect(panel.locator('.forecast-summary b').first()).toHaveText('Oct 7');
+  await expect(panel.locator('.forecast-comparison')).toHaveText('My pace → What if');
+  await expect(page.locator('[data-series="trial"]')).toHaveCount(1);
   await panel.getByRole('tab', { name: 'Timeline' }).click();
   await expect(panel.locator('.metrics-deadlines')).toContainText('Baseline Oct 2 · predicted Oct 13 · P10–P90 Oct 13');
   await expect(panel.locator('.metrics-predicted-finish')).toHaveAttribute('title', 'Predicted finish Oct 13');

@@ -94,9 +94,10 @@ test('the forecast uses retained work from removed books without charging audio 
   await button(page, 'Charts').click();
   const metrics = page.locator('#metrics-panel');
   await metrics.getByRole('tab', { name: 'Forecast' }).click();
-  await expect(metrics.getByRole('slider', { name: 'Physical books daily pace' })).toHaveAttribute('aria-valuetext', '7.6 p');
-  await expect(metrics.locator('.forecast-result')).toContainText('Not enough history (2/7 completed observation days)');
-  await expect(metrics.getByRole('slider', { name: 'Audiobooks daily pace' })).toHaveCount(0);
+  await expect(metrics.getByRole('spinbutton', { name: /Physical books pace/ })).toHaveValue('8');
+  await expect(metrics.locator('.forecast-observed')).toContainText('7.6 pages / reading day');
+  await expect(metrics.locator('.forecast-observed')).toContainText('Not enough history (2/7 completed observation days)');
+  await expect(metrics.getByRole('button', { name: 'Audiobooks' })).toHaveCount(0);
 });
 
 test('activating a queued quarter keeps the same book and projects from its surviving sessions', async ({ page, context }) => {

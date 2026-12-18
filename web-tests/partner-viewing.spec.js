@@ -117,10 +117,14 @@ test('partner uses every reading view without actions, own erasures, credentials
   expect(await dates()).toEqual(fullDates);
   await explore.click();
   await expect(explore).toHaveAttribute('aria-pressed', 'true');
+  const actual = frame.getByRole('button', { name: 'Actual', exact: true });
+  await actual.click();
+  await expect(actual).toHaveAttribute('aria-pressed', 'false');
+  await expect(frame.locator('[data-series="actual"]')).toHaveCount(0);
   await frame.getByRole('button', { name: 'Chart menu', exact: true }).click();
   await frame.getByRole('button', { name: 'Metrics', exact: true }).click();
   await frame.getByRole('tab', { name: 'Forecast', exact: true }).first().click();
-  await expect(frame.locator('#metrics-page-view .forecast-card').first()).toBeVisible();
+  await expect(frame.locator('#metrics-page-view .forecast-ledger')).toBeVisible();
   await frame.getByRole('button', { name: 'Back to charts', exact: true }).click();
   await frame.getByRole('button', { name: 'Session', exact: true }).click();
   await frame.getByRole('button', { name: 'Settings', exact: true }).click();
@@ -215,8 +219,9 @@ test('desktop browsing includes queued quarters, all formats, preferences and re
   await frame.getByRole('button', { name: 'Cancel', exact: true }).click();
   await frame.getByRole('button', { name: 'Charts', exact: true }).click();
   await frame.getByRole('tab', { name: 'Forecast', exact: true }).click();
-  await expect(frame.locator('.forecast-card').first()).toBeVisible();
-  await expect(frame.locator('input[type="range"]').first()).toBeDisabled();
+  await expect(frame.locator('.forecast-ledger')).toBeVisible();
+  await expect(frame.locator('.forecast-ledger input[type="number"]')).toBeDisabled();
+  await expect(frame.getByRole('button', { name: 'Back to my pace' })).toHaveCount(0);
   await frame.getByRole('tab', { name: 'Timeline', exact: true }).click();
   await expect(frame.locator('.metrics-gantt')).toBeVisible();
   await frame.getByRole('button', { name: 'Session', exact: true }).click();
