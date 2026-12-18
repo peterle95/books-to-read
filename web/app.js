@@ -167,29 +167,21 @@ async function validateBundleBytes(buffers) {
     return parsed;
 }
 
-async function repairBundleHistory(parsed, buffers) {
-  const manifest = parsed['manifest.json'];
-  const erased = window.eraseReadingBooks(parsed['books.json'], parsed['sessions.json']);
+async function repairBundleHistory(parsed, encoded) {
+  const plan = parsed['plan.json'], books = parsed['books.json'];
+  const sessions = parsed['sessions.json'], manifest = parsed['manifest.json'];
+  const erased = window.eraseReadingBooks(books, sessions);
   let repaired = erased;
-  for (const section of parsed['books.json'].sections) {
+  for (const section of books.sections) {
     for (const book of section.books || []) {
-      repaired = window.recalculateReadingHistory(book, parsed['sessions.json'].sessions[book.id.trim()], section.label, false) || repaired;
+      repaired = window.recalculateReadingHistory(book, sessions.sessions[book.id.trim()], section.label, false) || repaired;
     }
   }
-  if (!repaired) return false;
+  if (!repaired) return encoded;
   if (manifest.revision === Number.MAX_SAFE_INTEGER) throw Error('Cannot increment bundle revision.');
-  const encoder = new TextEncoder();
-  buffers['sessions.json'] = encoder.encode(JSON.stringify(parsed['sessions.json']));
-  if (erased) {
-    buffers['books.json'] = encoder.encode(JSON.stringify(parsed['books.json']));
-    manifest.files['books.json'] = await digest(buffers['books.json']);
-  }
-  manifest.revision += 1;
-  manifest.last_modified = new Date().toISOString();
-  manifest.modified_by = 'web app';
-  manifest.files['sessions.json'] = await digest(buffers['sessions.json']);
-  buffers['manifest.json'] = encoder.encode(JSON.stringify(manifest));
-  return true;
+  const updates = { 'sessions.json': sessions };
+  if (erased) updates['books.json'] = books;
+  return { ...encoded, ...await encodeBundleChanges({ encoded, plan, books, sessions, manifest }, updates) };
 }
 
 const bundleForm = document.querySelector('#bundle-form');
@@ -297,11 +289,12 @@ bundleForm.addEventListener('submit', async (event) => {
     const manifest = parsed['manifest.json'];
     const id = planLineage(manifest.lineage);
     if (Object.hasOwn(manifest, 'lineage') && !id) throw Error('Invalid plan ID in manifest.json.');
-    await repairBundleHistory(parsed, buffers);
     if (id) {
       delete manifest.lineage;
       buffers['manifest.json'] = new TextEncoder().encode(JSON.stringify(manifest));
     }
+    const snapshot = Object.fromEntries(names.map(name => [name, encodeFile(new Uint8Array(buffers[name]))]));
+    const encoded = await repairBundleHistory(parsed, snapshot);
     let target;
     if (!id && (current || Object.keys(archives).length)) {
       target = await chooseOlderBackupTarget(current?.encoded, archives);
@@ -320,7 +313,6 @@ bundleForm.addEventListener('submit', async (event) => {
       throw Error('Sign out of plan history sync before importing a backup.');
     }
     window.checkOfflinePlanWrite?.(true);
-    const encoded = Object.fromEntries(names.map(name => [name, encodeFile(new Uint8Array(buffers[name]))]));
     encoded.lineage = id || (target === 'current' ? currentId : target !== 'separate' ? target : null) || crypto.randomUUID();
     const archiveOnly = target !== 'current' && target !== 'separate';
     const archiveCurrent = target === 'separate' && current;
