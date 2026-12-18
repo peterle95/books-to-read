@@ -406,6 +406,44 @@ test('target line and Session target stay fixed while reading today', async ({ p
   await expect.poll(targetStart).toEqual(before);
 });
 
+test('Charts and Session keep page 37 as today’s target despite a future session', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-18T12:00:00'));
+  const baseline_schedule = { start_date: '2026-12-09', deadline: '2026-12-27', daily_target: 2 };
+  await importFixture(page, {
+    'plan.json': { schema_version: 2, start_date: '2026-12-01', end_date: '2026-12-31', end_label: 'Quarter end' },
+    'books.json': { schema_version: 2, sections: [
+      { label: 'Physical books', simultaneous_groups: [], books: [{ id: 'paper', number: 1, title: 'Paper', start_page: 1,
+        end_page: 100, current_page: 60, baseline_schedule }] },
+      { label: 'Digital books', simultaneous_groups: [], books: [] },
+      { label: 'Audiobooks', simultaneous_groups: [], books: [] },
+    ] },
+    'sessions.json': { schema_version: 2, sessions: { paper: [
+      { id: 'yesterday', date: '2026-12-17', current_page: 30, pages_read: 30 },
+      { id: 'tomorrow', date: '2026-12-19', current_page: 60, pages_read: 30 },
+    ] } },
+  });
+  const checkChart = async (read, need) => {
+    await page.getByRole('button', { name: 'Charts', exact: true }).click();
+    // Today is the middle day of the saved book window.
+    await page.locator('.chart-explore-surface').first().click();
+    await expect(page.locator('.chart-day-readout text')).toHaveText([
+      'Dec 18', `Target 37 · Read ${read}`, `Need ${need}/day`,
+    ]);
+  };
+  await checkChart(30, 7);
+  await page.getByRole('button', { name: 'Session', exact: true }).click();
+  await page.getByRole('button', { name: 'Choose book Paper' }).click();
+  const target = page.locator('.session-metrics strong').first();
+  await expect(target).toHaveText('37');
+  await page.locator('#session-position').fill('40');
+  await page.getByRole('button', { name: 'Add session' }).click();
+  await expect(page.locator('#session-position')).toHaveValue('');
+  await expect(target).toHaveText('37');
+  await expect(page.locator('.session-metrics')).toHaveAttribute('data-completed', 'true');
+  await checkChart(40, 6);
+  expect(await page.evaluate(() => readBundleFiles().books.sections[0].books[0].baseline_schedule)).toEqual(baseline_schedule);
+});
+
 test('Metrics tabs show every format without rewriting imported false options', async ({ page }) => {
   const original = await importFixture(page);
   await page.getByRole('button', { name: 'Charts', exact: true }).click();
