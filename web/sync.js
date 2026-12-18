@@ -55,9 +55,7 @@
       return [name, Uint8Array.from(atob(s[name]), c => c.charCodeAt(0))];
     }));
     const data = await validateBundleBytes(bytes);
-    if (!repair) return data;
-    if (!await repairBundleHistory(data, bytes)) return s;
-    return { ...s, 'sessions.json': encodeFile(bytes['sessions.json']), 'manifest.json': encodeFile(bytes['manifest.json']) };
+    return repair ? repairBundleHistory(data, s) : data;
   }
   function summary(data) {
     if (!data) return 'No plan';
