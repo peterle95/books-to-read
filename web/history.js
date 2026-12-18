@@ -15,6 +15,10 @@ window.formatReadingTime = (value) => {
   const seconds = Math.max(0, Math.round(value));
   return `${Math.floor(seconds / 3600)}:${String(Math.floor(seconds / 60) % 60).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
 };
+window.readingBookProgress = (book, audio) => {
+  const units = window.ReadingSchedule.units(book, audio);
+  return { audio, units, percent: Math.floor(units.completed * 100 / Math.max(1, units.total)) };
+};
 window.compareReadingSessions = (a, b, aPosition, bPosition) => {
   const left = a.id.trim(), right = b.id.trim();
   return window.ReadingSchedule.parseDate(a.date) - window.ReadingSchedule.parseDate(b.date)
@@ -39,15 +43,23 @@ function readingSessionChain(book, sessions, label) {
   const deleted = new Set(sessions.filter((session) => session.deleted === true).map((session) => session.id.trim()));
   return { audio, start, end, baseline, currentKey, amountKey, ordered, positions, deleted };
 }
-window.visibleReadingSessions = (book, sessions, label) => {
-  const { ordered, positions, deleted } = readingSessionChain(book, sessions, label);
+// Saved snapshots can omit contributions. Derive them without repairing the snapshot.
+window.readingSessionDetails = (book, sessions, label) => {
+  const { ordered, positions, deleted, baseline, amountKey } = readingSessionChain(book, sessions, label);
+  const seen = new Set();
+  let previous = baseline;
   return ordered.flatMap((session) => {
     const id = session.id.trim();
-    if (deleted.has(id)) return [];
-    deleted.add(id); // Ignore duplicate legacy copies of the same session.
-    return [{ session, position: positions.get(session) }];
+    if (seen.has(id)) return [];
+    seen.add(id); // Ignore duplicate legacy copies of the same session.
+    const position = positions.get(session), removed = deleted.has(id);
+    const amount = removed ? session[amountKey] ?? 0 : position - previous;
+    if (!removed) previous = position;
+    return [{ session, position, amount, deleted: removed }];
   });
 };
+window.visibleReadingSessions = (book, sessions, label) => window.readingSessionDetails(book, sessions, label)
+  .filter(row => !row.deleted).map(({ session, position }) => ({ session, position }));
 window.recalculateReadingHistory = (book, sessions, label, sort = true) => {
   const { audio, start, end, baseline, currentKey, amountKey, ordered, positions, deleted } = readingSessionChain(book, sessions, label);
   let previous = baseline, changed = ordered.some((session, index) => session !== sessions[index]);

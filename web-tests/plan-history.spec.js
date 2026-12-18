@@ -75,6 +75,66 @@ test('historical audio sessions stay separate and offline hides past plans', asy
   await expect(page.locator('#saved-plans-status')).toContainText('unavailable offline');
 });
 
+test('historical data uses the book range and keeps unfinished books reading in current and saved plans', async ({ page, context }) => {
+  await page.clock.setFixedTime(new Date('2026-11-25T12:00:00'));
+  let existing = { lineage: randomUUID(), ...Object.fromEntries(
+    Object.entries(fixtureBundle('history-transfer')).map(([name, bytes]) => [name, bytes.toString('base64')])) };
+  existing = changeFile(existing, 'books.json', file => {
+    Object.assign(file.sections[0].books[1], { end_page: 200, pages: 200, current_page: 199, pages_read: 199 });
+    Object.assign(file.sections[2].books[0], {
+      start_time_seconds: 600, end_time_seconds: 1800, duration_seconds: 1200, carry_position: 900,
+      current_time_seconds: 1200, time_listened_seconds: 600, remaining_time_seconds: 600,
+    });
+  });
+  existing = changeFile(existing, 'sessions.json', file => {
+    file.sessions.audio = [{ id: randomUUID(), date: '2026-11-02', current_time_seconds: 1200, time_listened_seconds: 300 }];
+    file.retained = { earlier: { id: 'earlier', book_id: 'removed', format: 'Physical books',
+      date: '2026-11-01', position: 15, start_position: 5, deleted: false } };
+  });
+  const cloud = await setup({ page, context, existing });
+  const archived = changeFile({ ...existing, lineage: randomUUID() }, 'sessions.json', file => {
+    // Older snapshots can store only the time left, not the session's contribution.
+    file.sessions.audio = [{ id: randomUUID(), date: '2026-11-02', remaining_time_seconds: 600 }];
+  });
+  cloud.saved.set(archived.lineage, archived);
+  const before = await page.evaluate(() => readerStorage.getItem('reading-plan-bundle-v1'));
+  await button(page, 'Historical data').click();
+  const past = page.locator('#saved-plan-detail');
+  await past.locator('.b-past-card > summary').click();
+  const audio = page.locator('.b-book').filter({ hasText: 'Audio history' });
+  const paper = page.locator('.b-book').filter({ hasText: 'Paper companion' });
+  await expect(audio).toContainText('0:10:00 of 0:20:00 · 50%');
+  await expect(audio).toContainText('10m left');
+  await expect(paper).toContainText('p. 199 of 200 · 99%');
+  await expect(paper.getByText('reading', { exact: true })).toBeVisible();
+  const savedAudio = past.locator('details.plain').filter({ has: page.locator('summary b', { hasText: 'Audio history' }) });
+  await expect(savedAudio.locator('summary')).toContainText('0:10:00 of 0:20:00 · 50%');
+  await expect(past.locator('summary').filter({ hasText: 'Paper companion' })).toContainText('p. 199 of 200 · 99%');
+  await audio.getByRole('button', { name: 'Show 1 session' }).click();
+  await savedAudio.locator('summary').click();
+  for (const card of [audio, savedAudio]) {
+    await expect(card.locator('.b-session-line .r')).toHaveText(['0:20:00 · +5m']);
+  }
+  await button(page, 'Open snapshot JSON').click();
+  await page.locator('[data-field="b-json-source"]').selectOption({ label: 'Saved plan' });
+  await page.locator('[data-field="b-json-file"]').selectOption('sessions.json');
+  expect(JSON.parse(await page.locator('#b-json-pre').textContent())['sessions.json'])
+    .toEqual(JSON.parse(Buffer.from(archived['sessions.json'], 'base64')));
+  await button(page, 'Close').click();
+
+  await context.setOffline(true);
+  await expect(past).toBeEmpty();
+  await button(page, 'Open snapshot JSON').click();
+  await page.locator('[data-field="b-json-file"]').selectOption('retained_session');
+  const rows = JSON.parse(await page.locator('#b-json-pre').textContent());
+  expect(rows.filter(row => row.book_id === 'audio')).toMatchObject([
+    { plan_id: existing.lineage, start_position: 900, position: 1200, deleted: false },
+  ]);
+  expect(rows.find(row => row.book_id === 'removed')).toMatchObject({ start_position: 5, position: 15 });
+  expect(await page.evaluate(() => readerStorage.getItem('reading-plan-bundle-v1'))).toBe(before);
+  expect(cloud.writes).toEqual([]);
+});
+
 test('the forecast uses retained work from removed books without charging audio as pages', async ({ page, context }) => {
   await page.clock.setFixedTime(new Date('2026-04-04T12:00:00'));
   const cloud = await setup({ page, context });

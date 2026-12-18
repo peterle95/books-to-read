@@ -46,11 +46,7 @@ const bookTargets = (current, label) => {
   try { return { targets: window.ReadingSchedule.todayReading(current.plan, current.books, label) }; }
   catch (error) { return { targets: {}, error: error.message }; }
 };
-const bookProgress = (book, label) => {
-  const audio = isAudioFormat(label);
-  const units = window.ReadingSchedule.units(book, audio);
-  return { audio, units, percent: Math.floor(units.completed * 100 / Math.max(1, units.total)) };
-};
+const bookProgress = (book, label) => window.readingBookProgress(book, isAudioFormat(label));
 
 // Progress and title-only edits do not change what was originally scheduled.
 const scheduleInputs = (section) => JSON.stringify([
@@ -912,11 +908,10 @@ const renderHistory = (current) => {
     return;
   }
   const { section, book } = history;
-  const audio = section.label.trim() === 'Audiobooks';
+  const { audio, units, percent } = bookProgress(book, section.label);
   const events = [...(current.sessions.sessions[book.id] || [])].filter((session) => !session.deleted).reverse();
   const summary = document.createElement('p');
-  const progress = window.ReadingSchedule.units(book, audio);
-  summary.textContent = `${audio ? 'Time left ' + window.formatReadingTime(progress.remaining) : 'Current page ' + (book.current_page ?? book.start_page)} | ${Math.floor(progress.completed * 100 / Math.max(1, progress.total))}% | total recorded ${audio ? window.formatReadingTime(events.reduce((sum, session) => sum + session.time_listened_seconds, 0)) : events.reduce((sum, session) => sum + session.pages_read, 0)} | last read ${events[0]?.date || '-'}`;
+  summary.textContent = `${audio ? 'Time left ' + window.formatReadingTime(units.remaining) : 'Current page ' + (book.current_page ?? book.start_page)} | ${percent}% | total recorded ${audio ? window.formatReadingTime(events.reduce((sum, session) => sum + session.time_listened_seconds, 0)) : events.reduce((sum, session) => sum + session.pages_read, 0)} | last read ${events[0]?.date || '-'}`;
   const heading = document.createElement('h3');
   heading.textContent = book.title;
   const groups = new Map();
