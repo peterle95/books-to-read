@@ -168,7 +168,11 @@ body:has(#screen-charts:not([hidden])) main { padding-top: 0; }
 #metrics-open { min-height: 56px; margin: 0; font-size: 1.0625rem; font-weight: 600; background: #f7ede2; border-color: #d6baa1; color: #3a241a; }
 #charts-all { display: block; width: 100%; margin: 0 0 8px; }
 .chart-panel-control { cursor: pointer; }
-.reading-chart-plot.explore-enabled .chart-explore-surface { cursor: grab; }
+.reading-chart-plot.chart-crosshair-active {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='25' height='25' viewBox='0 0 25 25'%3E%3Cpath d='M12 2V8M12 16V22M2 12H8M16 12H22M12 11V13' fill='none' stroke='white' stroke-width='4'/%3E%3Cpath d='M12 2V8M12 16V22M2 12H8M16 12H22M12 11V13' fill='none' stroke='black' stroke-width='2'/%3E%3C/svg%3E") 12 12, crosshair;
+}
+.chart-crosshair { visibility: hidden; stroke: #59616b; stroke-width: 1; stroke-dasharray: 6 5; }
+.chart-crosshair-active .chart-crosshair { visibility: visible; }
 /* SVG shape-level touch-action does not reliably prevent browser takeover. */
 .reading-chart-plot.explore-enabled { touch-action: none; user-select: none; }
 .reading-chart-plot:focus-visible { outline: 2px solid #6f4e37; outline-offset: -2px; }

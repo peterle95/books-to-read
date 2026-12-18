@@ -48,6 +48,8 @@ After importing a bundle, **Reading projections** estimates when each book will 
 
 The red **Reset view** button next to **Explore view** restores the full timeline without changing Explore mode or panel expansion.
 
+Hover either plot with a mouse to show a crosshair cursor and dashed guides. The vertical guides align dates across both panels; the horizontal guide follows the mouse within the hovered panel. These visual guides also work with Explore view off and do not select a day or change saved data.
+
 ## Plan the next quarter
 
 Each imported bundle can carry a next-quarter plan. Set the quarter start to 1 January, 1 April, 1 July or 1 October, then add planned books with a section, title and page or time range. **Edit** changes a planned book while retaining its stable ID; **Remove** deletes it. These actions write the plan into `books.json` and re-checksum the bundle; the other files keep their imported bytes.

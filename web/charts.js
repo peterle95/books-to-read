@@ -299,6 +299,12 @@
       svg.append(surface);
       return surface;
     });
+    // A stable, non-interactive overlay follows the mouse without redrawing data.
+    const crosshair = svgElement('g', { class: 'chart-crosshair', 'aria-hidden': 'true', 'pointer-events': 'none' });
+    const guides = Array.from({ length: 3 }, () => svgElement('line'));
+    crosshair.append(...guides);
+    svg.append(crosshair);
+    let hover = null;
     // Expansion lives in a corner control so a tap anywhere else can inspect a day.
     const controls = ['main', 'daily'].map((panel, index) => {
       const control = svgElement('g', { class: 'chart-panel-control', role: 'button', tabindex: 0,
@@ -436,6 +442,7 @@
           fill: index ? '#4a3328' : '#3a241a', 'font-size': index ? 10 : 11, 'font-weight': index ? 400 : 600 }, line)));
         plot.append(card);
       }
+      drawCrosshair();
     };
     const point = (event) => {
       const box = svg.getBoundingClientRect();
@@ -444,6 +451,21 @@
     };
     const insidePlot = ({ x, y }) => x >= left && x <= right
       && ((y >= top && y <= bottom - displayedHeight - 28) || (y >= bottom - displayedHeight && y <= bottom));
+    const drawCrosshair = () => {
+      const visible = hover !== null && insidePlot(hover);
+      svg.classList.toggle('chart-crosshair-active', visible);
+      if (!visible) return;
+      [[top, bottom - displayedHeight - 28], [bottom - displayedHeight, bottom]].forEach(([y1, y2], index) => {
+        for (const [key, value] of Object.entries({ x1: hover.x, x2: hover.x, y1, y2 })) guides[index].setAttribute(key, value);
+      });
+      for (const [key, value] of Object.entries({ x1: left, x2: right, y1: hover.y, y2: hover.y })) guides[2].setAttribute(key, value);
+    };
+    const clearHover = () => { hover = null; drawCrosshair(); };
+    const updateHover = (event) => {
+      const position = point(event);
+      hover = event.pointerType === 'mouse' && !event.target.closest?.('.chart-panel-control') && insidePlot(position) ? position : null;
+      drawCrosshair();
+    };
     const setView = (first, span) => {
       view = boundedView(first, span);
       viewport = view.first === start && view.last === end ? null : view;
@@ -468,6 +490,7 @@
       pointers.clear();
       gesture = null;
       for (const id of ids) if (svg.hasPointerCapture(id)) svg.releasePointerCapture(id);
+      clearHover();
     };
     const events = new AbortController();
     const listen = (type, handler, options = {}) => svg.addEventListener(type, handler, { ...options, signal: events.signal });
@@ -477,6 +500,8 @@
       cancelAnimationFrame(viewFrame);
     };
     window.addEventListener('blur', cancelGesture, { signal: events.signal });
+    listen('pointerenter', updateHover);
+    listen('pointerleave', clearHover);
     listen('wheel', (event) => {
       if (!explore || event.ctrlKey || event.metaKey || event.altKey || pointers.size
           || event.target.closest?.('.chart-panel-control') || !insidePlot(point(event)) || !Number.isFinite(event.deltaY) || !event.deltaY) return;
@@ -485,6 +510,7 @@
       zoom((point(event).x - left) / (right - left), Math.exp(Math.max(-300, Math.min(300, pixels)) * .002));
     }, { passive: false });
     listen('pointerdown', (event) => {
+      if (event.pointerType !== 'mouse') clearHover();
       if (!explore || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || pointers.size >= 2
           || event.target.closest?.('.chart-panel-control') || !insidePlot(point(event))) return;
       if (!pointers.size) suppressClick = false;
@@ -495,6 +521,7 @@
       rebase();
     });
     listen('pointermove', (event) => {
+      updateHover(event);
       if (!pointers.has(event.pointerId)) return;
       pointers.set(event.pointerId, point(event));
       const [a, b] = [...pointers.values()];
@@ -512,6 +539,7 @@
       rebase();
     });
     for (const type of ['pointercancel', 'lostpointercapture']) listen(type, (event) => {
+      if (type === 'pointercancel') clearHover();
       if (pointers.has(event.pointerId)) cancelGesture();
     });
     listen('dblclick', (event) => {

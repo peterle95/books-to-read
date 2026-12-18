@@ -103,6 +103,9 @@ test('partner uses every reading view without actions, own erasures, credentials
   await expect(frame.locator('#charts svg').first()).toBeVisible();
   const explore = frame.getByRole('button', { name: 'Explore view', exact: true });
   const chart = frame.locator('#charts > figure > svg');
+  await frame.locator('#chart-book-toggle').click();
+  await chart.locator('.chart-explore-surface').first().hover();
+  await expect(chart.locator('.chart-crosshair')).toBeVisible();
   const dates = () => chart.evaluate(svg => [Number(svg.dataset.firstDay), Number(svg.dataset.lastDay)]);
   const fullDates = await dates();
   await expect(explore).toHaveAttribute('aria-pressed', 'true');
