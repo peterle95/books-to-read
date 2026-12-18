@@ -202,7 +202,7 @@
     }
     return baselines;
   };
-  const chart = (book, label, sessions, state, baselines, forecast, trial) => {
+  const chart = ({ book, label, sessions, state, baselines, forecast }, trial, planSessions) => {
     const today = window.ReadingSchedule.today(), day = parseDate(today);
     const showProjection = visible.has('projection');
     const shown = [...series.slice(-1), ...series.slice(0, -1)].filter(({ key }) =>
@@ -231,15 +231,7 @@
     for (const session of ordered) dailyRead.set(parseDate(session.date), (dailyRead.get(parseDate(session.date)) || 0) + Number(audio ? session.time_listened_seconds : session.pages_read));
     const initialDays = scheduledStart < start ? availableDayCount(iso(scheduledStart), iso(start - 1), state.restDays) : 0;
     let plannedDays = initialDays;
-    const completed = Math.min(progress.total, Math.max(0, forecast.completed));
-    // Freeze the target at the start of today: reading logged today moves Actual only.
-    const todayRead = dailyRead.get(day) || 0;
-    const completedBefore = Math.min(progress.total, Math.max(0, completed - todayRead));
-    const targetRemaining = Math.max(0, progress.total - completedBefore);
-    const targetFrom = completedBefore > 0 && day > scheduledStart ? day : scheduledStart;
-    const targetDays = availableDayCount(iso(Math.max(day, scheduledStart)), iso(deadline), state.restDays);
-    const targetPace = targetDays ? targetRemaining / targetDays : 0;
-    let targetSeen = targetFrom < day ? availableDayCount(iso(targetFrom), iso(day - 1), state.restDays) : 0;
+    const target = window.ReadingSchedule.bookTarget(book, label, planSessions, { start: scheduledStart, deadline, today: day, rest });
     const data = [];
     let daysRemaining = availableDayCount(iso(Math.max(start, scheduledStart)), iso(Math.max(start, deadline)), state.restDays);
     for (let date = start; date <= end; date += 1) {
@@ -248,15 +240,8 @@
       const actual = date < day ? actualOn(date) : forecast.completed;
       const required = date > deadline ? -1 : date < day ? dailyRead.get(date) || 0
         : date >= scheduledStart && isReading && daysRemaining ? Math.ceil((progress.total - actual) / daysRemaining - 1e-9) : 0;
-      let target = -1;
-      if (date >= day && date >= targetFrom) {
-        if (date <= deadline && isReading) targetSeen += 1;
-        if (targetRemaining <= 0 || date > deadline) target = progress.total;
-        else if (targetPace > 0) target = Math.min(progress.total, completedBefore + Math.ceil(targetPace * targetSeen - 1e-9));
-        else target = completedBefore;
-      }
       data.push({ date, planned: date > deadline ? progress.total : Math.min(progress.total, Math.ceil((baseline?.dailyTarget || 0) * plannedDays - 1e-9)),
-        target, actual, required,
+        target: date >= day && date >= scheduledStart ? target.atDay(date) : -1, actual, required,
          projection: date >= day ? forecast.atDay(date) : -1,
          trial: trial && date >= day ? trial.atDay(date) : -1,
         lower: date >= day && forecast.rangeAvailable ? forecast.atDay(date, 0) : -1,
@@ -671,7 +656,7 @@
         selected.state, window.ReadingSchedule.today(), natural.horizon, chartTrial.pace).get(selected.forecast.id);
       if (trial) lineHint.textContent = '';
       lineControls.hidden = false;
-      chartContainer.replaceChildren(chart(selected.book, selected.label, selected.sessions, selected.state, selected.baselines, selected.forecast, trial));
+      chartContainer.replaceChildren(chart(selected, trial, bundle.sessions[selected.book.id.trim()]));
       if (restoreFocus) chartContainer.querySelector('svg').focus({ preventScroll: true });
       bookSummary.textContent = bookSummary.title = selected.book.title;
     } else {
