@@ -39,7 +39,7 @@ const readerStorage = (() => {
     '#books-formats button', '.books-card', '.books-tile', '.books-finished button',
     '#book-detail-back', '#book-detail-close', '#rest-days-open', '#close-rest-days',
     '#quarter-shortcut', '#cancel-quarter', '#quarter-list button',
-    '#chart-menu-toggle', '#chart-menu-back', '#chart-book-toggle', '#chart-book-menu button',
+    '#chart-menu-toggle', '#chart-menu-back', '#chart-book-toggle', '#chart-book-menu button', '#chart-explore', '#chart-reset',
     '[data-chart-view]', '#metrics-open', '#metrics-close', '.metrics-tabs button', '.metrics-plan-toggle',
     '.forecast-drill', '.forecast-back', '[data-forecast^="chip:"]',
     '#entries-dialog .android-select-trigger', '#android-select-options [role="option"]',

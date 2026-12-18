@@ -13,8 +13,24 @@
   const close = document.querySelector('#metrics-close');
   let selectedBook = null;
   let expandedPlot = null, chartFrame = 0;
+  let viewport = null, chartIdentity = null, explore = true;
+  let disposeChart = () => {};
+  const exploreToggle = document.querySelector('#chart-explore');
+  const resetView = document.querySelector('#chart-reset');
+  resetView.addEventListener('click', () => {
+    viewport = null;
+    window.renderCharts();
+  });
+  exploreToggle.addEventListener('click', () => {
+    explore = !explore;
+    exploreToggle.setAttribute('aria-pressed', String(explore));
+    viewport = null;
+    window.renderCharts();
+  });
   window.resetChartExpansion = () => {
     expandedPlot = null;
+    viewport = null;
+    disposeChart();
     cancelAnimationFrame(chartFrame);
   };
   let showProjection = true, showHistory = false;
@@ -208,7 +224,9 @@
     const top = 26;
     // No axis-title row below the dates, so the plot reclaims that space.
     const height = chartHeight(), bottom = height - 34;
-    const svg = svgElement('svg', { class: 'reading-chart-plot', viewBox: `0 0 ${width} ${height}`, role: 'group', 'aria-label': `Reading chart for ${book.title}` });
+    const svg = svgElement('svg', { class: `reading-chart-plot${explore ? ' explore-enabled' : ''}`, viewBox: `0 0 ${width} ${height}`, role: 'group', tabindex: 0,
+      'aria-label': `Reading chart for ${book.title}`,
+      'aria-description': 'With Explore view on: wheel or pinch to zoom dates, drag to pan; + and - zoom, Left and Right pan, Home or double-click resets. Turn Explore view off for normal scrolling.' });
     svg.style.cssText = `display:block;width:100%;min-width:0;height:${height}px;`;
     figure.append(svg);
     chartContainer.append(figure);
@@ -218,10 +236,23 @@
       text('p', forecast.formula));
     forecastContent.hidden = !showProjection;
     scheduleContent.textContent = `${label}: ${book.title} — ${baseline ? `${baseline.startDate} to ${baseline.deadline}` : 'No baseline calculated'}`;
-    const x = (date) => left + (date - start) / (end - start) * (right - left);
+    // View-only dates: never recalculate reading values from a zoomed subset.
+    const boundedView = (first, span) => {
+      span = Math.max(1, Math.min(end - start, span));
+      first = Math.max(start, Math.min(end - span, first));
+      return { first, last: first + span };
+    };
+    let view = boundedView(viewport?.first ?? start, viewport ? viewport.last - viewport.first : end - start);
+    const x = (date) => left + (date - view.first) / (view.last - view.first) * (right - left);
     const plot = svgElement('g', { role: 'img', 'aria-label': `Reading chart for ${book.title}` });
     const description = svg.querySelector('desc');
     svg.append(plot);
+    // Stable hit surfaces keep drags off the axes and expansion controls.
+    const surfaces = ['main', 'daily'].map(() => {
+      const surface = svgElement('rect', { class: 'chart-explore-surface', x: left, width: right - left, fill: 'transparent', 'aria-hidden': 'true' });
+      svg.append(surface);
+      return surface;
+    });
     // Expansion lives in a corner control so a tap anywhere else can inspect a day.
     const controls = ['main', 'daily'].map((panel, index) => {
       const control = svgElement('g', { class: 'chart-panel-control', role: 'button', tabindex: 0,
@@ -245,13 +276,23 @@
     const targetAxis = () => expandedPlot === 'daily' ? fullAxis : cappedAxis;
     let displayedHeight = targetHeight(), displayedMax = targetAxis().max;
     const clipId = `chart-daily-clip-${++chartCount}`;
+    const mainClipId = `${clipId}-main`;
+    let viewFrame = 0;
     // Redraw geometry rather than stretching text and stroke widths with the panels.
     const draw = (stripHeight, max) => {
+      cancelAnimationFrame(viewFrame);
+      viewFrame = 0;
       displayedHeight = stripHeight;
       displayedMax = max;
+      svg.dataset.firstDay = view.first;
+      svg.dataset.lastDay = view.last;
       plot.replaceChildren(description);
       // Pages/day has a separate scale below the pages panel.
       const stripTop = bottom - stripHeight, mainBottom = stripTop - 28;
+      surfaces.forEach((surface, index) => {
+        surface.setAttribute('y', index ? stripTop : top);
+        surface.setAttribute('height', index ? stripHeight : mainBottom - top);
+      });
       const axis = targetAxis();
       // The expanded strip splits its axis into more, still round-numbered, gridlines.
       const dailyTicks = expandedPlot === 'daily' ? axisTicks(axis.max, 8) : axis.ticks;
@@ -277,10 +318,14 @@
       }
       const points = (key, values = data, scale = y) => values.filter((item) => item[key] >= 0).map((item) => `${x(item.date)},${scale(item[key])}`).join(' ');
       const band = data.filter((item) => item.lower >= 0 && item.upper >= 0);
-      if (showProjection && band.length) plot.append(svgElement('polygon', { points: `${points('upper', band)} ${points('lower', [...band].reverse())}`, fill: '#7c3aed', opacity: .19 }));
+      if (showProjection && band.length) plot.append(svgElement('polygon', { points: `${points('upper', band)} ${points('lower', [...band].reverse())}`,
+        fill: '#7c3aed', opacity: .19, 'clip-path': `url(#${mainClipId})` }));
       const clip = svgElement('clipPath', { id: clipId });
       clip.append(svgElement('rect', { x: left, y: stripTop - 1, width: right - left, height: stripHeight + 1 }));
       plot.append(clip);
+      const mainClip = svgElement('clipPath', { id: mainClipId });
+      mainClip.append(svgElement('rect', { x: left, y: top - 1, width: right - left, height: mainBottom - top + 2 }));
+      plot.append(mainClip);
       const series = [
         ...(showHistory ? [['planned', '#6f4e37']] : []),
         ['target', '#2a6f97'],
@@ -290,13 +335,14 @@
       ];
       for (const [key, color, scale] of series) {
         plot.append(svgElement('polyline', { points: points(key, data, scale), fill: 'none', stroke: color, 'stroke-width': key === 'target' ? 3 : 2,
-          ...(key === 'projection' ? { 'stroke-dasharray': '4 4' } : key === 'required' ? { 'stroke-dasharray': '7 5', 'clip-path': `url(#${clipId})` } : {}) }));
+          'clip-path': `url(#${key === 'required' ? clipId : mainClipId})`,
+          ...(key === 'projection' ? { 'stroke-dasharray': '4 4' } : key === 'required' ? { 'stroke-dasharray': '7 5' } : {}) }));
       }
       for (const [panelTop, panelBottom] of [[top, mainBottom], [stripTop, bottom]]) {
         plot.append(svgElement('line', { x1: left, x2: left, y1: panelTop, y2: panelBottom, stroke: '#3a241a', 'stroke-width': 2 }),
           svgElement('line', { x1: left, x2: right, y1: panelBottom, y2: panelBottom, stroke: '#3a241a', 'stroke-width': 2 }));
       }
-      if (start <= day && day <= end) plot.append(
+      if (view.first <= day && day <= view.last) plot.append(
         svgElement('line', { x1: x(day), x2: x(day), y1: top, y2: mainBottom, stroke: '#9f3a2b', 'stroke-width': 2, 'stroke-dasharray': '6 4' }),
         svgElement('line', { x1: x(day), x2: x(day), y1: stripTop, y2: bottom, stroke: '#9f3a2b', 'stroke-width': 2, 'stroke-dasharray': '6 4' }),
         svgElement('text', { x: Math.max(left, Math.min(right - 35, x(day) - 17)), y: top - 10, fill: '#9f3a2b', 'font-size': 11 }, 'Today'));
@@ -309,14 +355,18 @@
         fill: '#6f4e37', 'font-size': 11 }, audio ? 'Time' : 'Pages'));
       plot.append(svgElement('text', { x: 8, y: stripTop - 10, fill: '#b56b3c', 'font-size': 11, class: 'chart-daily-label' }, audio ? 'Time/day' : 'Pages/day'));
       // An expanded chart labels more days along the bottom, within the available width.
-      const intervals = Math.max(1, Math.min(expandedPlot ? 8 : 4, Math.floor((right - left) / 44), end - start));
+      const firstTick = Math.ceil(view.first), lastTick = Math.floor(view.last);
+      const intervals = Math.max(1, Math.min(expandedPlot ? 8 : 4, Math.floor((right - left) / 44), lastTick - firstTick));
+      const dates = new Set();
       for (let tick = 0; tick <= intervals; tick += 1) {
-        const date = start + Math.round((end - start) * tick / intervals);
-        plot.append(svgElement('text', { x: x(date), y: bottom + 20, 'text-anchor': tick === 0 ? 'start' : tick === intervals ? 'end' : 'middle',
-          fill: '#6f4e37', 'font-size': 11, class: 'chart-date-label' }, iso(date).slice(5)));
+        dates.add(firstTick + Math.round((lastTick - firstTick) * tick / intervals));
       }
+      [...dates].forEach((date, index) => {
+        plot.append(svgElement('text', { x: x(date), y: bottom + 20, 'text-anchor': index === 0 ? 'start' : index === dates.size - 1 ? 'end' : 'middle',
+          fill: '#6f4e37', 'font-size': 11, class: 'chart-date-label' }, iso(date).slice(5)));
+      });
       // A tapped day gets a guide, dots on each series and a small readout card.
-      const chosen = inspected === null ? null : data.find((item) => item.date === inspected);
+      const chosen = inspected === null || inspected < view.first || inspected > view.last ? null : data.find((item) => item.date === inspected);
       if (chosen) {
         const px = x(chosen.date);
         for (const [panelTop, panelBottom] of [[top, mainBottom], [stripTop, bottom]]) plot.append(svgElement('line', {
@@ -349,15 +399,108 @@
         plot.append(card);
       }
     };
-    // Tapping the plot reads the nearest day; tapping it again clears the readout.
+    const point = (event) => {
+      const box = svg.getBoundingClientRect();
+      return { x: (event.clientX - box.left) / box.width * width, y: (event.clientY - box.top) / box.height * height,
+        clientX: event.clientX, clientY: event.clientY };
+    };
+    const insidePlot = ({ x, y }) => x >= left && x <= right
+      && ((y >= top && y <= bottom - displayedHeight - 28) || (y >= bottom - displayedHeight && y <= bottom));
+    const setView = (first, span) => {
+      view = boundedView(first, span);
+      viewport = view.first === start && view.last === end ? null : view;
+      if (inspected < view.first || inspected > view.last) inspected = null;
+      if (!viewFrame) viewFrame = requestAnimationFrame(() => draw(displayedHeight, displayedMax));
+    };
+    const zoom = (fraction, factor) => {
+      const span = view.last - view.first, next = Math.max(1, Math.min(end - start, span * factor));
+      setView(view.first + fraction * (span - next), next);
+    };
+    const pointers = new Map();
+    let gesture = null, suppressClick = false;
+    const rebase = () => {
+      const [a, b] = [...pointers.values()];
+      gesture = a ? { first: view.first, span: view.last - view.first, x: b ? (a.x + b.x) / 2 : a.x,
+        clientX: a.clientX, clientY: a.clientY,
+        distance: b ? Math.max(1, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)) : 0 } : null;
+    };
+    const cancelGesture = () => {
+      const ids = [...pointers.keys()];
+      if (ids.length) suppressClick = true;
+      pointers.clear();
+      gesture = null;
+      for (const id of ids) if (svg.hasPointerCapture(id)) svg.releasePointerCapture(id);
+    };
+    const events = new AbortController();
+    const listen = (type, handler, options = {}) => svg.addEventListener(type, handler, { ...options, signal: events.signal });
+    disposeChart = () => {
+      events.abort();
+      cancelGesture();
+      cancelAnimationFrame(viewFrame);
+    };
+    window.addEventListener('blur', cancelGesture, { signal: events.signal });
+    listen('wheel', (event) => {
+      if (!explore || event.ctrlKey || event.metaKey || event.altKey || pointers.size
+          || event.target.closest?.('.chart-panel-control') || !insidePlot(point(event)) || !Number.isFinite(event.deltaY) || !event.deltaY) return;
+      event.preventDefault();
+      const pixels = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? height : 1);
+      zoom((point(event).x - left) / (right - left), Math.exp(Math.max(-300, Math.min(300, pixels)) * .002));
+    }, { passive: false });
+    listen('pointerdown', (event) => {
+      if (!explore || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || pointers.size >= 2
+          || event.target.closest?.('.chart-panel-control') || !insidePlot(point(event))) return;
+      if (!pointers.size) suppressClick = false;
+      pointers.set(event.pointerId, point(event));
+      svg.setPointerCapture(event.pointerId);
+      if (event.pointerType === 'mouse') svg.focus({ preventScroll: true });
+      if (pointers.size === 2) suppressClick = true;
+      rebase();
+    });
+    listen('pointermove', (event) => {
+      if (!pointers.has(event.pointerId)) return;
+      pointers.set(event.pointerId, point(event));
+      const [a, b] = [...pointers.values()];
+      if (!b && !suppressClick && Math.hypot(a.clientX - gesture.clientX, a.clientY - gesture.clientY) < 6) return;
+      suppressClick = true;
+      const midpoint = b ? (a.x + b.x) / 2 : a.x;
+      const distance = b ? Math.max(1, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)) : 0;
+      const span = b ? Math.max(1, Math.min(end - start, gesture.span * gesture.distance / distance)) : gesture.span;
+      const anchor = gesture.first + (gesture.x - left) / (right - left) * gesture.span;
+      setView(anchor - (midpoint - left) / (right - left) * span, span);
+    });
+    listen('pointerup', (event) => {
+      if (!pointers.delete(event.pointerId)) return;
+      if (svg.hasPointerCapture(event.pointerId)) svg.releasePointerCapture(event.pointerId);
+      rebase();
+    });
+    for (const type of ['pointercancel', 'lostpointercapture']) listen(type, (event) => {
+      if (pointers.has(event.pointerId)) cancelGesture();
+    });
+    listen('dblclick', (event) => {
+      if (!explore || event.target.closest?.('.chart-panel-control') || !insidePlot(point(event))) return;
+      inspected = null;
+      setView(start, end - start);
+    });
+    listen('keydown', (event) => {
+      if (!explore || event.target !== svg || event.ctrlKey || event.metaKey || event.altKey) return;
+      const span = view.last - view.first;
+      if (event.key === '+' || event.key === '=') zoom(.5, .8);
+      else if (event.key === '-') zoom(.5, 1.25);
+      else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') setView(view.first + span * (event.key === 'ArrowLeft' ? -.1 : .1), span);
+      else if (event.key === 'Home') { inspected = null; setView(start, end - start); }
+      else return;
+      event.preventDefault();
+    });
+    // Tapping still inspects a day, but a completed drag/pinch must not become a tap.
     svg.addEventListener('click', (event) => {
       if (event.target.closest?.('.chart-panel-control')) return;
+      if (suppressClick) { suppressClick = false; return; }
       const box = svg.getBoundingClientRect();
       const vx = (event.clientX - box.left) / box.width * width, vy = (event.clientY - box.top) / box.height * height;
       const stripTop = bottom - displayedHeight, mainBottom = stripTop - 28;
       const inside = vx >= left - 8 && vx <= right + 8
         && ((vy >= top - 8 && vy <= mainBottom + 8) || (vy >= stripTop - 8 && vy <= bottom + 8));
-      const date = inside ? Math.max(start, Math.min(end, Math.round(start + (vx - left) / (right - left) * (end - start)))) : null;
+      const date = inside ? Math.max(start, Math.min(end, Math.round(view.first + (vx - left) / (right - left) * (view.last - view.first)))) : null;
       const next = date !== null && date === inspected ? null : date;
       if (next === inspected) return;
       inspected = next;
@@ -384,6 +527,8 @@
   };
 
   window.renderCharts = () => {
+    const restoreFocus = document.activeElement?.matches('.reading-chart-plot');
+    disposeChart();
     cancelAnimationFrame(chartFrame);
     const bundle = readBundleData();
     const choices = [];
@@ -440,7 +585,10 @@
         return group;
       }));
       const selected = choices.find(({ book }) => book.id === selectedBook);
+      const identity = JSON.stringify([bundle.lineage || [bundle.plan.start_date, bundle.plan.end_date], selected.label, selected.book.id]);
+      if (identity !== chartIdentity) { window.resetChartExpansion(); chartIdentity = identity; }
       chartContainer.replaceChildren(chart(selected.book, selected.label, selected.sessions, selected.state, selected.baselines, selected.forecast));
+      if (restoreFocus) chartContainer.querySelector('svg').focus({ preventScroll: true });
       document.querySelector('#chart-book-summary').textContent = selected.book.title;
     } else {
       chartContainer.replaceChildren(text('p', bundle ? 'No currently reading books. Tap Reading Now in the chart menu\'s Book section to switch to All.' : 'Import a bundle to see charts.'));
@@ -450,6 +598,8 @@
       scheduleContent.textContent = '';
     }
     document.querySelector('#chart-projection-summary').textContent = showProjection ? 'On' : 'Off';
+    exploreToggle.disabled = !choices.length;
+    resetView.disabled = !choices.length;
     legendPlan.hidden = !showHistory;
     if (dialog.open || wideMetrics.matches) renderMetrics();
   };
