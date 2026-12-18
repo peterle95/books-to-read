@@ -82,6 +82,98 @@ test('wheel anchors dates in either panel, shares x coordinates and preserves al
   expect(await storage(page)).toEqual(before);
 });
 
+test('mouse crosshair follows both plots without selecting data or blocking navigation', async ({ page, context }, testInfo) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await openCharts(page);
+  await context.setOffline(true);
+  const before = await storage(page), full = await domain(page);
+  const crosshair = plot(page).locator('.chart-crosshair');
+  await expect(crosshair).toBeHidden();
+  await expect(crosshair).toHaveAttribute('aria-hidden', 'true');
+  await expect(crosshair).toHaveCSS('pointer-events', 'none');
+  await expect(crosshair.locator('line')).toHaveCount(3);
+  const checkGuides = async (pointer) => {
+    await expect(crosshair).toBeVisible();
+    const geometry = await plot(page).evaluate((svg, pointer) => {
+      const box = svg.getBoundingClientRect(), width = svg.viewBox.baseVal.width, height = svg.viewBox.baseVal.height;
+      const x = (pointer.x - box.x) / box.width * width, y = (pointer.y - box.y) / box.height * height;
+      const surfaces = [...svg.querySelectorAll('.chart-explore-surface')].map(surface => ({
+        y: Number(surface.getAttribute('y')), height: Number(surface.getAttribute('height')),
+      }));
+      return {
+        actual: [...svg.querySelectorAll('.chart-crosshair line')].map(line => ['x1', 'x2', 'y1', 'y2'].map(key => Number(line.getAttribute(key)))),
+        expected: [...surfaces.map(surface => [x, x, surface.y, surface.y + surface.height]), [54, width - 12, y, y]],
+        cursor: getComputedStyle(document.elementFromPoint(pointer.x, pointer.y)).cursor,
+      };
+    }, pointer);
+    geometry.actual.forEach((line, index) => line.forEach((value, coordinate) =>
+      expect(value).toBeCloseTo(geometry.expected[index][coordinate], 3)));
+    expect(geometry.cursor).toMatch(/^url\("data:image\/svg\+xml,.*12 12, crosshair$/);
+    await expect(crosshair.locator('line').first()).toHaveCSS('stroke-dasharray', '6px, 5px');
+  };
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await paint(page);
+    const series = await plot(page).locator('polyline').first().elementHandle();
+    for (const daily of [false, true]) {
+      const pointer = await position(page, daily ? .7 : .35, daily);
+      await page.mouse.move(pointer.x, pointer.y);
+      await checkGuides(pointer);
+      await expect(plot(page).locator('.chart-day-readout')).toHaveCount(0);
+      expect(await domain(page)).toEqual(full);
+      expect(await series.evaluate(line => line.isConnected)).toBe(true);
+      await page.screenshot({ path: testInfo.outputPath(`crosshair-${width}-${daily ? 'daily' : 'main'}.png`) });
+    }
+    const excluded = await plot(page).evaluate(svg => {
+      const box = svg.getBoundingClientRect(), surfaces = svg.querySelectorAll('.chart-explore-surface');
+      const mainBottom = Number(surfaces[0].getAttribute('y')) + Number(surfaces[0].getAttribute('height'));
+      const dailyTop = Number(surfaces[1].getAttribute('y'));
+      const client = (x, y) => ({ x: box.x + x / svg.viewBox.baseVal.width * box.width, y: box.y + y / svg.viewBox.baseVal.height * box.height });
+      return [client(10, 100), client(100, (mainBottom + dailyTop) / 2)];
+    });
+    for (const pointer of excluded) {
+      await page.mouse.move(pointer.x, pointer.y);
+      await expect(crosshair).toBeHidden();
+    }
+    const control = page.getByRole('button', { name: 'Pages chart', exact: true });
+    await control.hover();
+    await expect(crosshair).toBeHidden();
+    await expect(control).toHaveCSS('cursor', 'pointer');
+  }
+  await wheel(page);
+  await expect.poll(() => span(page)).toBeLessThan(full[1] - full[0]);
+  await checkGuides(await position(page));
+  const from = await position(page, .6), to = await position(page, .4);
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 4 });
+  await page.mouse.up();
+  await checkGuides(to);
+  await expect(plot(page).locator('.chart-day-readout')).toHaveCount(0);
+  await page.mouse.click(to.x, to.y);
+  await expect(plot(page).locator('.chart-day-readout')).toBeVisible();
+  await checkGuides(to);
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await expect(crosshair).toBeHidden();
+  await page.getByRole('button', { name: 'Pages per day chart', exact: true }).click();
+  const expanded = await position(page, .5, true);
+  await page.mouse.move(expanded.x, expanded.y);
+  await checkGuides(expanded);
+  await page.getByRole('button', { name: 'Explore view', exact: true }).click();
+  await expect(plot(page)).toHaveCSS('touch-action', 'auto');
+  const disabled = await position(page, .3);
+  await page.mouse.move(disabled.x, disabled.y);
+  await checkGuides(disabled);
+  await page.evaluate(() => window.renderCharts());
+  // Browsers may immediately restore hover when the new SVG appears below the mouse.
+  await expect(crosshair).toHaveCount(1);
+  await page.mouse.move(disabled.x + 1, disabled.y);
+  await checkGuides({ x: disabled.x + 1, y: disabled.y });
+  await page.getByRole('button', { name: 'Reset view', exact: true }).hover();
+  await expect(crosshair).toBeHidden();
+  expect(await storage(page)).toEqual(before);
+});
+
 test('drag pans without selecting a day; tap uses the visible dates; keys and reset stay bounded', async ({ page }) => {
   await openCharts(page);
   const full = await domain(page);
@@ -269,7 +361,10 @@ test.describe('touch exploration', () => {
     const cdp = await context.newCDPSession(page), midpoint = await position(page);
     const touch = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y, id]) => ({ x, y, id })) });
     const a = [midpoint.x - 35, midpoint.y, 1], b = [midpoint.x + 35, midpoint.y, 2];
+    await page.mouse.move(midpoint.x, midpoint.y);
+    await expect(plot(page).locator('.chart-crosshair')).toBeVisible();
     await touch('touchStart', [a, b]);
+    await expect(plot(page).locator('.chart-crosshair')).toBeHidden();
     const a2 = [a[0] - 25 + 8, a[1], 1], b2 = [b[0] + 25 + 8, b[1], 2];
     await touch('touchMove', [a2, b2]);
     await paint(page);
@@ -285,6 +380,7 @@ test.describe('touch exploration', () => {
     expect(await span(page)).toBeCloseTo(last - first, 6);
     expect((await domain(page))[0]).toBeGreaterThan(first);
     await touch('touchCancel', []);
+    await expect(plot(page).locator('.chart-crosshair')).toBeHidden();
     await expect(plot(page).locator('.chart-day-readout')).toHaveCount(0);
     await reset(page);
     // A third contact must not replace the original pair or move the viewport.
