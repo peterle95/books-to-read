@@ -1,9 +1,11 @@
 # Reading projections
 
-Charts, Overview deadline risk, Forecast, and Timeline use the same natural
-reading projection. It estimates behavior, not a reading commitment. It never
-writes baseline schedules, current required pace, rest days, or bundle data.
-The projection toggle controls the chart line, range shading and legend together.
+Charts, Overview deadline risk and Timeline use the same natural reading
+projection. It estimates behavior, not a reading commitment. It never writes
+baseline schedules, current required pace, rest days, or bundle data. In the
+chart legend, Actual, Target, Read / required and Projection start on; What if
+and Original plan start off. Projection controls both the line and range shading.
+Today is a fixed marker.
 
 ## Forecast categories and observations
 
@@ -79,7 +81,7 @@ February 29 to February 28 where necessary, and never go beyond **9999-12-31**.
 - Finished books have no future uncertainty and retain today's completed state.
   Dates outside the current year include their year.
 
-The legend shows the finish outcome, category observed pace, formula, window,
+The Projection details panel shows the finish outcome, category observed pace, formula, window,
 recency rule, simulations/range, and history limitation. Unknown finishes are
 **unknown**, never “never” or a guarantee.
 
@@ -87,18 +89,25 @@ recency rule, simulations/range, and history limitation. Unknown finishes are
 
 Overview's deadline callout uses the natural forecast, not an assurance that
 the baseline finishes on time. Its required-pace figures remain separate,
-explicitly labeled schedule requirements. Forecast shows each category's
-observed pace, median finish and range. Timeline keeps baseline schedule bars
+explicitly labeled schedule requirements. Timeline keeps baseline schedule bars
 and lists baseline deadlines alongside predicted finishes and P10–P90 ranges.
 A thin purple range and median marker sit below each baseline bar; its date axis
 extends for finite forecast finishes.
 
-Forecast sliders remain **hypothetical flat-pace scenarios**. A category slider
-sets its streams' pace; a book/group slider changes that stream's pace. If any
-override exists in a category, its sequential scenario uses deterministic flat
-paces (unmodified streams use the observed category pace). Every affected
-result is labeled hypothetical. Reset restores the learned model. Charts,
-Overview and Timeline always show the natural model, not slider scenarios.
+Forecast's Date ledger compares book start and finish dates at two
+**constant paces**: the observed format pace and the hypothetical pace entered
+for that format (whole pages or minutes per reading day). These dates can differ
+from the sampled Projection. With insufficient history the observed comparison
+is unknown, but a hypothetical pace can still be tried. The ledger uses the same
+plan-order streams and rest days as the natural model. Leftover capacity can
+start the next stream on the same day; zero pace pauses unfinished work.
+Recorded starts and finishes stay fixed when available.
+
+The first hypothetical edit shows **What if** on charts for unfinished books
+in that format. The line uses the same flat queue as the ledger, without
+replacing the sampled Projection. Hiding What if does not clear the experiment
+or make later edits show it again. **Back to my pace** clears only the selected
+format. Experiments are in memory; partner viewing keeps pace editing read-only.
 
 ## Limits
 

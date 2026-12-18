@@ -54,6 +54,8 @@ test('360x732 chart controls, arrange rows and the Metrics page retain native ge
   await populate(page, true);
   const original = await page.evaluate(() => localStorage.getItem(bundleKey));
   await tab(page, 'Charts');
+  await expect(page.getByRole('group', { name: 'Chart lines' })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('chart-line-buttons.png') });
   await openChartPanel(page, 'book');
   const bookRow = page.locator('#chart-book-control .chart-book-option').first();
   await expect(bookRow).toBeVisible();
@@ -67,8 +69,17 @@ test('360x732 chart controls, arrange rows and the Metrics page retain native ge
   await page.keyboard.press('Space');
   await expect(projectionCheckbox).toBeChecked();
   const bookPill = await page.locator('#chart-book-toggle').boundingBox();
+  const title = await page.locator('#chart-book-summary').boundingBox();
+  expect(title.y + title.height).toBeLessThanOrEqual(bookPill.y + bookPill.height);
   expect(bookPill.y + bookPill.height).toBeLessThanOrEqual(plot.y); // The Book control sits above the plot.
-  expect(plot.y).toBeLessThan(200); // Only the compact Book pill sits between the header and the chart.
+  const legend = await page.getByRole('group', { name: 'Chart lines' }).boundingBox();
+  expect(bookPill.y + bookPill.height).toBeLessThanOrEqual(legend.y);
+  expect(legend.y + legend.height).toBeLessThanOrEqual(plot.y);
+  const targets = await page.locator('#chart-lines button').evaluateAll((buttons) => buttons.every((button) => {
+    const rect = button.getBoundingClientRect();
+    return rect.width >= 44 && rect.height >= 44 && rect.left >= 0 && rect.right <= innerWidth;
+  }));
+  expect(targets).toBe(true);
   await page.screenshot({ path: testInfo.outputPath('charts-control-geometry.png') });
   await openChartPanel(page, 'view');
   await page.locator('#metrics-open').click();
@@ -78,6 +89,14 @@ test('360x732 chart controls, arrange rows and the Metrics page retain native ge
   for (const name of ['Overview', 'Forecast', 'Timeline']) {
     await metrics.getByRole('tab', { name }).click();
     expect(await metrics.evaluate(node => node.scrollWidth)).toBe(await metrics.evaluate(node => node.clientWidth)); // No sideways scroll.
+    if (name === 'Forecast') {
+      const minus = await metrics.getByRole('button', { name: 'Decrease pace' }).boundingBox();
+      const input = await metrics.getByRole('spinbutton').boundingBox();
+      const plus = await metrics.getByRole('button', { name: 'Increase pace' }).boundingBox();
+      expect([input.y, plus.y]).toEqual([minus.y, minus.y]);
+      expect(minus.x + minus.width).toBeLessThan(input.x);
+      expect(input.x + input.width).toBeLessThan(plus.x);
+    }
     await page.screenshot({ path: testInfo.outputPath(`metrics-${name.toLowerCase()}.png`) });
   }
   await page.locator('#metrics-close').click();

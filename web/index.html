@@ -37,14 +37,13 @@
           <div id="chart-menu-list">
             <h2>Charts</h2>
             <div class="chart-menu-actions"><button id="metrics-open" type="button">Metrics</button></div>
-            <button type="button" class="chart-menu-row" data-chart-view="projection"><span>Projection and legend<small id="chart-projection-summary">On</small></span><span aria-hidden="true">›</span></button>
+            <button type="button" class="chart-menu-row" data-chart-view="projection"><span>Projection details<small id="chart-projection-summary">On</small></span><span aria-hidden="true">›</span></button>
           </div>
           <div id="chart-menu-tool" hidden>
             <div class="chart-menu-tool-head"><button id="chart-menu-back" type="button" aria-label="Back to chart menu">← Menu</button><h3 id="chart-menu-title"></h3></div>
             <div data-chart-panel="projection" hidden>
               <label class="chart-projection-toggle"><input id="chart-projection-toggle" type="checkbox" checked> Show projection and estimated finish range</label>
               <label class="chart-projection-toggle"><input id="chart-plan-toggle" type="checkbox"> Show original plan line</label>
-              <div class="chart-legend"><span>Target</span><span>Actual</span><span>Read / required</span><span class="chart-legend-plan" hidden>Original plan</span></div>
               <div id="chart-forecast"></div>
               <p id="chart-schedule"></p>
             </div>
@@ -289,6 +288,7 @@
     </div>
     <div id="screen-charts" class="screen" aria-label="Charts" hidden>
     <section aria-label="Reading charts">
+      <div id="chart-lines" class="chart-lines" role="group" aria-label="Chart lines" hidden></div>
       <div id="charts"></div>
     </section>
     <aside id="metrics-panel" aria-label="Reading metrics panel">
