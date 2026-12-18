@@ -1,7 +1,7 @@
 // Category capacity forecasts shared by charts and every metrics view.
 // See docs/reading-projections.md for the sampling assumptions and limits.
 (() => {
-  const { parseDate, iso, normalizeRestDays } = window.ReadingSchedule;
+  const { parseDate, iso, normalizeRestDays, countDays, dayAt } = window.ReadingSchedule;
   const DAY_MS = 86400000;
   const MIN_OBSERVATION_DAYS = 7;
   const SIMULATIONS = 201;
@@ -20,6 +20,13 @@
   };
   const sum = (values) => values.reduce((total, value) => total + value, 0);
   const positive = (value) => Number.isFinite(Number(value)) ? Math.max(0, Number(value)) : 0;
+  const progressAtCapacity = (book, stream, capacity) => {
+    const fraction = Math.max(0, Math.min(1, (capacity - stream.offset) / stream.remaining));
+    if (fraction <= 0) return book.completed;
+    // Do not display completion before capacity reaches it.
+    return fraction >= 1 ? book.total : Math.max(book.completed,
+      Math.min(book.total - 1, Math.floor(book.completed + fraction * book.remaining + 1e-9)));
+  };
   const formula = 'Last 90 completed days after the first observation; weight = ½^(age/30). Observed pace = weighted daily total / weights. 201 sampled paths; median finish and P10–P90 range. Categories stay separate; zeros count, rest days without reading do not. Habits may change; this is not a guarantee.';
 
   const model = ({ sections, sessions = [], restDays = [], today, startDate = today }) => {
@@ -104,9 +111,7 @@
           if (book.remaining <= 0) return book.total;
           if (day <= todayDay) return book.completed;
           if (!available) return -1;
-          const fraction = Math.max(0, Math.min(1, (capacityAt(day, quantile) - stream.offset) / stream.remaining));
-          // Do not display completion before a sampled quantile reaches it.
-          return fraction >= 1 ? book.total : Math.min(book.total - 1, Math.floor(book.completed + fraction * book.remaining + 1e-9));
+          return progressAtCapacity(book, stream, capacityAt(day, quantile));
         };
         const finish = (quantile) => {
           if (book.remaining <= 0) return todayDay;
@@ -127,6 +132,22 @@
       return { label: section.label, audio: section.audio, log, observations, observationDays: observations.length, pace, available, limitation, streams, books };
     });
     return { formats, books: formats.flatMap((format) => format.books), horizon: iso(horizonDay), formula };
+  };
+
+  // The ledger and chart overlay use the same flat queue, never the sampled projection.
+  const flatPace = (format, { startDate, restDays }, today, horizon, pace) => {
+    const from = Math.max(parseDate(today) + 1, parseDate(startDate)), end = parseDate(horizon);
+    const rest = normalizeRestDays(restDays);
+    const dateAt = (index) => dayAt(from, end, rest, index);
+    return new Map(format.streams.flatMap((stream) => {
+      // An exact day's capacity starts the next stream on the next reading day.
+      const start = pace > 0 ? dateAt(Math.floor(stream.offset / pace + 1e-9)) : null;
+      const finish = pace > 0 ? dateAt(Math.max(0, Math.ceil((stream.offset + stream.remaining) / pace - 1e-9) - 1)) : null;
+      return stream.members.filter((book) => book.remaining > 0).map((book) => [book.id, {
+        start, finish, atDay: (day) => finish !== null && day >= finish
+          ? book.total : progressAtCapacity(book, stream, countDays(from, day, rest) * (pace || 0)),
+      }]);
+    }));
   };
 
   let cachedKey, cachedModel;
@@ -153,5 +174,5 @@
     cachedModel = result;
     return result;
   };
-  window.ReadingProjection = { model, fromBundle, MIN_OBSERVATION_DAYS, SIMULATIONS };
+  window.ReadingProjection = { model, fromBundle, flatPace, MIN_OBSERVATION_DAYS, SIMULATIONS };
 })();

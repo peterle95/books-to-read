@@ -64,48 +64,33 @@ test('metrics open as a tabbed page on phones and sit beside the charts on wider
 
   await sheet.getByRole('tab', { name: 'Forecast' }).click();
   await expect(sheet.getByRole('tab', { name: 'Forecast' })).toHaveAttribute('aria-selected', 'true');
-  // Categories do not borrow history: digital has no prediction, rather than "never".
-  const cards = sheet.locator('.forecast-card');
-  await expect(cards.locator('h4')).toHaveText(['Physical books', 'Digital books', 'Audiobooks']);
-  await expect(cards.locator('header .forecast-badge')).toHaveText(['On track', 'Unknown', 'On track']);
-  await expect(sheet.getByRole('img', { name: '2 of 3 books on time' })).toBeVisible();
-  await expect(sheet.locator('.forecast-gauge')).toContainText('Digital books: finish unknown');
-  await expect(sheet.locator('.forecast-gauge .sub')).toHaveText('Forecast estimates, not guaranteed deadlines');
-  await expect(sheet.getByRole('slider', { name: 'Physical books daily pace' })).toHaveAttribute('aria-valuetext', '2 p');
-  await expect(sheet.getByRole('slider', { name: 'Audiobooks daily pace' })).toHaveAttribute('aria-valuetext', '1 min');
-  await expect(cards.nth(0).locator('.forecast-result')).toContainText('estimated on time');
-  await expect(cards.nth(1).locator('.forecast-result')).toContainText('deadline risk unknown');
-  await expect(cards.nth(1).locator('.forecast-result')).toContainText('Not enough history');
-
-  // Dragging a slider updates the verdict in place without rebuilding the slider.
-  const digital = sheet.getByRole('slider', { name: 'Digital books daily pace' });
-  await digital.evaluate((input) => { input.dataset.kept = 'yes'; });
-  await digital.fill('2');
-  await expect(digital).toHaveAttribute('data-kept', 'yes');
-  await expect(digital).toHaveAttribute('aria-valuetext', '2 p');
-  await expect(cards.nth(1).locator('header .forecast-badge')).toHaveText('On track');
-  await expect(cards.nth(1).locator('.forecast-result')).toContainText('if you keep exactly this pace');
-  await expect(sheet.getByRole('img', { name: '3 of 3 books on time' })).toBeVisible();
-  await expect(sheet.locator('.forecast-gauge .sub')).toHaveText('Forecast estimates, not guaranteed deadlines');
-  await sheet.getByRole('button', { name: 'Reset to my real pace' }).click();
-  await expect(sheet.getByRole('button', { name: 'Reset to my real pace' })).toBeFocused();
-  await expect(sheet.getByRole('img', { name: '2 of 3 books on time' })).toBeVisible();
-
-  // Drill into one format: its books by deadline, each with its own slider.
-  await sheet.locator('.forecast-drill').nth(1).click();
-  await expect(sheet.getByRole('button', { name: '← All formats' })).toBeFocused();
-  await expect(sheet.getByRole('group', { name: 'Formats' }).getByRole('button', { name: 'Digital books' })).toHaveAttribute('aria-pressed', 'true');
-  await expect(sheet.locator('.forecast-row .title')).toHaveText(['Digital']);
-  await expect(sheet.locator('.forecast-row .forecast-badge')).toHaveText(['Unknown']);
-  await expect(sheet.locator('.forecast-row .meta')).toContainText('likely unknown');
-  await sheet.getByRole('slider', { name: 'Digital daily pace' }).fill('3');
-  await expect(sheet.locator('.forecast-row .forecast-badge')).toHaveText(/^\d+ d early$/);
-  await sheet.getByRole('group', { name: 'Formats' }).getByRole('button', { name: 'Audiobooks' }).click();
+  const formats = sheet.getByRole('group', { name: 'Formats' });
+  const pace = sheet.getByRole('spinbutton');
+  const pick = (name) => formats.getByRole('button', { name, exact: true }).click();
+  await expect(pace).toHaveValue('2');
+  await sheet.getByRole('button', { name: 'Increase pace' }).click();
+  await expect(pace).toHaveValue('3');
+  await pick('Digital books');
+  await expect(sheet.locator('.forecast-row h4')).toHaveText(['Digital']);
+  await expect(sheet.locator('.forecast-row .forecast-badge')).toHaveText('Unknown');
+  await expect(sheet.locator('.forecast-observed')).toContainText('Not enough history');
+  await pace.fill('2');
+  await expect(pace).toBeFocused();
+  await expect(sheet.locator('.forecast-row .forecast-badge')).toHaveText('On time');
+  await expect(sheet.locator('.forecast-summary')).toContainText('3/3 overall');
+  await pace.fill('1.5');
+  await expect(pace).toHaveAttribute('aria-invalid', 'true');
+  await expect(sheet.locator('.forecast-summary')).toContainText('3/3 overall');
+  const reset = sheet.getByRole('button', { name: 'Back to my pace' });
+  await reset.click();
+  await expect(reset).toBeFocused();
+  await expect(sheet.locator('.forecast-row .forecast-badge')).toHaveText('Unknown');
+  await pick('Physical books');
+  await expect(pace).toHaveValue('3'); // Resetting Digital leaves the Physical experiment intact.
+  await pick('Audiobooks');
   await expect(sheet.getByRole('button', { name: 'Audiobooks', pressed: true })).toBeFocused();
-  await expect(sheet.locator('.forecast-row .title')).toHaveText(['Audio']);
-  await sheet.getByRole('button', { name: '← All formats' }).click();
-  await expect(sheet.locator('.forecast-drill').nth(2)).toBeFocused();
-  await expect(sheet.locator('.forecast-card')).toHaveCount(3);
+  await expect(sheet.getByRole('spinbutton', { name: /minutes per reading day/ })).toHaveValue('1');
+  await expect(sheet.locator('.forecast-row h4')).toHaveText(['Audio']);
 
   await sheet.getByRole('tab', { name: 'Forecast' }).press('ArrowRight');
   await expect(sheet.getByRole('tab', { name: 'Timeline' })).toBeFocused();
@@ -127,7 +112,7 @@ test('metrics open as a tabbed page on phones and sit beside the charts on wider
   await expect(page.locator('#metrics-open')).toBeHidden();
 });
 
-test('a sampled P90 finish on the deadline is on track in the format and book views', async ({ page }) => {
+test('Date ledger compares start and finish dates and drives a separate What-if chart line', async ({ page, context }, testInfo) => {
   const today = '2026-12-10';
   const deadline = '2026-12-31';
   await page.clock.setFixedTime(new Date(`${today}T12:00:00`));
@@ -135,32 +120,74 @@ test('a sampled P90 finish on the deadline is on track in the format and book vi
     'plan.json': { schema_version: 2, start_date: '2026-12-01', end_date: '2027-01-31', end_label: 'Quarter end' },
     'books.json': { schema_version: 2, sections: [
       { label: 'Physical books', books: [{ id: 'paper', title: 'Paper', start_page: 1, end_page: 58, current_page: 16,
-        baseline_schedule: { start_date: '2026-12-01', deadline, daily_target: 2 } }], simultaneous_groups: [] },
+        baseline_schedule: { start_date: '2026-12-01', deadline, daily_target: 2 } },
+      { id: 'next', title: 'Next book', start_page: 1, end_page: 12,
+        baseline_schedule: { start_date: '2027-01-01', deadline: '2027-01-05', daily_target: 3 } }], simultaneous_groups: [] },
       { label: 'Digital books', books: [], simultaneous_groups: [] },
       { label: 'Audiobooks', books: [], simultaneous_groups: [] },
     ] },
-    'sessions.json': { schema_version: 2, sessions: { paper: Array.from({ length: 8 }, (_, i) => ({
+    'sessions.json': { schema_version: 2, sessions: { next: [], paper: Array.from({ length: 8 }, (_, i) => ({
       id: `s-paper-${i}`, date: `2026-12-0${i + 2}`, pages_read: 2, current_page: (i + 1) * 2,
     })) } },
   }, today);
 
-  const sheet = await openMetricsPage(page);
-  await sheet.getByRole('tab', { name: 'Forecast' }).click();
-  // All sampled paths use 2 pages/day: 42 remaining pages finish 21 days after today.
-  const card = sheet.locator('.forecast-card');
-  await expect(card.locator('header .forecast-badge')).toHaveText('On track');
-  await expect(card.locator('.forecast-result b')).toHaveText('Dec 31');
-  await expect(card.locator('.forecast-result small')).toContainText('P10–P90 range Dec 31');
-  await expect(sheet.locator('.forecast-gauge .seg')).toHaveClass('seg st-safe');
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await page.getByRole('button', { name: 'Charts', exact: true }).click();
+  const panel = page.locator('#metrics-panel');
+  const whatIf = page.getByRole('button', { name: 'What if', exact: true });
+  const curve = page.locator('[data-series="trial"]');
+  const projection = page.locator('[data-series="projection"]');
+  const naturalPoints = await projection.getAttribute('points');
+  await expect(whatIf).toHaveAttribute('aria-pressed', 'false');
+  await expect(curve).toHaveCount(0);
+  await panel.getByRole('tab', { name: 'Forecast' }).click();
+  await context.setOffline(true);
+  const paper = panel.locator('.forecast-row').filter({ hasText: 'Paper' });
+  const next = panel.locator('.forecast-row').filter({ hasText: 'Next book' });
+  const pace = panel.getByRole('spinbutton');
+  const currentDates = (row) => row.locator('dd strong').allTextContents();
+  expect(await currentDates(paper)).toEqual(['Dec 2', 'Dec 31', 'Dec 31']);
+  expect(await currentDates(next)).toEqual(['Jan 1, 2027', 'Jan 6, 2027', 'Jan 5, 2027']);
+  await expect(next.locator('.forecast-badge')).toHaveText('1 d late');
+  await pace.press('ArrowUp');
+  await expect(pace).toBeFocused();
+  await expect(pace).toHaveValue('3');
+  expect(await currentDates(paper)).toEqual(['Dec 2', 'Dec 24', 'Dec 31']);
+  expect(await next.locator('.forecast-previous').allTextContents()).toEqual(['Jan 1, 2027', 'Jan 6, 2027']);
+  expect(await currentDates(next)).toEqual(['Dec 25', 'Dec 28', 'Jan 5, 2027']);
+  await expect(next.locator('.forecast-badge')).toHaveText('On time');
+  await expect(whatIf).toHaveAttribute('aria-pressed', 'true');
+  await expect(curve).toHaveCount(1);
+  await expect(projection).toHaveAttribute('points', naturalPoints);
+  const projectionButton = page.getByRole('button', { name: 'Projection', exact: true });
+  const range = page.locator('.chart-projection-range');
+  await expect(range).toHaveCount(1);
+  await projectionButton.click();
+  await expect(range).toHaveCount(0);
+  await expect(curve).toHaveCount(1);
+  await projectionButton.click();
+  await expect(range).toHaveCount(1);
 
-  await card.locator('.forecast-drill').click();
-  await expect(sheet.locator('.forecast-dhead .forecast-badge')).toHaveText('On track');
-  const row = sheet.locator('.forecast-row');
-  await expect(row.locator('.meta')).toHaveText('due Dec 31 · likely Dec 31 (Dec 31)');
-  await expect(row.locator('.forecast-badge')).toHaveClass('forecast-badge st-safe');
-  await sheet.getByRole('slider', { name: 'Paper daily pace' }).fill('3');
-  await expect(row.locator('.meta')).toHaveText('Hypothetical · due Dec 31 · likely Dec 24');
-  await expect(row.locator('.forecast-badge')).toHaveText('7 d early');
+  await whatIf.click();
+  await expect(curve).toHaveCount(0);
+  await pace.fill('0');
+  await expect(panel.locator('.forecast-summary')).toContainText('Paused');
+  await expect(whatIf).toHaveAttribute('aria-pressed', 'false'); // subsequent edits respect a manual hide
+  await whatIf.press('Space');
+  await expect(curve).toHaveCount(1);
+  await pace.fill('3');
+  for (const width of [1440, 1024, 820, 700]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await panel.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await expect(whatIf).toBeVisible();
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.screenshot({ path: testInfo.outputPath('date-ledger-desktop.png') });
+  await panel.getByRole('button', { name: 'Back to my pace' }).click();
+  await expect(curve).toHaveCount(0);
+  await expect(pace).toHaveValue('2');
+  await expect(whatIf).toHaveAttribute('aria-pressed', 'false');
+  expect(await currentDates(next)).toEqual(['Jan 1, 2027', 'Jan 6, 2027', 'Jan 5, 2027']);
 });
 
 test('current daily pace uses remaining work and saved windows without changing baselines or bundle bytes', async ({ page }) => {

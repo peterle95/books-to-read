@@ -333,21 +333,34 @@ test('settled screenshot fixture carries Actual through plot end with native pag
   expect(await storage()).toEqual(original);
 });
 
-test('target line is the default and the original plan line switches on from Projection and legend', async ({ page }) => {
+test('the chart legend toggles all lines, keeps Today visible, and mirrors the chart menu', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-11-06T12:00:00'));
   await page.setViewportSize({ width: 390, height: 844 });
   await importFixture(page, screenshotFixture());
   await page.getByRole('button', { name: 'Charts', exact: true }).click();
   const svg = page.locator('#charts svg');
-  const strokes = () => svg.locator('polyline').evaluateAll((lines) => lines.map((line) => line.getAttribute('stroke')));
-  await expect.poll(strokes).toEqual(['#2a6f97', '#3d6b4f', '#b56b3c', '#7c3aed']);
+  const legend = page.getByRole('group', { name: 'Chart lines' });
+  const button = (name) => legend.getByRole('button', { name, exact: true });
+  await expect(legend.getByRole('button')).toHaveText(['Actual', 'Target', 'Read / required', 'Projection', 'What if', 'Original plan']);
+  await expect(button('What if')).toHaveAttribute('aria-pressed', 'false');
+  await expect(button('Original plan')).toHaveAttribute('aria-pressed', 'false');
+  await expect(svg.locator('[data-series="planned"]')).toHaveCount(0);
+  for (const [label, key] of [['Actual', 'actual'], ['Target', 'target'], ['Read / required', 'required'], ['Projection', 'projection']]) {
+    const control = button(label), line = svg.locator(`[data-series="${key}"]`);
+    await expect(control).toHaveAttribute('aria-pressed', 'true');
+    await expect(line).toHaveCount(1);
+    await control.press('Space');
+    await expect(control).toBeFocused();
+    await expect(control).toHaveAttribute('aria-pressed', 'false');
+    await expect(line).toHaveCount(0);
+    if (key === 'projection') await expect(svg.locator('.chart-projection-range')).toHaveCount(0);
+    await expect(svg.getByText('Today', { exact: true })).toBeVisible();
+    await control.press('Space');
+  }
+  await button('Original plan').click();
+  await expect(svg.locator('[data-series="planned"]')).toHaveCount(1);
   await openChartPanel(page, 'projection');
-  const planToggle = page.getByRole('checkbox', { name: 'Show original plan line' });
-  await expect(planToggle).not.toBeChecked();
-  await expect(page.locator('.chart-legend-plan')).toBeHidden();
-  await planToggle.check();
-  await expect.poll(strokes).toEqual(['#6f4e37', '#2a6f97', '#3d6b4f', '#b56b3c', '#7c3aed']);
-  await expect(page.locator('.chart-legend-plan')).toBeVisible();
+  await expect(page.getByRole('checkbox', { name: 'Show original plan line' })).toBeChecked();
   await page.locator('.app-header').click({ position: { x: 2, y: 2 } });
   await expect(page.locator('#chart-menu')).toBeHidden();
   const box = await svg.boundingBox();

@@ -474,6 +474,8 @@
     sectionsFromBooksFile,
     units,
     normalizeRestDays,
+    countDays,
+    dayAt,
     availableDayCount,
     availableReadingDays,
     activeGroups,

@@ -62,6 +62,14 @@ for (const [today, paceLabels, quietLabels] of [
       await expect(svg.locator('.chart-date-label')).toHaveText(paceLabels);
       expect(await svg.innerHTML()).not.toMatch(/NaN|Infinity|\+010000|0000-\d\d-\d\d/);
     }
+    // Fractional date navigation must stay within the same supported book window.
+    const root = page.locator('#charts > figure > svg');
+    await root.focus();
+    for (const key of ['+', '+', 'ArrowRight', 'ArrowLeft', '-']) await page.keyboard.press(key);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    expect(await svg.innerHTML()).not.toMatch(/NaN|Infinity|\+010000|0000-\d\d-\d\d/);
+    await root.press('Home');
+    await expect(svg.locator('.chart-date-label')).toHaveText(paceLabels);
     await chooseChartBook(page, 'Physical books', '2. Quiet');
     const quiet = page.getByRole('img', { name: 'Reading chart for Quiet' });
     await expect(quiet.locator('.chart-date-label')).toHaveText(quietLabels);
