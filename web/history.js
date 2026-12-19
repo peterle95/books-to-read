@@ -43,44 +43,42 @@ function readingSessionChain(book, sessions, label) {
   const deleted = new Set(sessions.filter((session) => session.deleted === true).map((session) => session.id.trim()));
   return { audio, start, end, baseline, currentKey, amountKey, ordered, positions, deleted };
 }
-// Saved snapshots can omit contributions. Derive them without repairing the snapshot.
-window.readingSessionDetails = (book, sessions, label) => {
-  const { ordered, positions, deleted, baseline, amountKey } = readingSessionChain(book, sessions, label);
-  const seen = new Set();
+// Legacy copies share one contribution. A tombstone removes every copy from the chain.
+function sessionContributions({ ordered, positions, deleted, baseline, amountKey }) {
+  const details = new Map();
   let previous = baseline;
-  return ordered.flatMap((session) => {
+  for (const session of ordered) {
     const id = session.id.trim();
-    if (seen.has(id)) return [];
-    seen.add(id); // Ignore duplicate legacy copies of the same session.
+    if (details.has(id)) continue;
     const position = positions.get(session), removed = deleted.has(id);
     const amount = removed ? session[amountKey] ?? 0 : position - previous;
     if (!removed) previous = position;
-    return [{ session, position, amount, deleted: removed }];
-  });
-};
-window.visibleReadingSessions = (book, sessions, label) => window.readingSessionDetails(book, sessions, label)
-  .filter(row => !row.deleted).map(({ session, position }) => ({ session, position }));
+    details.set(id, { session, position, amount, deleted: removed });
+  }
+  return details;
+}
+// Inspect saved snapshots without repairing them.
+window.readingSessionDetails = (book, sessions, label) =>
+  [...sessionContributions(readingSessionChain(book, sessions, label)).values()];
 window.recalculateReadingHistory = (book, sessions, label, sort = true) => {
-  const { audio, start, end, baseline, currentKey, amountKey, ordered, positions, deleted } = readingSessionChain(book, sessions, label);
-  let previous = baseline, changed = ordered.some((session, index) => session !== sessions[index]);
-  const seen = new Map();
+  const chain = readingSessionChain(book, sessions, label);
+  const { audio, start, end, currentKey, amountKey, ordered, positions } = chain;
+  const details = sessionContributions(chain);
+  let current = book.carry_position ?? null, changed = ordered.some((session, index) => session !== sessions[index]);
   for (const session of ordered) {
-    if (deleted.has(session.id.trim())) continue;
-    const current = positions.get(session);
-    const amount = seen.get(session.id.trim()) ?? current - previous;
+    const { deleted, amount } = details.get(session.id.trim());
+    if (deleted) continue;
+    current = positions.get(session);
     if (!Number.isSafeInteger(current) || current < start || current > end || amount <= 0) throw new Error('Reading sessions must advance in date order within the book range.');
     if (session[amountKey] !== amount) { session[amountKey] = amount; changed = true; }
     if (sort) {
       session[currentKey] = current;
       if (audio) session.remaining_time_seconds = end - current;
     }
-    seen.set(session.id.trim(), amount);
-    previous = current;
   }
   if (sort || changed) sessions.splice(0, sessions.length, ...ordered);
   // An imported book may have progress without any recorded history.
   if (sort && sessions.length) {
-    const current = seen.size ? previous : book.carry_position ?? null;
     book[currentKey] = current;
     book[amountKey] = current == null ? 0 : current - start + (audio ? 0 : 1);
     if (audio) book.remaining_time_seconds = current == null ? null : end - current;

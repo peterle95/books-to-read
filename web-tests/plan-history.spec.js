@@ -676,14 +676,20 @@ for (const edited of ['published', 'local']) {
 }
 
 test('a saved plan shows same-day sessions by position, not file or ID order', async ({ page, context }) => {
-  const cloud = await setup({ page, context });
-  const original = fixtureSnapshot('reversed-history');
-  cloud.saved.set(original.lineage, changeFile(original, 'sessions.json', file => {
+  const original = changeFile(fixtureSnapshot('reversed-history'), 'sessions.json', file => {
     const [later, earlier] = file.sessions.ordered;
     later.date = earlier.date;
+    later.pages_read = 1;
     const removed = { id: 'deleted', date: earlier.date, current_page: 20, pages_read: 10 };
-    file.sessions.ordered = [later, removed, earlier, { ...removed, id: 'deleted ', deleted: true }];
-  }));
+    file.sessions.ordered = [later, removed, earlier, { ...removed, id: 'deleted ', deleted: true }, { ...later, id: ` ${later.id}` }];
+  });
+  const cloud = await setup({ page, context, existing: { ...original, lineage: randomUUID() } });
+  // Repair preserves both legacy copies; the untouched archive displays their contribution once.
+  const repaired = JSON.parse(Buffer.from(cloud.published.snapshot['sessions.json'], 'base64'));
+  expect(repaired.sessions.ordered.map(row => [row.current_page, row.pages_read])).toEqual([
+    [10, 10], [20, 10], [20, 10], [30, 20], [30, 20],
+  ]);
+  cloud.saved.set(original.lineage, original);
 
   const history = page.locator('#saved-plans');
   await button(page, 'Historical data').click();
