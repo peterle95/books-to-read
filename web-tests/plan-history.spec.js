@@ -491,6 +491,51 @@ test('a late rollover receipt preserves newer edits as a recovery ZIP without bl
   } finally { await other.close(); }
 });
 
+for (const scenario of ['pending offline start', 'interrupted choice on another device']) {
+  test(`keeping the published plan applies local deletions and syncs the repair: ${scenario}`, async ({ page, context }) => {
+    const cloud = await setup({ page, context, existing: fixtureSnapshot('history-transfer') });
+    await context.setOffline(true);
+    if (scenario === 'pending offline start') {
+      await draft(page, 'Offline successor');
+      await button(page, 'Create plan').click();
+      await expect(page.getByRole('dialog', { name: 'New plan' })).toBeHidden();
+    } else {
+      const id = randomUUID();
+      cloud.offers.set(id, { id, snapshot: fixtureSnapshot('schedule-baselines'), recovery: false, use_candidate: null });
+    }
+    cloud.replacePublished('Published successor');
+    const published = cloud.published;
+    await page.evaluate(() => window.rememberErasedReadingBooks({ paper: '2026-11-25' }));
+    await button(page, 'Session').click();
+    await button(page, 'Settings').click();
+    await context.setOffline(false);
+    await expect(page.locator('#sync-preview')).toContainText('Published successor');
+    if (scenario === 'interrupted choice on another device') {
+      await page.evaluate(() => {
+        const setItem = Storage.prototype.setItem;
+        Storage.prototype.setItem = function(key, value) {
+          if (key === readerStorage.physicalKey('reading-plan-bundle-v1')) throw Error('Interrupted choice');
+          return setItem.call(this, key, value);
+        };
+      });
+    }
+    await button(page, 'Keep published plan').click();
+    if (scenario === 'interrupted choice on another device') {
+      await expect(page.locator('#sync-status')).toContainText('Interrupted choice');
+      expect(cloud.published).toEqual(published);
+      await page.reload();
+    }
+    await expect.poll(() => page.evaluate(() => readBundleFiles().encoded.lineage)).toBe(published.snapshot.lineage);
+    const installed = await page.evaluate(() => readBundleFiles());
+    expect(installed.books.sections[0].books[0]).toMatchObject({ title: 'Published successor', current_page: null, pages_read: 0 });
+    expect(installed.sessions.sessions.paper).toEqual([]);
+    expect(installed.sessions.erased_books).toEqual({ paper: '2026-11-25' });
+    await expect.poll(() => cloud.published.revision).not.toBe(published.revision);
+    expect(cloud.published.snapshot).toEqual(installed.encoded);
+    expect(cloud.writes).toEqual(['save_reading_plan']);
+  });
+}
+
 for (const choice of ['Keep published plan', 'Use saved offline plan']) {
   test(`offline activations on two devices require a choice: ${choice}`, async ({ page, context, browser, baseURL }) => {
     const cloud = await setup({ page, context });
