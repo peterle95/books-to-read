@@ -9,7 +9,8 @@
   const store = state => readerStorage.setItem(key, JSON.stringify(state));
   const raw = () => readerStorage.getItem(bundleKey);
   const scoped = scope => ({ scope, recovery: true });
-  const same = (a, b) => !!a && !!b && a.lineage === b.lineage && bundleNames.every(n => a[n] === b[n]);
+  const sameData = (a, b) => !!a && !!b && a.lineage === b.lineage && bundleNames.slice(0, 3).every(n => a[n] === b[n]);
+  const same = (a, b) => sameData(a, b) && a['manifest.json'] === b['manifest.json'];
   const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value);
   const text = message => { status.textContent = message; };
   // History writes remain opt-in on loopback; browsing is read-only.
@@ -55,9 +56,7 @@
       return [name, Uint8Array.from(atob(s[name]), c => c.charCodeAt(0))];
     }));
     const data = await validateBundleBytes(bytes);
-    if (!repair) return data;
-    if (!await repairBundleHistory(data, bytes)) return s;
-    return { ...s, 'sessions.json': encodeFile(bytes['sessions.json']), 'manifest.json': encodeFile(bytes['manifest.json']) };
+    return repair ? repairBundleHistory(data, s) : data;
   }
   function summary(data) {
     if (!data) return 'No plan';
@@ -345,6 +344,15 @@
       catch (error) { text(error.message); }
     }
   }
+  // Keep the acknowledged row as the comparison base. A local repair is
+  // still outstanding until normal sync publishes it against that revision.
+  async function installPublished(latest, current, complete) {
+    if (!uuid(latest?.revision)) throw Error('Could not confirm the current reading plan.');
+    const candidate = await validate(latest.snapshot, true, true);
+    current();
+    complete(latest, candidate);
+    if (!same(candidate, latest.snapshot)) queued = true;
+  }
   async function reviewOffer(offer, { source, row, remote, command, current, scope, complete }) {
     if (!uuid(offer?.id) || typeof offer.recovery !== 'boolean'
         || ![null, true, false].includes(offer.use_candidate)) throw Error('Could not confirm the saved offline plan.');
@@ -373,10 +381,7 @@
     // A choice receipt can outlive subsequent edits or replacements. Install
     // a verified current row, never the older snapshot named by the receipt.
     const latest = await service.rpc('read_plan', {}, scope);
-    if (!uuid(latest?.revision)) throw Error('Could not confirm the current reading plan.');
-    await validate(latest.snapshot);
-    current();
-    complete(latest);
+    await installPublished(latest, current, complete);
     clear();
     text(decision ? 'Synced' : offer.recovery ? 'Kept the published plan. Your edits are in Past reading plans.'
       : 'Kept the published plan. Your offline plan is in Past reading plans.');
@@ -398,8 +403,8 @@
       if (receipt !== null && receipt !== snapshot.lineage) throw Error('Could not confirm the saved reading plan.');
       return receipt !== null;
     }
-    const installPublished = latest => {
-      update({ ...batch, install: { from: source, to: JSON.stringify(latest.snapshot), base: latest } });
+    const complete = (latest, candidate) => {
+      update({ ...batch, install: { from: source, to: JSON.stringify(candidate), base: latest } });
       finishOffline(batch);
     };
     async function offerLatest(recovery) {
@@ -416,12 +421,12 @@
       if (offer?.id !== batch.offer || offer.recovery !== recovery || !same(offer.snapshot, localSnapshot)) {
         throw Error('Could not confirm the saved offline plan.');
       }
-      await reviewOffer(offer, { source, row, remote, command, scope: batch.scope, current: check, complete: installPublished });
+      await reviewOffer(offer, { source, row, remote, command, scope: batch.scope, current: check, complete });
     }
     check();
     if (batch.install?.base) {
       if (!row || (source !== batch.install.from && source !== batch.install.to)) throw Error('Could not resume the plan switch.');
-      installPublished(row);
+      await installPublished(row, check, complete);
       clear(); text('Synced'); queued = true; return;
     }
     if (localSnapshot?.lineage !== batch.lineage) throw Error('The local copy of the pending reading plan changed.');
@@ -439,9 +444,7 @@
       if (!batch.keep) update({ ...batch, keep: row });
       if (alreadyPublished || await archive(localSnapshot, batch.keep.revision)) {
         const latest = await service.rpc('read_plan', {}, batch.scope);
-        if (!uuid(latest?.revision)) throw Error('Could not confirm the current reading plan.');
-        await validate(latest.snapshot);
-        installPublished(latest);
+        await installPublished(latest, check, complete);
         clear(); text('Kept the published plan. Your offline plan is in Past reading plans.');
         return;
       }
@@ -693,8 +696,19 @@
       } catch { candidate = null; }
       current();
       if (row && row.revision === state.base?.revision && same(row.snapshot, state.base.snapshot)
-          && (source === state.apply.from || source === state.apply.to) && same(row.snapshot, candidate)) {
-        finish(state); clear(); text('Synced'); return;
+          && (source === state.apply.from || source === state.apply.to) && candidate) {
+        const repaired = await validate(row.snapshot, true, true);
+        current();
+        // A fresh repair has a new timestamp. Verify the journal's data
+        // against the server row or its repair, then stage the fresh copy.
+        const changed = !same(row.snapshot, repaired);
+        if (same(row.snapshot, candidate) || (changed && sameData(repaired, candidate))) {
+          if (changed) {
+            stage(source, repaired, { scope: bound, base: row }, { rollover: true });
+            queued = true;
+          } else finish(state);
+          clear(); text('Synced'); return;
+        }
       }
       state = scoped(bound); store(state);
     }
@@ -787,7 +801,7 @@
       current();
       if (offer) return reviewOffer(offer, {
         source, row, remote, command: choice, current, scope: bound,
-        complete: latest => stage(source, latest.snapshot, { scope: bound, base: latest }, { rollover: true }),
+        complete: (latest, candidate) => stage(source, candidate, { scope: bound, base: latest }, { rollover: true }),
       });
     }
     if (command?.kind === 'adopt' && row) {

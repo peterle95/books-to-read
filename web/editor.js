@@ -46,11 +46,7 @@ const bookTargets = (current, label) => {
   try { return { targets: window.ReadingSchedule.todayReading(current.plan, current.books, label) }; }
   catch (error) { return { targets: {}, error: error.message }; }
 };
-const bookProgress = (book, label) => {
-  const audio = isAudioFormat(label);
-  const units = window.ReadingSchedule.units(book, audio);
-  return { audio, units, percent: Math.floor(units.completed * 100 / Math.max(1, units.total)) };
-};
+const bookProgress = (book, label) => window.readingBookProgress(book, isAudioFormat(label));
 
 // Progress and title-only edits do not change what was originally scheduled.
 const scheduleInputs = (section) => JSON.stringify([
@@ -719,8 +715,7 @@ const updateSessionTarget = () => {
   sessionMetrics.dataset.completed = String(!!book && sessionDate.value === window.ReadingSchedule.today() && book.target_completed_date === sessionDate.value);
   if (!book || !window.AndroidControls.sync(sessionDate) || !sessionDate.value) return;
   try {
-    const sessions = current.sessions.sessions[book.id] || [];
-    const target = window.ReadingSchedule.sessionTarget(current.plan, current.books, section.label, book.id, sessionDate.value, undefined, sessions);
+    const target = window.ReadingSchedule.sessionTarget(current.plan, current.books, section.label, book.id, sessionDate.value, undefined, current.sessions.sessions);
     targetValue.textContent = target.value;
     paceValue.textContent = target.dailyPace;
   } catch { /* An invalid or unavailable date has no target. */ }
@@ -788,18 +783,24 @@ const saveReadingSession = (current, bookId, dateValue, positionValue, sessionId
   const date = dateValue;
   const position = window.parseReadingUnits(positionValue, audio);
   const today = window.ReadingSchedule.today();
-  const before = !existing && date === today
-    ? window.ReadingSchedule.sessionTarget(current.plan, current.books, section.label, book.id, date, today, sessions) : null;
-  const completedBefore = before && before.units > before.completed &&
-    (audio ? end - position - Number(book.start_time_seconds ?? 0) : position - Number(book.start_page ?? 1) + 1) >= before.units;
+  const target = !existing && date === today
+    ? window.ReadingSchedule.sessionTarget(current.plan, current.books, section.label, book.id, date, today, current.sessions.sessions) : null;
+  const reachesTarget = target && target.units > target.completed &&
+    (audio ? end - position - Number(book.start_time_seconds ?? 0) : position - Number(book.start_page ?? 1) + 1) >= target.units;
+  // An import or range edit can leave progress without a session chain.
+  // Carry that position forward rather than charging it to the first session.
+  if (!sessions.length) {
+    const { completed, remaining } = window.ReadingSchedule.units(book, audio);
+    if (completed) book.carry_position = end - remaining;
+  }
   const session = existing || { id: crypto.randomUUID() };
   Object.assign(session, { date }, audio
     ? { current_time_seconds: end - position, remaining_time_seconds: position }
     : { current_page: position });
   if (!existing) sessions.push(session);
   window.recalculateReadingHistory(book, sessions, section.label);
-  if (completedBefore) book.target_completed_date = today;
-  if (existing) window.clearReadingTargetCompletion(current.plan, current.books, section.label, book, today, sessions);
+  if (reachesTarget) book.target_completed_date = today;
+  if (existing) window.clearReadingTargetCompletion(current.plan, current.books, section.label, book, today, current.sessions.sessions);
 };
 sessionForm.addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -844,7 +845,7 @@ document.querySelector('#session-entry-form').addEventListener('submit', async (
     const { section, book, sessions, existing } = resolveSession(current, bookId, sessionId);
     existing.deleted = true;
     window.recalculateReadingHistory(book, sessions, section.label);
-    window.clearReadingTargetCompletion(current.plan, current.books, section.label, book, window.ReadingSchedule.today(), sessions);
+    window.clearReadingTargetCompletion(current.plan, current.books, section.label, book, window.ReadingSchedule.today(), current.sessions.sessions);
   }, document.querySelector('#session-entry-status'));
   if (saved) entryDialog.close();
 });
@@ -912,11 +913,10 @@ const renderHistory = (current) => {
     return;
   }
   const { section, book } = history;
-  const audio = section.label.trim() === 'Audiobooks';
+  const { audio, units, percent } = bookProgress(book, section.label);
   const events = [...(current.sessions.sessions[book.id] || [])].filter((session) => !session.deleted).reverse();
   const summary = document.createElement('p');
-  const progress = window.ReadingSchedule.units(book, audio);
-  summary.textContent = `${audio ? 'Time left ' + window.formatReadingTime(progress.remaining) : 'Current page ' + (book.current_page ?? book.start_page)} | ${Math.floor(progress.completed * 100 / Math.max(1, progress.total))}% | total recorded ${audio ? window.formatReadingTime(events.reduce((sum, session) => sum + session.time_listened_seconds, 0)) : events.reduce((sum, session) => sum + session.pages_read, 0)} | last read ${events[0]?.date || '-'}`;
+  summary.textContent = `${audio ? 'Time left ' + window.formatReadingTime(units.remaining) : 'Current page ' + (book.current_page ?? book.start_page)} | ${percent}% | total recorded ${audio ? window.formatReadingTime(events.reduce((sum, session) => sum + session.time_listened_seconds, 0)) : events.reduce((sum, session) => sum + session.pages_read, 0)} | last read ${events[0]?.date || '-'}`;
   const heading = document.createElement('h3');
   heading.textContent = book.title;
   const groups = new Map();

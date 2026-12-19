@@ -86,77 +86,30 @@ window.ReadingPlanHistoryBoard = (() => {
   function bookSessions(source, book) {
     const sessions = source?.data?.sessions?.sessions || {};
     const id = book?.id;
-    if (id != null && Object.prototype.hasOwnProperty.call(sessions, id)) {
-      return Array.isArray(sessions[id]) ? sessions[id] : [];
-    }
-    const trimmed = String(id ?? '').trim();
-    if (Object.prototype.hasOwnProperty.call(sessions, trimmed)) {
-      return Array.isArray(sessions[trimmed]) ? sessions[trimmed] : [];
-    }
-    return [];
-  }
-  function audioEnd(book) {
-    return Number(book?.end_time_seconds ?? book?.duration_seconds ?? book?.pages ?? 0);
-  }
-  function sessionCurrent(book, session) {
-    if (session?.current_time_seconds != null) return Number(session.current_time_seconds);
-    if (session?.remaining_time_seconds != null) return audioEnd(book) - Number(session.remaining_time_seconds);
-    return 0;
-  }
-  function sessionPositionValue(book, session, audio) {
-    return audio ? sessionCurrent(book, session) : Number(session?.current_page ?? 0);
+    if (typeof id !== 'string' || !id.trim()) return [];
+    const key = Object.hasOwn(sessions, id) ? id : id.trim();
+    const list = Object.hasOwn(sessions, key) && sessions[key];
+    return Array.isArray(list) ? list.filter(session => typeof session?.id === 'string' && session.id.trim()) : [];
   }
   function orderedSessions(source, book, format) {
-    const audio = format === 'Audiobooks';
-    const list = bookSessions(source, book);
-    const deletedIds = new Set();
-    for (const s of list) if (s?.deleted === true) deletedIds.add(String(s.id ?? '').trim());
-    const richness = s => (s?.current_page != null || s?.current_time_seconds != null
-      || s?.remaining_time_seconds != null || s?.pages_read != null || s?.time_listened_seconds != null) ? 1 : 0;
-    const byId = new Map(), noId = [];
-    for (const s of list) {
-      if (!s || typeof s !== 'object') continue;
-      const id = String(s.id ?? '').trim();
-      const entry = { ...s, deleted: s.deleted === true || (id && deletedIds.has(id)) };
-      if (!id) { noId.push(entry); continue; }
-      const existing = byId.get(id);
-      if (!existing) { byId.set(id, entry); continue; }
-      const bothDeleted = existing.deleted || entry.deleted;
-      if (richness(entry) > richness(existing)) byId.set(id, { ...entry, deleted: bothDeleted });
-      else existing.deleted = bothDeleted;
-    }
-    const dateNumber = s => {
-      try {
-        const value = Number(window.ReadingSchedule?.parseDate?.(s.date));
-        if (Number.isFinite(value)) return value;
-      } catch { /* Fall back to the UTC date parser. */ }
-      return parseDay(s.date);
-    };
-    return [...byId.values(), ...noId].sort((a, b) => dateNumber(a) - dateNumber(b)
-      || sessionPositionValue(book, a, audio) - sessionPositionValue(book, b, audio)
-      || (String(a.id ?? '') < String(b.id ?? '') ? -1 : String(a.id ?? '') > String(b.id ?? '') ? 1 : 0));
+    return window.readingSessionDetails(book, bookSessions(source, book), format);
   }
-  function visibleSessions(source, book, format, showDeleted = false) {
-    return orderedSessions(source, book, format).filter(session => showDeleted || !session.deleted);
+  function sessionAmount(amount, audio) {
+    return audio ? `+${secToWords(amount)}` : `+${amount} pages`;
   }
-  function sessionAmount(session, audio) {
-    return audio ? `+${secToWords(session?.time_listened_seconds ?? 0)}` : `+${session?.pages_read ?? 0} pages`;
-  }
-  function sessionPosition(session, audio, book) {
-    return audio ? secToClock(sessionCurrent(book, session)) : `p. ${session?.current_page ?? '—'}`;
+  function sessionPosition(position, audio) {
+    return audio ? secToClock(position) : `p. ${position}`;
   }
 
   function sessionStats(source) {
-    let active = 0, deleted = 0, pages = 0, seconds = 0;
-    for (const { book, audio, format } of allBooks(source)) {
+    let active = 0, deleted = 0;
+    for (const { book, format } of allBooks(source)) {
       for (const session of orderedSessions(source, book, format)) {
-        if (session.deleted) { deleted++; continue; }
-        active++;
-        if (audio) seconds += Number(session.time_listened_seconds) || 0;
-        else pages += Number(session.pages_read) || 0;
+        if (session.deleted) deleted++;
+        else active++;
       }
     }
-    return { active, deleted, pages, seconds };
+    return { active, deleted };
   }
 
   function derivedRetainedRows(sources) {
@@ -169,16 +122,9 @@ window.ReadingPlanHistoryBoard = (() => {
     };
     for (const source of sources) {
       const lineage = lineageOf(source);
-      for (const { book, audio, format } of allBooks(source)) {
-        const startPosition = audio ? (book.start_time_seconds ?? 0) : (book.carry_position ?? ((book.start_page ?? 1) - 1));
-        for (const session of bookSessions(source, book)) {
-          if (!session || typeof session !== 'object') continue;
-          push({
-            id: session.id, plan_id: lineage, book_id: book.id, book_title: book.title, format,
-            date: session.date,
-            position: audio ? sessionCurrent(book, session) : (session.current_page ?? 0),
-            start_position: startPosition, deleted: session.deleted === true,
-          });
+      for (const { book, format } of allBooks(source)) {
+        for (const row of window.readingSessionRows(book, bookSessions(source, book), format)) {
+          push({ ...row, plan_id: lineage, book_title: book.title });
         }
       }
       for (const row of Object.values(source?.data?.sessions?.retained || {})) {
@@ -218,25 +164,10 @@ window.ReadingPlanHistoryBoard = (() => {
     return books.length ? [{ kind: 'surviving', start_date: plan.start_date, end_date: plan.end_date, rest_days: plan.rest_days || [], books }] : [];
   }
 
-  function bookProgress({ book, audio }) {
-    if (audio) {
-      const total = audioEnd(book);
-      const read = Number(book?.current_time_seconds ?? 0);
-      return { total, read, pct: total ? Math.round(read / total * 100) : 0 };
-    }
-    const total = Number(book?.end_page ?? book?.pages ?? 0) - Number(book?.start_page ?? 1) + 1;
-    const read = book?.current_page == null ? 0 : Number(book.current_page) - Number(book.start_page ?? 1) + 1;
-    return { total, read, pct: total ? Math.round(read / total * 100) : 0 };
-  }
-  const progressLabel = ({ book, audio }) => {
-    const p = bookProgress({ book, audio });
-    if (audio) return `${secToClock(p.read)} of ${secToClock(p.total)} · ${p.pct}%`;
-    return `p. ${p.read} of ${p.total} · ${p.pct}%`;
-  };
-  const remainingLabel = ({ book, audio }) => {
-    const p = bookProgress({ book, audio });
-    return audio ? `${secToWords(p.total - p.read)} left` : `${p.total - p.read} pages left`;
-  };
+  const progressLabel = ({ audio, units, percent }) => audio
+    ? `${secToClock(units.completed)} of ${secToClock(units.total)} · ${percent}%`
+    : `p. ${units.completed} of ${units.total} · ${percent}%`;
+  const remainingLabel = ({ audio, units }) => audio ? `${secToWords(units.remaining)} left` : `${units.remaining} pages left`;
 
   function diffRevisions(base, compare) {
     const changes = [];
@@ -437,8 +368,8 @@ window.ReadingPlanHistoryBoard = (() => {
     </div>`;
   }
 
-  const bSessionLines = (rows, audio, book) => rows.length
-    ? rows.map(s => `<div class="b-session-line${s.deleted ? ' deleted' : ''}"><span>${esc(fmtDate(s.date))}${s.deleted ? ' · deleted' : ''}</span><span class="r">${esc(sessionPosition(s, audio, book))} · ${esc(sessionAmount(s, audio))}</span></div>`).join('')
+  const bSessionLines = (rows, audio) => rows.length
+    ? rows.map(s => `<div class="b-session-line${s.deleted ? ' deleted' : ''}"><span>${esc(fmtDate(s.session.date))}${s.deleted ? ' · deleted' : ''}</span><span class="r">${esc(sessionPosition(s.position, audio))} · ${esc(sessionAmount(s.amount, audio))}</span></div>`).join('')
     : '<p class="a-note" style="margin:4px 0 0">No sessions recorded.</p>';
 
   function bBooksListHtml() {
@@ -448,10 +379,10 @@ window.ReadingPlanHistoryBoard = (() => {
     if (!list.length) return '<div class="empty">No books match the filter.</div>';
     const cards = list.map(({ book, format, audio }) => {
       const allS = orderedSessions(source, book, format);
-      const shown = visibleSessions(source, book, format, state.showDeleted);
+      const shown = allS.filter(session => state.showDeleted || !session.deleted);
       const open = state.openBooks.has(book.id);
-      const p = bookProgress({ book, audio });
-      const status = p.pct >= 100 ? 'finished' : p.read > 0 ? 'reading' : 'not started';
+      const p = window.readingBookProgress(book, audio);
+      const status = p.units.remaining === 0 ? 'finished' : p.units.completed > 0 ? 'reading' : 'not started';
       const overrides = [book.deadline_override && `deadline override ${fmtDate(book.deadline_override)}`, book.start_date_override && `start override ${fmtDate(book.start_date_override)}`].filter(Boolean);
       return `<article class="b-book">
         <div class="b-book-top">
@@ -460,14 +391,14 @@ window.ReadingPlanHistoryBoard = (() => {
           </div>
           <button type="button" class="btn small" data-act="b-toggle-book" data-book="${esc(book.id)}" aria-expanded="${open}">${open ? 'Hide' : 'Show'} ${allS.length} session${allS.length === 1 ? '' : 's'}</button>
         </div>
-        <div class="b-book-progress"><div class="lbl"><span>${esc(progressLabel({ book, audio }))}</span><b>${esc(remainingLabel({ book, audio }))}</b></div><div class="progress" data-fmt="${esc(format)}"><i style="width:${p.pct}%"></i></div></div>
+        <div class="b-book-progress"><div class="lbl"><span>${esc(progressLabel(p))}</span><b>${esc(remainingLabel(p))}</b></div><div class="progress" data-fmt="${esc(format)}"><i style="width:${p.percent}%"></i></div></div>
         <div class="b-book-meta">
           <div><small>Baseline start</small><b>${esc(fmtDate(book.baseline_schedule?.start_date))}</b></div>
           <div><small>Deadline</small><b>${esc(fmtDate(book.baseline_schedule?.deadline))}</b></div>
           <div><small>Original pace</small><b>${esc(paceShort(format, book.baseline_schedule?.daily_target ?? 0))}</b></div>
         </div>
         <div class="b-book-foot"><span>${overrides.length ? esc(overrides.join(' · ')) : 'No overrides'}</span><span>${allS.length} row${allS.length === 1 ? '' : 's'} in sessions.json</span></div>
-        ${open ? `<div class="b-sessions"><h4>Reading sessions${state.showDeleted ? ' · deleted shown' : ''}</h4>${bSessionLines(shown, audio, book)}</div>` : ''}
+        ${open ? `<div class="b-sessions"><h4>Reading sessions${state.showDeleted ? ' · deleted shown' : ''}</h4>${bSessionLines(shown, audio)}</div>` : ''}
       </article>`;
     }).join('');
     const hiddenDeleted = allBooks(source).reduce((n, { book, format }) => n
@@ -496,8 +427,8 @@ window.ReadingPlanHistoryBoard = (() => {
       const revDetails = revs.length ? revs.map((r, i) => `<details class="plain"><summary><span><span class="chip kind-${esc(r.kind)}">${esc(kindLabel(r.kind))}</span> ${r.at ? esc(fmtDateTime(r.at)) : 'date unknown'}</span></summary><div class="plain-body"><p class="a-note">${esc(revisionProse(source, i))}</p>${revBooksTable(r)}</div></details>`).join('') : '<p class="a-note" style="margin:0">No baseline schedule was saved.</p>';
       const bookRows = books.map(({ book, format, audio }) => {
         const allS = orderedSessions(source, book, format).filter(session => !session.deleted);
-        const p = bookProgress({ book, audio });
-        return `<details class="plain"><summary><span><b>${esc(book.title)}</b> · <span class="chip ${fmtClass(format)}">${esc(FMT_SHORT[format] || format)}</span> · ${esc(progressLabel({ book, audio }))} · ${allS.length} session${allS.length === 1 ? '' : 's'}</span></summary><div class="plain-body"><div class="progress" data-fmt="${esc(format)}" style="margin:4px 0 8px"><i style="width:${p.pct}%"></i></div><div class="b-sessions" style="border-top:0;margin-top:0;padding-top:0">${bSessionLines(allS, audio, book)}</div></div></details>`;
+        const p = window.readingBookProgress(book, audio);
+        return `<details class="plain"><summary><span><b>${esc(book.title)}</b> · <span class="chip ${fmtClass(format)}">${esc(FMT_SHORT[format] || format)}</span> · ${esc(progressLabel(p))} · ${allS.length} session${allS.length === 1 ? '' : 's'}</span></summary><div class="plain-body"><div class="progress" data-fmt="${esc(format)}" style="margin:4px 0 8px"><i style="width:${p.percent}%"></i></div><div class="b-sessions" style="border-top:0;margin-top:0;padding-top:0">${bSessionLines(allS, audio)}</div></div></details>`;
       }).join('');
       const download = source.kind === 'recovery' && source.snapshot
         ? `<button type="button" class="btn small" style="margin-top:8px" data-act="b-download-recovery" data-source="${esc(source.key)}">Download recovered plan ZIP</button>` : '';
