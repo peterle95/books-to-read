@@ -406,42 +406,124 @@ test('target line and Session target stay fixed while reading today', async ({ p
   await expect.poll(targetStart).toEqual(before);
 });
 
-test('Charts and Session keep page 37 as today’s target despite a future session', async ({ page }) => {
+async function importPaperPlan(page, books, sessions, end_date = '2026-12-27') {
   await page.clock.setFixedTime(new Date('2026-12-18T12:00:00'));
-  const baseline_schedule = { start_date: '2026-12-09', deadline: '2026-12-27', daily_target: 2 };
   await importFixture(page, {
-    'plan.json': { schema_version: 2, start_date: '2026-12-01', end_date: '2026-12-31', end_label: 'Quarter end' },
+    'plan.json': { schema_version: 2, start_date: '2026-12-01', end_date, end_label: 'Quarter end' },
     'books.json': { schema_version: 2, sections: [
-      { label: 'Physical books', simultaneous_groups: [], books: [{ id: 'paper', number: 1, title: 'Paper', start_page: 1,
-        end_page: 100, current_page: 60, baseline_schedule }] },
+      { label: 'Physical books', simultaneous_groups: [], books },
       { label: 'Digital books', simultaneous_groups: [], books: [] },
       { label: 'Audiobooks', simultaneous_groups: [], books: [] },
     ] },
-    'sessions.json': { schema_version: 2, sessions: { paper: [
-      { id: 'yesterday', date: '2026-12-17', current_page: 30, pages_read: 30 },
-      { id: 'tomorrow', date: '2026-12-19', current_page: 60, pages_read: 30 },
-    ] } },
+    'sessions.json': { schema_version: 2, sessions },
   });
-  const checkChart = async (read, need) => {
-    await page.getByRole('button', { name: 'Charts', exact: true }).click();
-    // Today is the middle day of the saved book window.
-    await page.locator('.chart-explore-surface').first().click();
-    await expect(page.locator('.chart-day-readout text')).toHaveText([
-      'Dec 18', `Target 37 · Read ${read}`, `Need ${need}/day`,
-    ]);
-  };
-  await checkChart(30, 7);
+}
+
+async function checkChartToday(page, target, read, need) {
+  await page.getByRole('button', { name: 'Charts', exact: true }).click();
+  // These examples put today in the middle of the visible book window.
+  await page.locator('.chart-explore-surface').first().click();
+  await expect(page.locator('.chart-day-readout text')).toHaveText([
+    'Dec 18', `Target ${target} · Read ${read}`, `Need ${need}/day`,
+  ]);
+}
+
+async function logPage(page, value) {
+  await page.locator('#session-position').fill(value);
+  await page.getByRole('button', { name: 'Add session' }).click();
+  await expect(page.locator('#session-position')).toHaveValue('');
+}
+
+async function checkFutureSession(page, withUnscheduledSibling) {
+  const baseline_schedule = { start_date: '2026-12-09', deadline: '2026-12-27', daily_target: 2 };
+  const books = [{ id: 'paper', number: 1, title: 'Paper', start_page: 1, end_page: 100, current_page: 60, baseline_schedule }];
+  const sessions = { paper: [
+    { id: 'yesterday', date: '2026-12-17', current_page: 30, pages_read: 30 },
+    { id: 'tomorrow', date: '2026-12-19', current_page: 60, pages_read: 30 },
+  ] };
+  if (withUnscheduledSibling) {
+    books.push({ id: 'next', number: 2, title: 'Next', start_page: 1, end_page: 100 });
+    sessions.next = [];
+  }
+  await importPaperPlan(page, books, sessions, withUnscheduledSibling ? '2026-12-27' : '2026-12-31');
+  await checkChartToday(page, 37, 30, 7);
   await page.getByRole('button', { name: 'Session', exact: true }).click();
   await page.getByRole('button', { name: 'Choose book Paper' }).click();
   const target = page.locator('.session-metrics strong').first();
+  const pace = page.locator('.session-metrics strong').last();
   await expect(target).toHaveText('37');
-  await page.locator('#session-position').fill('40');
-  await page.getByRole('button', { name: 'Add session' }).click();
-  await expect(page.locator('#session-position')).toHaveValue('');
+  await expect(pace).toHaveText('7');
+  await logPage(page, '40');
   await expect(target).toHaveText('37');
+  await expect(pace).toHaveText('6');
   await expect(page.locator('.session-metrics')).toHaveAttribute('data-completed', 'true');
-  await checkChart(40, 6);
+  await page.locator('#session-date').fill('2026-12-17');
+  await expect(target).toHaveText('60');
+  await expect(pace).toHaveText(withUnscheduledSibling ? '14' : '4');
+  await checkChartToday(page, 37, 40, 6);
   expect(await page.evaluate(() => readBundleFiles().books.sections[0].books[0].baseline_schedule)).toEqual(baseline_schedule);
+}
+
+test('Charts and Session keep page 37 as today’s target despite a future session', async ({ page }) => checkFutureSession(page, false));
+test('an unscheduled sibling does not replace the saved window in Charts or Session', async ({ page }) => checkFutureSession(page, true));
+
+test('the first session after import counts only new reading, including after correction and deletion', async ({ page }) => {
+  const baseline_schedule = { start_date: '2026-12-09', deadline: '2026-12-27', daily_target: 2 };
+  await importPaperPlan(page, [{ id: 'paper', number: 1, title: 'Paper', start_page: 1, end_page: 100,
+    current_page: 30, baseline_schedule }], { paper: [] });
+  const session = page.getByRole('button', { name: 'Session', exact: true });
+  const metrics = page.locator('.session-metrics strong');
+  await checkChartToday(page, 37, 30, 7);
+  await session.click();
+  await expect(metrics).toHaveText(['37', '7']);
+  await logPage(page, '40');
+  await expect(metrics).toHaveText(['37', '6']);
+  await checkChartToday(page, 37, 40, 6);
+  await session.click();
+  await page.getByRole('button', { name: 'Entries', exact: true }).click();
+  const history = page.locator('#history-list');
+  await expect(history).toContainText('Started at page 31 | contribution 10');
+  await history.getByRole('button', { name: /Edit session Paper/ }).click();
+  await page.locator('#session-entry-position').fill('35');
+  await page.locator('#session-entry-save').click();
+  await expect(history).toContainText('Started at page 31 | contribution 5');
+  await page.locator('#close-entries').click();
+  await expect(metrics).toHaveText(['37', '7']);
+  await expect(page.locator('.session-metrics')).toHaveAttribute('data-completed', 'false');
+  await page.getByRole('button', { name: 'Entries', exact: true }).click();
+  await history.getByRole('button', { name: /Delete session Paper/ }).click();
+  await page.locator('#session-entry-save').click();
+  await page.locator('#close-entries').click();
+  await page.reload();
+  await expect(metrics).toHaveText(['37', '7']);
+  expect(await page.evaluate(() => readBundleFiles().books.sections[0].books[0]))
+    .toMatchObject({ current_page: 30, pages_read: 30, baseline_schedule });
+});
+
+test('unscheduled books keep their daybreak windows after reading either book today', async ({ page }) => {
+  await importPaperPlan(page, [
+    { id: 'paper', number: 1, title: 'Paper', start_page: 1, end_page: 100, current_page: 30 },
+    { id: 'next', number: 2, title: 'Next', start_page: 1, end_page: 100 },
+  ], { paper: [
+    { id: 'earlier', date: '2026-12-14', current_page: 10, pages_read: 10 },
+    { id: 'yesterday', date: '2026-12-17', current_page: 30, pages_read: 20 },
+  ], next: [] });
+  // At daybreak Paper has 70 of 170 remaining pages: five of ten reading days.
+  await checkChartToday(page, 44, 30, 14);
+  const session = page.getByRole('button', { name: 'Session', exact: true });
+  const metrics = page.locator('.session-metrics strong');
+  await session.click();
+  await expect(metrics).toHaveText(['44', '14']);
+  await logPage(page, '50');
+  await expect(metrics).toHaveText(['44', '10']);
+  await checkChartToday(page, 44, 50, 10);
+  await session.click();
+  await page.locator('#session-all').click();
+  await page.getByRole('button', { name: 'Choose book Next' }).click();
+  await logPage(page, '80');
+  await page.getByRole('button', { name: 'Choose book Paper' }).click();
+  await expect(metrics).toHaveText(['44', '10']);
+  await checkChartToday(page, 44, 50, 10);
 });
 
 test('Metrics tabs show every format without rewriting imported false options', async ({ page }) => {

@@ -186,13 +186,15 @@
     if (max - values.at(-1) >= max * .08) values.push(max);
     return values;
   };
-  // A book without a saved baseline still has its own scheduled window: the same
-  // remaining-work plan the Books view shows. Never fall back to plan-wide dates.
-  const remainingBaselines = (bundle) => {
+  // Metrics use the live remaining-work plan; target windows use the schedule
+  // shared with Session. Neither changes the saved baseline.
+  const remainingBaselines = (bundle, targetDay) => {
     const baselines = {};
     try {
       for (const section of bundle.books.sections) {
-        const targets = window.ReadingSchedule.todayReading(bundle.plan, bundle.books, section.label);
+        const targets = targetDay
+          ? window.ReadingSchedule.targetBaselines(bundle.plan, section, targetDay, bundle.sessions)
+          : window.ReadingSchedule.todayReading(bundle.plan, bundle.books, section.label);
         for (const [id, target] of Object.entries(targets)) {
           baselines[String(id).trim()] = { startDate: target.startDate, deadline: target.deadline, dailyTarget: target.dailyTarget };
         }
@@ -231,7 +233,7 @@
     for (const session of ordered) dailyRead.set(parseDate(session.date), (dailyRead.get(parseDate(session.date)) || 0) + Number(audio ? session.time_listened_seconds : session.pages_read));
     const initialDays = scheduledStart < start ? availableDayCount(iso(scheduledStart), iso(start - 1), state.restDays) : 0;
     let plannedDays = initialDays;
-    const target = window.ReadingSchedule.bookTarget(book, label, planSessions, { start: scheduledStart, deadline, today: day, rest });
+    const target = window.ReadingSchedule.bookTarget(book, planSessions, label, { start: scheduledStart, deadline, today: day, rest });
     const data = [];
     let daysRemaining = availableDayCount(iso(Math.max(start, scheduledStart)), iso(Math.max(start, deadline)), state.restDays);
     for (let date = start; date <= end; date += 1) {
@@ -595,8 +597,8 @@
     const retained = bundle && window.forecastReadingSessions(bundle);
     if (bundle) {
       const state = scheduleState || loadSchedule(bundle);
-      const baselines = { ...remainingBaselines(bundle), ...state.baselines };
       const today = window.ReadingSchedule.today();
+      const baselines = { ...remainingBaselines(bundle, today), ...state.baselines };
       natural = window.ReadingProjection.fromBundle({ bundle, sections: sectionsForState(bundle, state), state, today });
       for (const section of bundle.books.sections) for (const book of section.books) {
         const progress = units(book, section.label.trim() === 'Audiobooks');
