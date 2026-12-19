@@ -179,18 +179,18 @@ window.eraseRemovedReadingBook = (current, book, label) => {
 // which records that a day's target was met) but keeps the book, its range,
 // baseline schedule and deadline override.
 window.eraseReadingBooks = (books, file, markers = window.erasedReadingBooks(file)) => {
-  let changed = false;
+  const updates = {};
   const mark = id => {
     if (file.erased_books?.[id]) return;
     file.erased_books = { ...file.erased_books, [id]: markers[id] };
-    changed = true;
+    updates['sessions.json'] = file;
   };
   for (const section of books.sections) for (const book of section.books || []) {
     const id = book.id.trim();
     if (!Object.hasOwn(markers, id)) continue;
     mark(id);
     const key = Object.hasOwn(file.sessions, book.id) ? book.id : id;
-    if (file.sessions[key]?.length) { file.sessions[key] = []; changed = true; }
+    if (file.sessions[key]?.length) { file.sessions[key] = []; updates['sessions.json'] = file; }
     const audio = section.label.trim() === 'Audiobooks';
     const [currentKey, amountKey] = audio ? ['current_time_seconds', 'time_listened_seconds'] : ['current_page', 'pages_read'];
     if (book[currentKey] != null || book[amountKey] || book.carry_position != null || book.target_completed_date
@@ -200,7 +200,7 @@ window.eraseReadingBooks = (books, file, markers = window.erasedReadingBooks(fil
       if (audio) book.remaining_time_seconds = null;
       if (book.target_completed_date) book.target_completed_date = null;
       delete book.carry_position;
-      changed = true;
+      updates['books.json'] = books;
     }
   }
   for (const [id, row] of Object.entries(file.retained || {})) {
@@ -208,7 +208,7 @@ window.eraseReadingBooks = (books, file, markers = window.erasedReadingBooks(fil
     mark(row.book_id);
     if (row.deleted && !row.position && !row.start_position && row.date === markers[row.book_id]) continue;
     file.retained[id] = { id, book_id: row.book_id, format: row.format, date: markers[row.book_id], position: 0, start_position: 0, deleted: true };
-    changed = true;
+    updates['sessions.json'] = file;
   }
-  return changed;
+  return updates;
 };

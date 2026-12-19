@@ -170,17 +170,14 @@ async function validateBundleBytes(buffers) {
 async function repairBundleHistory(parsed, encoded) {
   const plan = parsed['plan.json'], books = parsed['books.json'];
   const sessions = parsed['sessions.json'], manifest = parsed['manifest.json'];
-  const erased = window.eraseReadingBooks(books, sessions);
-  let repaired = erased;
+  const updates = window.eraseReadingBooks(books, sessions);
   for (const section of books.sections) {
     for (const book of section.books || []) {
-      repaired = window.recalculateReadingHistory(book, sessions.sessions[book.id.trim()], section.label, false) || repaired;
+      if (window.recalculateReadingHistory(book, sessions.sessions[book.id.trim()], section.label, false)) updates['sessions.json'] = sessions;
     }
   }
-  if (!repaired) return encoded;
+  if (!Object.keys(updates).length) return encoded;
   if (manifest.revision === Number.MAX_SAFE_INTEGER) throw Error('Cannot increment bundle revision.');
-  const updates = { 'sessions.json': sessions };
-  if (erased) updates['books.json'] = books;
   return { ...encoded, ...await encodeBundleChanges({ encoded, plan, books, sessions, manifest }, updates) };
 }
 
@@ -235,8 +232,10 @@ window.eraseArchivedReadingBooks = async () => {
   let changed = false;
   for (const [id, encoded] of Object.entries(archives)) {
     const snapshot = readBundleFiles(encoded);
-    if (!snapshot || !window.eraseReadingBooks(snapshot.books, snapshot.sessions)) continue;
-    archives[id] = { ...await encodeBundleChanges(snapshot, { 'books.json': snapshot.books, 'sessions.json': snapshot.sessions }), lineage: encoded.lineage };
+    if (!snapshot) continue;
+    const updates = window.eraseReadingBooks(snapshot.books, snapshot.sessions);
+    if (!Object.keys(updates).length) continue;
+    archives[id] = { ...await encodeBundleChanges(snapshot, updates), lineage: encoded.lineage };
     changed = true;
   }
   if (!changed) return;

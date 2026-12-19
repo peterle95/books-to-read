@@ -1,4 +1,4 @@
-const { createHash } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const bundles = require('./fixtures/synthetic-bundles.json');
@@ -20,6 +20,11 @@ function fixtureBundle(name) {
   return files;
 }
 
+function fixtureSnapshot(name) {
+  return { lineage: randomUUID(), ...Object.fromEntries(
+    Object.entries(fixtureBundle(name)).map(([file, bytes]) => [file, bytes.toString('base64')])) };
+}
+
 function writeFixtureBundle(name, directory) {
   fs.mkdirSync(directory, { recursive: true });
   for (const [file, bytes] of Object.entries(fixtureBundle(name))) {
@@ -29,4 +34,4 @@ function writeFixtureBundle(name, directory) {
 
 const setFixtureTime = (page) => page.clock.setFixedTime(new Date(`${fixtureToday}T12:00:00`));
 
-module.exports = { bundleNames, sha256, fixtureBundle, writeFixtureBundle, setFixtureTime };
+module.exports = { bundleNames, sha256, fixtureBundle, fixtureSnapshot, writeFixtureBundle, setFixtureTime };
