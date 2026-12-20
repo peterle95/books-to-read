@@ -49,10 +49,8 @@ function sessionContributions({ ordered, positions, deleted, baseline, amountKey
   let previous = baseline;
   for (const session of ordered) {
     const id = session.id.trim();
+    if (details.has(id)) continue;
     const position = positions.get(session), removed = deleted.has(id);
-    // Later copies share the first contribution but still move the chain
-    // baseline, matching the pre-refactor recalculation semantics.
-    if (details.has(id)) { if (!removed) previous = position; continue; }
     const amount = removed ? session[amountKey] ?? 0 : position - previous;
     if (!removed) previous = position;
     details.set(id, { session, position, amount, deleted: removed });
@@ -71,7 +69,7 @@ window.recalculateReadingHistory = (book, sessions, label, sort = true) => {
     const { deleted, amount } = details.get(session.id.trim());
     if (deleted) continue;
     current = positions.get(session);
-    if (!Number.isSafeInteger(current) || current < start || current > end || amount <= 0) throw new Error(`Reading sessions must advance in date order within the book range (session ${session.id.trim()} on ${session.date} at ${current}).`);
+    if (!Number.isSafeInteger(current) || current < start || current > end || amount <= 0) throw new Error('Reading sessions must advance in date order within the book range.');
     if (session[amountKey] !== amount) { session[amountKey] = amount; changed = true; }
     if (sort) {
       session[currentKey] = current;
