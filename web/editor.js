@@ -888,14 +888,18 @@ const renderHistory = (current) => {
   }));
   const formatBooks = books.filter(({ section }) => section.label.trim() === format);
   const formatAudio = format === 'Audiobooks';
-  // Like Charts, use target windows, not the live plan that advances past rest days.
   const showAll = sessionAll.getAttribute('aria-pressed') === 'true';
-  const { targetBaselines, today } = window.ReadingSchedule;
+  const { availableDayCount, targetBaselines, today, todayReading } = window.ReadingSchedule;
   const day = today();
   let windows = {}, error;
   if (!showAll && formatBooks.length) {
-    try { windows = targetBaselines(current.plan, formatBooks[0].section, day, current.sessions.sessions); }
-    catch (cause) { error = cause.message; }
+    try {
+      // The live plan starts on the next reading day. On a rest day, use the
+      // same target windows as Charts so resting doesn't hide active books.
+      windows = availableDayCount(day, day, current.plan.rest_days) === 0
+        ? targetBaselines(current.plan, formatBooks[0].section, day, current.sessions.sessions)
+        : todayReading(current.plan, current.books, format, day);
+    } catch (cause) { error = cause.message; }
   }
   const matching = formatBooks.filter(({ book }) => {
     if (showAll) return true;
