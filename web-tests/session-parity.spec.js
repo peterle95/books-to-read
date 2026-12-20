@@ -73,6 +73,51 @@ test('listening today changes the required pace but not the target time left', a
   expect(targets[2].dailyPace).toBe('0:01');
 });
 
+test('rest-day dates hide session targets and still accept reading and listening', async ({ page }) => {
+  const { plan, books, sessions } = require('./fixtures/synthetic-bundles.json')['session-targets'];
+  await setFixtureTime(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('./');
+  await page.evaluate((files) => writeBundleFiles(files), {
+    'plan.json': { ...plan, rest_days: [{ start_date: '2026-11-25', end_date: '2026-11-26' }] },
+    'books.json': books,
+    'sessions.json': sessions,
+  });
+  await page.reload();
+
+  const form = page.locator('#session-form');
+  const restDay = form.getByText('Rest day', { exact: true });
+  const date = form.getByLabel('Date', { exact: true });
+  const target = form.getByText('Target page', { exact: true });
+  const pace = form.getByText('Pages per day', { exact: true });
+  const add = form.getByRole('button', { name: 'Add session', exact: true });
+  const saved = (id) => page.evaluate((bookId) => readBundleFiles().sessions.sessions[bookId][0], id);
+
+  await expect(date).toHaveValue('2026-11-25');
+  await expect(restDay).toBeVisible();
+  await expect(target).toBeHidden();
+  await expect(pace).toBeHidden();
+  await expect(add).toBeEnabled();
+  await date.fill('2026-11-27');
+  await expect(restDay).toBeHidden();
+  await expect(target).toBeVisible();
+  await expect(pace).toBeVisible();
+  await date.fill('2026-11-26');
+  await expect(restDay).toBeVisible();
+  await form.getByLabel('Current page', { exact: true }).fill('3');
+  await add.click();
+  await expect.poll(() => saved('paper')).toMatchObject({ date: '2026-11-26', current_page: 3 });
+  await expect(date).toHaveValue('2026-11-25');
+
+  await page.getByRole('button', { name: 'Choose Audiobooks' }).click();
+  await expect(restDay).toBeVisible();
+  await expect(form.getByText('Target time left', { exact: true })).toBeHidden();
+  await expect(form.getByText('Time per day', { exact: true })).toBeHidden();
+  await form.getByLabel('Time left', { exact: true }).fill('5');
+  await add.click();
+  await expect.poll(() => saved('audio')).toMatchObject({ date: '2026-11-25', remaining_time_seconds: 5 });
+});
+
 test('session targets and completion track recorded, corrected and deleted progress in both formats', async ({ page }) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'reading-session-parity-'));
   try {

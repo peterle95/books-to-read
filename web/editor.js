@@ -708,17 +708,27 @@ const updateSessionTarget = () => {
   const section = current?.books.sections.find((item) => item.books.some((book) => book.id === sessionBook.value));
   const book = section?.books.find((item) => item.id === sessionBook.value);
   const audio = section?.label.trim() === 'Audiobooks';
+  const date = sessionDate.value;
+  const { availableDayCount, sessionTarget, today } = window.ReadingSchedule;
   // Android's metricColumn captions carry no punctuation.
   targetCaption.textContent = audio ? 'Target time left' : 'Target page';
   paceCaption.textContent = audio ? 'Time per day' : 'Pages per day';
   targetValue.textContent = paceValue.textContent = '-';
-  sessionMetrics.dataset.completed = String(!!book && sessionDate.value === window.ReadingSchedule.today() && book.target_completed_date === sessionDate.value);
-  if (!book || !window.AndroidControls.sync(sessionDate) || !sessionDate.value) return;
+  let restDay = false;
   try {
-    const target = window.ReadingSchedule.sessionTarget(current.plan, current.books, section.label, book.id, sessionDate.value, undefined, current.sessions.sessions);
-    targetValue.textContent = target.value;
-    paceValue.textContent = target.dailyPace;
+    if (book && window.AndroidControls.sync(sessionDate) && date) {
+      restDay = availableDayCount(date, date, current.plan.rest_days) === 0;
+      if (restDay) {
+        targetValue.textContent = 'Rest day';
+      } else {
+        const target = sessionTarget(current.plan, current.books, section.label, book.id, date, undefined, current.sessions.sessions);
+        targetValue.textContent = target.value;
+        paceValue.textContent = target.dailyPace;
+      }
+    }
   } catch { /* An invalid or unavailable date has no target. */ }
+  targetCaption.hidden = paceLabel.hidden = restDay;
+  sessionMetrics.dataset.completed = String(!restDay && !!book && date === today() && book.target_completed_date === date);
 };
 sessionBook.addEventListener('change', updateSessionTarget);
 sessionDate.addEventListener('input', updateSessionTarget);
