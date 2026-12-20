@@ -716,11 +716,11 @@ const updateSessionTarget = () => {
   targetValue.textContent = paceValue.textContent = '-';
   let restDay = false;
   try {
-    if (book && window.AndroidControls.sync(sessionDate) && date) {
+    if (current && window.AndroidControls.sync(sessionDate) && date) {
       restDay = availableDayCount(date, date, current.plan.rest_days) === 0;
       if (restDay) {
         targetValue.textContent = 'Rest day';
-      } else {
+      } else if (book) {
         const target = sessionTarget(current.plan, current.books, section.label, book.id, date, undefined, current.sessions.sessions);
         targetValue.textContent = target.value;
         paceValue.textContent = target.dailyPace;

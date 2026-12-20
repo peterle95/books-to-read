@@ -97,6 +97,8 @@ test('rest-day dates hide session targets and still accept reading and listening
   await expect(restDay).toBeVisible();
   await expect(target).toBeHidden();
   await expect(pace).toBeHidden();
+  await page.getByRole('button', { name: 'All', exact: true }).click();
+  await page.getByRole('button', { name: 'Choose book Paper' }).click();
   await expect(add).toBeEnabled();
   await date.fill('2026-11-27');
   await expect(restDay).toBeHidden();
