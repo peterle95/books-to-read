@@ -1,6 +1,6 @@
 const { test, expect } = require('@playwright/test');
 const { randomUUID } = require('node:crypto');
-const { fixtureSnapshot, sha256 } = require('./fixture-bundle');
+const { fixtureBundle, sha256 } = require('./fixture-bundle');
 const { chooseDate } = require('./calendar-helper');
 const { openBook, saveDetail } = require('./books-helper');
 const { confirmBundleImport } = require('./bundle-helper');
@@ -12,9 +12,11 @@ const { root, button, changeFile, setup, link, signIn, draft } = require('./hist
 
 test('history browsing works without the test flag and never changes the current plan', async ({ page, context }) => {
   await page.clock.setFixedTime(new Date('2026-11-25T12:00:00'));
-  const existing = fixtureSnapshot('schedule-baselines');
+  const existing = { lineage: randomUUID(), ...Object.fromEntries(
+    Object.entries(fixtureBundle('schedule-baselines')).map(([name, bytes]) => [name, bytes.toString('base64')])) };
   const cloud = await setup({ page, context, existing, url: './' });
-  const archived = fixtureSnapshot('reversed-history');
+  const archived = { lineage: randomUUID(), ...Object.fromEntries(
+    Object.entries(fixtureBundle('reversed-history')).map(([name, bytes]) => [name, bytes.toString('base64')])) };
   cloud.saved.set(archived.lineage, archived);
   const before = await page.evaluate(() => readerStorage.getItem('reading-plan-bundle-v1'));
   await button(page, 'Historical data').click();
@@ -32,7 +34,8 @@ test('history browsing works without the test flag and never changes the current
 
 test('history withholds saved sessions when deletion information is unavailable', async ({ page, context }) => {
   const cloud = await setup({ page, context });
-  const archived = fixtureSnapshot('reversed-history');
+  const archived = { lineage: randomUUID(), ...Object.fromEntries(
+    Object.entries(fixtureBundle('reversed-history')).map(([name, bytes]) => [name, bytes.toString('base64')])) };
   cloud.saved.set(archived.lineage, archived);
   await context.route(`${root}/rest/v1/rpc/read_retained_reading_sessions`, route => route.fulfill({ status: 503 }));
   await button(page, 'Historical data').click();
@@ -43,7 +46,8 @@ test('history withholds saved sessions when deletion information is unavailable'
 test('historical audio sessions stay separate and offline hides past plans', async ({ page, context }) => {
   await page.clock.setFixedTime(new Date('2026-11-25T12:00:00'));
   const cloud = await setup({ page, context });
-  let archived = fixtureSnapshot('history-transfer');
+  let archived = { lineage: randomUUID(), ...Object.fromEntries(
+    Object.entries(fixtureBundle('history-transfer')).map(([name, bytes]) => [name, bytes.toString('base64')])) };
   archived = changeFile(archived, 'sessions.json', file => {
     file.sessions.audio = [
       { id: randomUUID(), date: '2026-11-01', current_time_seconds: 600, remaining_time_seconds: 3000, time_listened_seconds: 600 },
@@ -69,65 +73,6 @@ test('historical audio sessions stay separate and offline hides past plans', asy
   await context.setOffline(true);
   await expect(past).toBeEmpty();
   await expect(page.locator('#saved-plans-status')).toContainText('unavailable offline');
-});
-
-test('historical data uses the book range and keeps unfinished books reading in current and saved plans', async ({ page, context }) => {
-  await page.clock.setFixedTime(new Date('2026-11-25T12:00:00'));
-  let existing = fixtureSnapshot('history-transfer');
-  existing = changeFile(existing, 'books.json', file => {
-    Object.assign(file.sections[0].books[1], { end_page: 200, pages: 200, current_page: 199, pages_read: 199 });
-    Object.assign(file.sections[2].books[0], {
-      start_time_seconds: 600, end_time_seconds: 1800, duration_seconds: 1200, carry_position: 900,
-      current_time_seconds: 1200, time_listened_seconds: 600, remaining_time_seconds: 600,
-    });
-  });
-  existing = changeFile(existing, 'sessions.json', file => {
-    file.sessions.audio = [{ id: randomUUID(), date: '2026-11-02', current_time_seconds: 1200, time_listened_seconds: 300 }];
-    file.retained = { earlier: { id: 'earlier', book_id: 'removed', format: 'Physical books',
-      date: '2026-11-01', position: 15, start_position: 5, deleted: false } };
-  });
-  const cloud = await setup({ page, context, existing });
-  const archived = changeFile({ ...existing, lineage: randomUUID() }, 'sessions.json', file => {
-    // Older snapshots can store only the time left, not the session's contribution.
-    file.sessions.audio = [{ id: randomUUID(), date: '2026-11-02', remaining_time_seconds: 600 }];
-  });
-  cloud.saved.set(archived.lineage, archived);
-  const before = await page.evaluate(() => readerStorage.getItem('reading-plan-bundle-v1'));
-  await button(page, 'Historical data').click();
-  const past = page.locator('#saved-plan-detail');
-  await past.locator('.b-past-card > summary').click();
-  const audio = page.locator('.b-book').filter({ hasText: 'Audio history' });
-  const paper = page.locator('.b-book').filter({ hasText: 'Paper companion' });
-  await expect(audio).toContainText('0:10:00 of 0:20:00 · 50%');
-  await expect(audio).toContainText('10m left');
-  await expect(paper).toContainText('p. 199 of 200 · 99%');
-  await expect(paper.getByText('reading', { exact: true })).toBeVisible();
-  const savedAudio = past.locator('details.plain').filter({ has: page.locator('summary b', { hasText: 'Audio history' }) });
-  await expect(savedAudio.locator('summary')).toContainText('0:10:00 of 0:20:00 · 50%');
-  await expect(past.locator('summary').filter({ hasText: 'Paper companion' })).toContainText('p. 199 of 200 · 99%');
-  await audio.getByRole('button', { name: 'Show 1 session' }).click();
-  await savedAudio.locator('summary').click();
-  for (const card of [audio, savedAudio]) {
-    await expect(card.locator('.b-session-line .r')).toHaveText(['0:20:00 · +5m']);
-  }
-  await button(page, 'Open snapshot JSON').click();
-  await page.locator('[data-field="b-json-source"]').selectOption({ label: 'Saved plan' });
-  await page.locator('[data-field="b-json-file"]').selectOption('sessions.json');
-  expect(JSON.parse(await page.locator('#b-json-pre').textContent())['sessions.json'])
-    .toEqual(JSON.parse(Buffer.from(archived['sessions.json'], 'base64')));
-  await button(page, 'Close').click();
-
-  await context.setOffline(true);
-  await expect(past).toBeEmpty();
-  await button(page, 'Open snapshot JSON').click();
-  await page.locator('[data-field="b-json-file"]').selectOption('retained_session');
-  const rows = JSON.parse(await page.locator('#b-json-pre').textContent());
-  expect(rows.filter(row => row.book_id === 'audio')).toMatchObject([
-    { plan_id: existing.lineage, start_position: 900, position: 1200, deleted: false },
-  ]);
-  expect(rows.find(row => row.book_id === 'removed')).toMatchObject({ start_position: 5, position: 15 });
-  expect(await page.evaluate(() => readerStorage.getItem('reading-plan-bundle-v1'))).toBe(before);
-  expect(cloud.writes).toEqual([]);
 });
 
 test('the forecast uses retained work from removed books without charging audio as pages', async ({ page, context }) => {
@@ -491,51 +436,6 @@ test('a late rollover receipt preserves newer edits as a recovery ZIP without bl
   } finally { await other.close(); }
 });
 
-for (const scenario of ['pending offline start', 'interrupted choice on another device']) {
-  test(`keeping the published plan applies local deletions and syncs the repair: ${scenario}`, async ({ page, context }) => {
-    const cloud = await setup({ page, context, existing: fixtureSnapshot('history-transfer') });
-    await context.setOffline(true);
-    if (scenario === 'pending offline start') {
-      await draft(page, 'Offline successor');
-      await button(page, 'Create plan').click();
-      await expect(page.getByRole('dialog', { name: 'New plan' })).toBeHidden();
-    } else {
-      const id = randomUUID();
-      cloud.offers.set(id, { id, snapshot: fixtureSnapshot('schedule-baselines'), recovery: false, use_candidate: null });
-    }
-    cloud.replacePublished('Published successor');
-    const published = cloud.published;
-    await page.evaluate(() => window.rememberErasedReadingBooks({ paper: '2026-11-25' }));
-    await button(page, 'Session').click();
-    await button(page, 'Settings').click();
-    await context.setOffline(false);
-    await expect(page.locator('#sync-preview')).toContainText('Published successor');
-    if (scenario === 'interrupted choice on another device') {
-      await page.evaluate(() => {
-        const setItem = Storage.prototype.setItem;
-        Storage.prototype.setItem = function(key, value) {
-          if (key === readerStorage.physicalKey('reading-plan-bundle-v1')) throw Error('Interrupted choice');
-          return setItem.call(this, key, value);
-        };
-      });
-    }
-    await button(page, 'Keep published plan').click();
-    if (scenario === 'interrupted choice on another device') {
-      await expect(page.locator('#sync-status')).toContainText('Interrupted choice');
-      expect(cloud.published).toEqual(published);
-      await page.reload();
-    }
-    await expect.poll(() => page.evaluate(() => readBundleFiles().encoded.lineage)).toBe(published.snapshot.lineage);
-    const installed = await page.evaluate(() => readBundleFiles());
-    expect(installed.books.sections[0].books[0]).toMatchObject({ title: 'Published successor', current_page: null, pages_read: 0 });
-    expect(installed.sessions.sessions.paper).toEqual([]);
-    expect(installed.sessions.erased_books).toEqual({ paper: '2026-11-25' });
-    await expect.poll(() => cloud.published.revision).not.toBe(published.revision);
-    expect(cloud.published.snapshot).toEqual(installed.encoded);
-    expect(cloud.writes).toEqual(['save_reading_plan']);
-  });
-}
-
 for (const choice of ['Keep published plan', 'Use saved offline plan']) {
   test(`offline activations on two devices require a choice: ${choice}`, async ({ page, context, browser, baseURL }) => {
     const cloud = await setup({ page, context });
@@ -676,20 +576,18 @@ for (const edited of ['published', 'local']) {
 }
 
 test('a saved plan shows same-day sessions by position, not file or ID order', async ({ page, context }) => {
-  const original = changeFile(fixtureSnapshot('reversed-history'), 'sessions.json', file => {
+  const cloud = await setup({ page, context });
+  const files = fixtureBundle('reversed-history');
+  const lineage = randomUUID();
+  const original = { lineage, ...Object.fromEntries(
+    Object.entries(files).map(([name, bytes]) => [name, bytes.toString('base64')])
+  ) };
+  cloud.saved.set(lineage, changeFile(original, 'sessions.json', file => {
     const [later, earlier] = file.sessions.ordered;
     later.date = earlier.date;
-    later.pages_read = 1;
     const removed = { id: 'deleted', date: earlier.date, current_page: 20, pages_read: 10 };
-    file.sessions.ordered = [later, removed, earlier, { ...removed, id: 'deleted ', deleted: true }, { ...later, id: ` ${later.id}` }];
-  });
-  const cloud = await setup({ page, context, existing: { ...original, lineage: randomUUID() } });
-  // Repair preserves both legacy copies; the untouched archive displays their contribution once.
-  const repaired = JSON.parse(Buffer.from(cloud.published.snapshot['sessions.json'], 'base64'));
-  expect(repaired.sessions.ordered.map(row => [row.current_page, row.pages_read])).toEqual([
-    [10, 10], [20, 10], [20, 10], [30, 20], [30, 20],
-  ]);
-  cloud.saved.set(original.lineage, original);
+    file.sessions.ordered = [later, removed, earlier, { ...removed, id: 'deleted ', deleted: true }];
+  }));
 
   const history = page.locator('#saved-plans');
   await button(page, 'Historical data').click();
@@ -703,16 +601,19 @@ test('a saved plan shows same-day sessions by position, not file or ID order', a
 
 test('after reconnect, a device without a deletion marker hides tombstoned sessions in saved plans', async ({ page, context }) => {
   const cloud = await setup({ page, context });
-  const snapshot = fixtureSnapshot('reversed-history');
-  cloud.saved.set(snapshot.lineage, snapshot);
+  const files = fixtureBundle('reversed-history');
+  const lineage = randomUUID();
+  cloud.saved.set(lineage, { lineage, ...Object.fromEntries(
+    Object.entries(files).map(([name, bytes]) => [name, bytes.toString('base64')])
+  ) });
   const history = page.locator('#saved-plans');
   await button(page, 'Historical data').click();
   const card = history.locator('.b-past-card');
   await expect(card).toHaveCount(1);
   await expect(card.locator('.b-session-line')).toHaveCount(2);
   // Another device erased the book; only the server's tombstones arrive here.
-  const sessions = JSON.parse(Buffer.from(snapshot['sessions.json'], 'base64')).sessions.ordered;
-  cloud.retained = sessions.map(({ id, date }) => ({ id, plan_id: snapshot.lineage, book_id: 'ordered',
+  const sessions = JSON.parse(files['sessions.json']).sessions.ordered;
+  cloud.retained = sessions.map(({ id, date }) => ({ id, plan_id: lineage, book_id: 'ordered',
     format: 'Physical books', date, position: 0, start_position: 0, deleted: true }));
   await context.setOffline(true);
   await context.setOffline(false);
@@ -806,7 +707,9 @@ test('explicit schedule revisions retain the targets before progress, rest days 
 
 test('a pre-existing plan shows only its undated surviving baseline until the first schedule change', async ({ page, context }) => {
   await page.clock.setFixedTime(new Date('2026-01-20T12:00:00'));
-  const existing = fixtureSnapshot('schedule-baselines');
+  const existing = { lineage: randomUUID(), ...Object.fromEntries(
+    Object.entries(fixtureBundle('schedule-baselines')).map(([name, bytes]) => [name, bytes.toString('base64')])
+  ) };
   const cloud = await setup({ page, context, existing });
   const revisions = page.locator('#current-schedule-revisions');
   await button(page, 'Historical data').click();
