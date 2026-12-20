@@ -701,6 +701,42 @@ test('a saved plan shows same-day sessions by position, not file or ID order', a
   await expect(book.locator('.b-session-line .r')).toHaveText(['p. 10 · +10 pages', 'p. 30 · +20 pages']);
 });
 
+test('adding a session works when legacy copies of a session diverge', async ({ page, context }) => {
+  await page.clock.setFixedTime(new Date('2026-12-20T12:00:00'));
+  await setup({ page, context, existing: fixtureSnapshot('reversed-history') });
+  // The installed bundle already carries divergent legacy copies of one
+  // session (same ID modulo surrounding spaces, different date/position),
+  // as written before PR #125. Adding a session must not fail on them.
+  const first = '11111111-1111-4111-8111-111111111111', next = '22222222-2222-4222-8222-222222222222';
+  await page.evaluate(({ first, next }) => {
+    const encode = value => btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(value))));
+    const decode = text => JSON.parse(new TextDecoder().decode(
+      Uint8Array.from(atob(text), character => character.charCodeAt(0))));
+    const encoded = JSON.parse(readerStorage.getItem('reading-plan-bundle-v1'));
+    const sessions = decode(encoded['sessions.json']), books = decode(encoded['books.json']);
+    sessions.sessions.ordered = [
+      { id: first, date: '2026-12-01', current_page: 10, pages_read: 10 },
+      { id: ` ${first}`, date: '2026-12-02', current_page: 5, pages_read: 10 },
+      { id: next, date: '2026-12-03', current_page: 7, pages_read: 2 },
+    ];
+    Object.assign(books.sections[0].books[0], { current_page: 7, pages_read: 7 });
+    encoded['sessions.json'] = encode(sessions);
+    encoded['books.json'] = encode(books);
+    readerStorage.setItem('reading-plan-bundle-v1', JSON.stringify(encoded));
+  }, { first, next });
+  await button(page, 'Session').click();
+  await expect(page.locator('#session-date')).toHaveValue('2026-12-20');
+  await page.locator('#session-position').fill('58');
+  await button(page, 'Add session').click();
+  await expect(page.locator('#session-position')).toHaveValue('');
+  await expect(page.locator('#editor-status')).toBeEmpty();
+  const saved = await page.evaluate(() => readBundleFiles());
+  expect(saved.books.sections[0].books[0]).toMatchObject({ current_page: 58, pages_read: 58 });
+  expect(saved.sessions.sessions.ordered.map(row => [row.date, row.current_page, row.pages_read])).toEqual([
+    ['2026-12-01', 10, 10], ['2026-12-02', 5, 10], ['2026-12-03', 7, 2], ['2026-12-20', 58, 51],
+  ]);
+});
+
 test('after reconnect, a device without a deletion marker hides tombstoned sessions in saved plans', async ({ page, context }) => {
   const cloud = await setup({ page, context });
   const snapshot = fixtureSnapshot('reversed-history');
