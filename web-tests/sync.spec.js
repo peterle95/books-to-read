@@ -3,13 +3,13 @@ const { createHash, randomUUID } = require('node:crypto');
 const { addBook, arrange, openBook, saveDetail, settle } = require('./books-helper');
 const { confirmBundleImport } = require('./bundle-helper');
 const { extractBackup } = require('./backup-helper');
+const { fixtureSnapshot } = require('./fixture-bundle');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const root = 'https://reader-test.supabase.co';
 const button = (page, name) => page.getByRole('button', { name, exact: true });
 
-function service() {
-  let row = null;
+function service(row = null) {
   const cloud = {
     get row() { return row; },
     clear() { row = null; },
@@ -566,4 +566,56 @@ test('a clean peer repairs downloaded history and republishes against the downlo
     await button(pc,'Session').click(); await button(pc,'Entries').click();
     await expect(pc.locator('#history-list')).toContainText('contribution 13');
   });
+});
+
+test('adopting a published plan honors the reader’s deletion after reload without changing the baseline schedule', async ({ page, context }, info) => {
+  const snapshot = fixtureSnapshot('history-transfer');
+  const original = name => Buffer.from(snapshot[name], 'base64');
+  const cloud = service({ revision: randomUUID(), snapshot });
+  await cloud.attach(context);
+  await open(page);
+  await page.evaluate(() => window.rememberErasedReadingBooks({ paper: '2026-11-25' }));
+  await signIn(page);
+  await accept(page, 'Adopt published plan');
+  await expect(page.locator('#sync-status')).toHaveText('Synced');
+
+  await page.reload();
+  await button(page, 'Settings').click();
+  await expect(page.locator('#sync-status')).toHaveText('Synced');
+  const folder = await exportFiles(page, info); // Also verifies all three checksums.
+  const read = name => readFileSync(path.join(folder, name));
+  const { lineage, ...manifest } = JSON.parse(read('manifest.json'));
+  expect(lineage).toBe(snapshot.lineage);
+  expect(manifest.revision).toBe(JSON.parse(original('manifest.json')).revision + 1);
+  expect(read('plan.json')).toEqual(original('plan.json'));
+  const paper = JSON.parse(original('books.json')).sections[0].books[0];
+  expect(JSON.parse(read('books.json')).sections[0].books[0]).toEqual({ ...paper, current_page: null, pages_read: 0 });
+  const history = JSON.parse(read('sessions.json'));
+  expect(history.erased_books).toEqual({ paper: '2026-11-25' });
+  expect(history.sessions).toEqual({ ...JSON.parse(original('sessions.json')).sessions, paper: [] });
+  expect(cloud.row.snapshot.lineage).toBe(lineage);
+  expect(JSON.parse(Buffer.from(cloud.row.snapshot['manifest.json'], 'base64'))).toEqual(manifest);
+  for (const name of Object.keys(manifest.files)) expect(cloud.row.snapshot[name]).toBe(read(name).toString('base64'));
+});
+
+test('erasing retained reading sessions for a removed book preserves the original books file', async ({ page, context }, info) => {
+  const snapshot = fixtureSnapshot('history-transfer');
+  const cloud = service({ revision: randomUUID(), snapshot });
+  const history = JSON.parse(Buffer.from(snapshot['sessions.json'], 'base64'));
+  history.retained = { earlier: { id: 'earlier', book_id: 'removed', format: 'Physical books',
+    date: '2026-11-01', position: 15, start_position: 5, deleted: false } };
+  replacePublishedFile(cloud, 'sessions.json', history);
+  await cloud.attach(context);
+  await open(page);
+  await page.evaluate(() => window.rememberErasedReadingBooks({ removed: '2026-11-25' }));
+  await signIn(page);
+  await accept(page, 'Adopt published plan');
+  await expect(page.locator('#sync-status')).toHaveText('Synced');
+
+  const folder = await exportFiles(page, info);
+  const repaired = JSON.parse(readFileSync(path.join(folder, 'sessions.json')));
+  expect(repaired.erased_books).toEqual({ removed: '2026-11-25' });
+  expect(repaired.retained.earlier).toMatchObject({ deleted: true, position: 0, start_position: 0 });
+  expect(readFileSync(path.join(folder, 'books.json')).toString('base64')).toBe(snapshot['books.json']);
+  expect(cloud.row.snapshot['books.json']).toBe(snapshot['books.json']);
 });
