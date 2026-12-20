@@ -234,16 +234,13 @@
     const initialDays = scheduledStart < start ? availableDayCount(iso(scheduledStart), iso(start - 1), state.restDays) : 0;
     let plannedDays = initialDays;
     const target = window.ReadingSchedule.bookTarget(book, planSessions, label, { start: scheduledStart, deadline, today: day, rest });
-    const currentPace = audio ? Math.round(target.dailyPace) : Math.ceil(target.dailyPace);
     const data = [];
     let daysRemaining = availableDayCount(iso(Math.max(start, scheduledStart)), iso(Math.max(start, deadline)), state.restDays);
     for (let date = start; date <= end; date += 1) {
       const isReading = isReadingDay(date);
       if (date >= scheduledStart && isReading) plannedDays += 1;
       const actual = date < day ? actualOn(date) : forecast.completed;
-      // Today's pace is per remaining reading day, even when today's target is unchanged on a rest day.
       const required = date > deadline ? -1 : date < day ? dailyRead.get(date) || 0
-        : date === day ? currentPace
         : date >= scheduledStart && isReading && daysRemaining ? Math.ceil((progress.total - actual) / daysRemaining - 1e-9) : 0;
       data.push({ date, planned: date > deadline ? progress.total : Math.min(progress.total, Math.ceil((baseline?.dailyTarget || 0) * plannedDays - 1e-9)),
         target: date >= day && date >= scheduledStart ? target.atDay(date) : -1, actual, required,
