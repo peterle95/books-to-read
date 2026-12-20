@@ -15,10 +15,6 @@ window.formatReadingTime = (value) => {
   const seconds = Math.max(0, Math.round(value));
   return `${Math.floor(seconds / 3600)}:${String(Math.floor(seconds / 60) % 60).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
 };
-window.readingBookProgress = (book, audio) => {
-  const units = window.ReadingSchedule.units(book, audio);
-  return { audio, units, percent: Math.floor(units.completed * 100 / Math.max(1, units.total)) };
-};
 window.compareReadingSessions = (a, b, aPosition, bPosition) => {
   const left = a.id.trim(), right = b.id.trim();
   return window.ReadingSchedule.parseDate(a.date) - window.ReadingSchedule.parseDate(b.date)
@@ -43,44 +39,36 @@ function readingSessionChain(book, sessions, label) {
   const deleted = new Set(sessions.filter((session) => session.deleted === true).map((session) => session.id.trim()));
   return { audio, start, end, baseline, currentKey, amountKey, ordered, positions, deleted };
 }
-// Legacy copies share one contribution. A tombstone removes every copy from the chain.
-function sessionContributions({ ordered, positions, deleted, baseline, amountKey }) {
-  const details = new Map();
-  let previous = baseline;
-  for (const session of ordered) {
+window.visibleReadingSessions = (book, sessions, label) => {
+  const { ordered, positions, deleted } = readingSessionChain(book, sessions, label);
+  return ordered.flatMap((session) => {
     const id = session.id.trim();
-    const position = positions.get(session), removed = deleted.has(id);
-    // Later copies share the first contribution but still move the chain
-    // baseline, matching the pre-refactor recalculation semantics.
-    if (details.has(id)) { if (!removed) previous = position; continue; }
-    const amount = removed ? session[amountKey] ?? 0 : position - previous;
-    if (!removed) previous = position;
-    details.set(id, { session, position, amount, deleted: removed });
-  }
-  return details;
-}
-// Inspect saved snapshots without repairing them.
-window.readingSessionDetails = (book, sessions, label) =>
-  [...sessionContributions(readingSessionChain(book, sessions, label)).values()];
+    if (deleted.has(id)) return [];
+    deleted.add(id); // Ignore duplicate legacy copies of the same session.
+    return [{ session, position: positions.get(session) }];
+  });
+};
 window.recalculateReadingHistory = (book, sessions, label, sort = true) => {
-  const chain = readingSessionChain(book, sessions, label);
-  const { audio, start, end, currentKey, amountKey, ordered, positions } = chain;
-  const details = sessionContributions(chain);
-  let current = book.carry_position ?? null, changed = ordered.some((session, index) => session !== sessions[index]);
+  const { audio, start, end, baseline, currentKey, amountKey, ordered, positions, deleted } = readingSessionChain(book, sessions, label);
+  let previous = baseline, changed = ordered.some((session, index) => session !== sessions[index]);
+  const seen = new Map();
   for (const session of ordered) {
-    const { deleted, amount } = details.get(session.id.trim());
-    if (deleted) continue;
-    current = positions.get(session);
-    if (!Number.isSafeInteger(current) || current < start || current > end || amount <= 0) throw new Error(`Reading sessions must advance in date order within the book range (session ${session.id.trim()} on ${session.date} at ${current}).`);
+    if (deleted.has(session.id.trim())) continue;
+    const current = positions.get(session);
+    const amount = seen.get(session.id.trim()) ?? current - previous;
+    if (!Number.isSafeInteger(current) || current < start || current > end || amount <= 0) throw new Error('Reading sessions must advance in date order within the book range.');
     if (session[amountKey] !== amount) { session[amountKey] = amount; changed = true; }
     if (sort) {
       session[currentKey] = current;
       if (audio) session.remaining_time_seconds = end - current;
     }
+    seen.set(session.id.trim(), amount);
+    previous = current;
   }
   if (sort || changed) sessions.splice(0, sessions.length, ...ordered);
   // An imported book may have progress without any recorded history.
   if (sort && sessions.length) {
+    const current = seen.size ? previous : book.carry_position ?? null;
     book[currentKey] = current;
     book[amountKey] = current == null ? 0 : current - start + (audio ? 0 : 1);
     if (audio) book.remaining_time_seconds = current == null ? null : end - current;
@@ -179,18 +167,18 @@ window.eraseRemovedReadingBook = (current, book, label) => {
 // which records that a day's target was met) but keeps the book, its range,
 // baseline schedule and deadline override.
 window.eraseReadingBooks = (books, file, markers = window.erasedReadingBooks(file)) => {
-  const updates = {};
+  let changed = false;
   const mark = id => {
     if (file.erased_books?.[id]) return;
     file.erased_books = { ...file.erased_books, [id]: markers[id] };
-    updates['sessions.json'] = file;
+    changed = true;
   };
   for (const section of books.sections) for (const book of section.books || []) {
     const id = book.id.trim();
     if (!Object.hasOwn(markers, id)) continue;
     mark(id);
     const key = Object.hasOwn(file.sessions, book.id) ? book.id : id;
-    if (file.sessions[key]?.length) { file.sessions[key] = []; updates['sessions.json'] = file; }
+    if (file.sessions[key]?.length) { file.sessions[key] = []; changed = true; }
     const audio = section.label.trim() === 'Audiobooks';
     const [currentKey, amountKey] = audio ? ['current_time_seconds', 'time_listened_seconds'] : ['current_page', 'pages_read'];
     if (book[currentKey] != null || book[amountKey] || book.carry_position != null || book.target_completed_date
@@ -200,7 +188,7 @@ window.eraseReadingBooks = (books, file, markers = window.erasedReadingBooks(fil
       if (audio) book.remaining_time_seconds = null;
       if (book.target_completed_date) book.target_completed_date = null;
       delete book.carry_position;
-      updates['books.json'] = books;
+      changed = true;
     }
   }
   for (const [id, row] of Object.entries(file.retained || {})) {
@@ -208,7 +196,7 @@ window.eraseReadingBooks = (books, file, markers = window.erasedReadingBooks(fil
     mark(row.book_id);
     if (row.deleted && !row.position && !row.start_position && row.date === markers[row.book_id]) continue;
     file.retained[id] = { id, book_id: row.book_id, format: row.format, date: markers[row.book_id], position: 0, start_position: 0, deleted: true };
-    updates['sessions.json'] = file;
+    changed = true;
   }
-  return updates;
+  return changed;
 };

@@ -373,92 +373,55 @@
     };
   };
 
-  // Only a book imported without history can use its stored position at daybreak.
-  // Today's sessions count toward meeting the target, but cannot move it.
-  const progressToday = (book, sessions, label, today) => {
-    const audio = label.trim() === AUDIOBOOKS;
-    const { total, completed: stored } = units(book, audio);
-    let daybreak = stored, throughToday = stored;
-    if (sessions?.length) {
-      const origin = audio ? book.start_time_seconds ?? 0 : (book.start_page ?? 1) - 1;
-      daybreak = throughToday = (book.carry_position ?? origin) - origin;
-      for (const { session, position, deleted } of window.readingSessionDetails(book, sessions, label)) {
-        if (deleted) continue;
-        const day = parse(session.date);
-        if (day > today) break;
-        throughToday = Math.min(total, Math.max(throughToday, position - origin));
-        if (day < today) daybreak = throughToday;
-      }
-    }
-    return { total, stored, daybreak, throughToday };
-  };
-
-  const bookTarget = (book, sessions, label, { start, deadline, today, rest, selectedDay = today }) => {
-    const { total, stored, daybreak, throughToday } = progressToday(book, sessions, label, today);
-    // Keep current required pace separate from the pace frozen at daybreak.
-    const paceFrom = completed => paceForWindow({ remaining: total - completed }, start, deadline, today, rest);
-    const dailyPace = paceFrom(selectedDay < today ? stored : throughToday);
-    const frozenPace = paceFrom(daybreak);
-    const atDay = (date) => {
-      if (date > deadline) return total;
-      // Past dates keep the previous rule, based on stored progress.
-      const base = date < today ? stored : daybreak;
-      const pace = date < today ? paceFrom(stored) : frozenPace;
-      const from = base && today > start ? today : start;
-      return Math.min(total, base + Math.ceil(pace * countDays(from, date, rest) - 1e-9));
-    };
-    return { atDay, completed: throughToday, dailyPace };
-  };
-
-  // A missing schedule on one book does not invalidate its siblings' saved windows.
-  const targetBaselines = (planFile, sectionFile, todayIso, sessionsByBook = {}, dateIso = todayIso) => {
-    const booksFile = { sections: [sectionFile] };
-    const [section] = sectionsFromBooksFile(booksFile);
-    const today = parse(todayIso), rest = normalizeRestDays(planFile.rest_days);
-    const start = effectiveRemainingStart(parse(planFile.start_date), parse(planFile.end_date), today, rest);
-    const calculateRemaining = () => calculateBaselines([section], iso(start), planFile.end_date, planFile.rest_days, true);
-    // Backdated entries retain the original whole-section, stored-progress rule.
-    if (parse(dateIso) < today) return savedSectionBaselines(booksFile, section) || calculateRemaining();
-    const saved = {};
-    for (const book of section.books) {
-      const baseline = readSavedBaseline(book);
-      if (baseline) saved[book.id] = baseline;
-    }
-    if (section.books.every(book => Object.hasOwn(saved, book.id))) return saved;
-    // The fallback divides days by the whole section's remaining work. Freeze
-    // every sibling at daybreak, without changing the books in the snapshot.
-    for (const book of section.books) {
-      const raw = sectionFile.books[book.number - 1];
-      const { daybreak } = progressToday(raw, sessionsByBook[book.id], section.label, today);
-      book.remaining = book.total - daybreak;
-    }
-    // Validate start overrides against the book's own deadline, not a shorter
-    // fallback slot. Only unscheduled books need the recalculated windows.
-    const windows = { ...calculateRemaining(), ...saved };
-    applyPersistedOverrides([section], windows, planFile.end_date, todayIso, planFile.rest_days);
-    return { ...windows, ...saved };
-  };
-
+  // Session targets freeze at the start of each day: reading logged today does not move them.
+  // They use the live required pace, not the saved baseline daily target.
   const sessionTarget = (planFile, booksFile, sectionLabel, bookId, dateIso, todayIso = window.ReadingSchedule.today(), sessions = []) => {
-    const section = booksFile.sections.find((item) => item.label.trim() === sectionLabel.trim());
-    const raw = section?.books.find((item) => item.id === bookId);
-    if (!raw) throw new Error('No target available.');
+    const sections = sectionsFromBooksFile(booksFile);
+    const section = sections.find((item) => item.label === sectionLabel.trim());
+    const book = section?.books.find((item) => item.id === bookId);
+    if (!book) throw new Error('No target available.');
     const rest = normalizeRestDays(planFile.rest_days);
     const today = parse(todayIso), date = parse(dateIso);
-    const id = bookId.trim();
-    const sessionsByBook = Array.isArray(sessions) ? { [id]: sessions } : sessions;
-    const baseline = targetBaselines(planFile, section, todayIso, sessionsByBook, dateIso)[id];
+    const remainingStart = effectiveRemainingStart(parse(planFile.start_date), parse(planFile.end_date), today, rest);
+    const baselines = savedSectionBaselines(booksFile, section)
+      || calculateBaselines([section], iso(remainingStart), planFile.end_date, planFile.rest_days, true);
+    const baseline = baselines[bookId];
     if (!baseline) throw new Error('No target available.');
     const start = parse(baseline.startDate), deadline = parse(baseline.deadline);
-    const { atDay, completed, dailyPace } = bookTarget(raw, sessionsByBook[id], section.label, { start, deadline, today, rest, selectedDay: date });
-    const target = atDay(date);
-    const audio = section.label.trim() === AUDIOBOOKS;
-    const first = Number(raw.start_page ?? 1);
+    const dailyPace = paceForWindow(book, start, deadline, today, rest);
+    const amountKey = section.audio ? 'time_listened_seconds' : 'pages_read';
+    const todayRead = (sessions || []).reduce((sum, session) => {
+      if (!session || session.deleted) return sum;
+      let sessionDay;
+      try { sessionDay = parse(String(session.date)); } catch { return sum; }
+      if (sessionDay !== today) return sum;
+      const amount = Number(session[amountKey]);
+      return sum + (Number.isFinite(amount) ? Math.max(0, amount) : 0);
+    }, 0);
+    const completedBefore = Math.min(book.total, Math.max(0, book.completed - todayRead));
+    const remainingBefore = book.total - completedBefore;
+    const frozenPace = remainingBefore > 0
+      ? paceForWindow({ ...book, remaining: remainingBefore }, start, deadline, today, rest) : 0;
+    let target = book.completed;
+    if (date > deadline || (!book.remaining && date < today)) target = book.total;
+    else if (date < today) {
+      // Past dates keep the previous rule, based on current progress.
+      if (date >= start && dailyPace > 0) {
+        const from = book.completed && today > start ? today : start;
+        if (date >= from) target = Math.min(book.total, book.completed + Math.ceil(dailyPace * countDays(from, date, rest) - 1e-9));
+      }
+    } else if (remainingBefore <= 0) target = book.total;
+    else if (date >= start && frozenPace > 0) {
+      const from = completedBefore && today > start ? today : start;
+      if (date >= from) target = Math.min(book.total, completedBefore + Math.ceil(frozenPace * countDays(from, date, rest) - 1e-9));
+    }
+    const raw = booksFile.sections.find((item) => item.label.trim() === section.label).books.find((item) => item.id === bookId);
+    const first = Number(section.audio ? raw.start_time_seconds ?? 0 : raw.start_page ?? 1);
     return {
-      value: audio ? formatDuration(units(raw, audio).total - target) : String(target <= 0 ? first : first + target - 1),
-      dailyPace: audio ? formatDuration(dailyPace) : formatPagePace(dailyPace),
+      value: section.audio ? formatDuration(book.total - target) : String(target <= 0 ? first : first + target - 1),
+      dailyPace: section.audio ? formatDuration(dailyPace) : formatPagePace(dailyPace),
       units: target,
-      completed,
+      completed: book.completed,
     };
   };
 
@@ -523,8 +486,6 @@
     withLocalSettings,
     requiredPace,
     stateFromBundle,
-    targetBaselines,
-    bookTarget,
     sessionTarget,
     iso,
     parseDate: parse,

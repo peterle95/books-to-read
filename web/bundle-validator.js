@@ -1,9 +1,5 @@
 // Validate the parsed data files after their manifest and checksums have been checked.
-// Imported bundles are strict by default; internal saves of an installed
-// plan pass { legacyCopies: true } to tolerate divergent legacy copies that
-// recalculation has already canonicalized into one shared contribution.
-window.validateBundleContents = (values, nonIntegers, options = {}) => {
-  const legacyCopies = options.legacyCopies === true;
+window.validateBundleContents = (values, nonIntegers) => {
   const fail = (path, message) => { throw new Error(`${path}: ${message}`); };
   const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
   const date = (value, path) => {
@@ -170,7 +166,7 @@ window.validateBundleContents = (values, nonIntegers, options = {}) => {
     const sessions = sessionsFile.sessions[id], path = `sessions.json ${id}`;
     if (!Array.isArray(sessions)) fail(path, 'session list must be an array');
     let previous = book.carry ?? null;
-    const copies = [], deletedIds = new Set(), events = new Map();
+    const events = new Map();
     for (const session of sessions) {
       if (!object(session) || typeof session.id !== 'string' || !session.id.trim()) fail(path, 'stable session ID is required');
       if (sessionIds.has(session.id)) fail(path, 'duplicate session ID');
@@ -193,33 +189,19 @@ window.validateBundleContents = (values, nonIntegers, options = {}) => {
       }
       if (amount <= 0 && session.deleted !== true) fail(path, 'session progress must be positive');
       current = Math.min(book.end, Math.max(book.start, current));
-      // Legacy copies share one contribution: the first copy in date order
-      // must advance the chain, later copies only move its baseline. A
-      // tombstone on any copy removes the session entirely.
-      const normalizedId = session.id.trim();
-      if (!legacyCopies) {
-        const existing = events.get(normalizedId);
-        if (existing && (existing.date !== sessionDate || existing.current !== current || existing.amount !== amount)) fail(path, 'conflicting reading session UUID');
-        if (existing) existing.deleted ||= session.deleted === true;
-        else events.set(normalizedId, { date: sessionDate, current, amount, deleted: session.deleted === true });
-      }
-      if (session.deleted === true) deletedIds.add(normalizedId);
-      copies.push({ id: normalizedId, date: sessionDate, current, amount, deleted: session.deleted === true });
+      const normalizedId = session.id.trim(), existing = events.get(normalizedId);
+      if (existing && (existing.date !== sessionDate || existing.current !== current || existing.amount !== amount)) fail(path, 'conflicting reading session UUID');
+      if (existing) existing.deleted ||= session.deleted === true;
+      else events.set(normalizedId, { date: sessionDate, current, amount, deleted: session.deleted === true });
       if (session.deleted !== true) previous = Math.max(previous ?? current, current);
     }
-    let completed = book.carry ?? book.start - (book.audio ? 0 : 1), active = false;
-    const seen = new Set();
-    for (const copy of copies.sort((a, b) => a.date - b.date || a.current - b.current
-      || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
-      if (deletedIds.has(copy.id)) continue;
-      active = true;
-      if (!seen.has(copy.id)) {
-        seen.add(copy.id);
-        if (copy.current <= completed) fail(path, 'reading session progress must advance in date order');
-      }
-      completed = copy.current;
+    const active = [...events.values()].filter((event) => !event.deleted);
+    let completed = book.carry ?? book.start - (book.audio ? 0 : 1);
+    for (const event of active.sort((a, b) => a.date - b.date || a.current - b.current)) {
+      if (event.current <= completed) fail(path, 'reading session progress must advance in date order');
+      completed = event.current;
     }
-    const derived = active ? completed : sessions.length ? book.carry ?? null : book.current;
+    const derived = active.length ? completed : sessions.length ? book.carry ?? null : book.current;
     if (derived !== book.current) fail(path, 'book progress conflicts with reading sessions');
   }
   if (booksFile.planned_quarter != null) {
