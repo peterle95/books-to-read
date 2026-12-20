@@ -73,8 +73,9 @@ test('listening today changes the required pace but not the target time left', a
   expect(targets[2].dailyPace).toBe('0:01');
 });
 
-test('rest-day dates hide session targets and still accept reading and listening', async ({ page }) => {
-  const { plan, books, sessions } = require('./fixtures/synthetic-bundles.json')['session-targets'];
+test('rest-day dates hide session targets but keep reading-window books selectable', async ({ page }) => {
+  const { plan, books, sessions } = structuredClone(require('./fixtures/synthetic-bundles.json')['session-targets']);
+  Object.assign(books.sections[2].books[0], { current_time_seconds: 12, time_listened_seconds: 2, remaining_time_seconds: 6 });
   await setFixtureTime(page);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('./');
@@ -84,6 +85,13 @@ test('rest-day dates hide session targets and still accept reading and listening
     'sessions.json': sessions,
   });
   await page.reload();
+
+  await page.getByRole('button', { name: 'Charts', exact: true }).click();
+  await page.locator('#chart-book-toggle').click();
+  await expect(page.getByRole('button', { name: 'Reading Now', exact: true })).toBeVisible();
+  await expect(page.locator('#chart-book-menu').getByRole('group', { name: 'Audiobooks' })
+    .getByRole('button', { name: '1. Audio', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Session', exact: true }).click();
 
   const form = page.locator('#session-form');
   const restDay = form.getByText('Rest day', { exact: true });
@@ -97,8 +105,11 @@ test('rest-day dates hide session targets and still accept reading and listening
   await expect(restDay).toBeVisible();
   await expect(target).toBeHidden();
   await expect(pace).toBeHidden();
-  await page.getByRole('button', { name: 'All', exact: true }).click();
-  await page.getByRole('button', { name: 'Choose book Paper' }).click();
+  await expect(page.getByRole('button', { name: 'All', exact: true })).toHaveAttribute('aria-pressed', 'false');
+  await page.getByRole('button', { name: 'Choose Audiobooks' }).click();
+  await expect(page.getByRole('button', { name: 'Choose book Audio', exact: true })).toBeVisible();
+  await expect(add).toBeEnabled();
+  await page.getByRole('button', { name: 'Choose Physical' }).click();
   await expect(add).toBeEnabled();
   await date.fill('2026-11-27');
   await expect(restDay).toBeHidden();
@@ -113,8 +124,15 @@ test('rest-day dates hide session targets and still accept reading and listening
 
   await page.getByRole('button', { name: 'Choose Audiobooks' }).click();
   await expect(restDay).toBeVisible();
-  await expect(form.getByText('Target time left', { exact: true })).toBeHidden();
-  await expect(form.getByText('Time per day', { exact: true })).toBeHidden();
+  const audioTarget = form.getByText('Target time left', { exact: true });
+  const audioPace = form.getByText('Time per day', { exact: true });
+  await expect(audioTarget).toBeHidden();
+  await expect(audioPace).toBeHidden();
+  await date.fill('2026-11-27');
+  await expect(restDay).toBeHidden();
+  await expect(audioTarget).toBeVisible();
+  await expect(audioPace).toBeVisible();
+  await date.fill('2026-11-25');
   await form.getByLabel('Time left', { exact: true }).fill('5');
   await add.click();
   await expect.poll(() => saved('audio')).toMatchObject({ date: '2026-11-25', remaining_time_seconds: 5 });

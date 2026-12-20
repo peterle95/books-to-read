@@ -707,7 +707,7 @@ const updateSessionTarget = () => {
   const current = readBundleFiles();
   const section = current?.books.sections.find((item) => item.books.some((book) => book.id === sessionBook.value));
   const book = section?.books.find((item) => item.id === sessionBook.value);
-  const audio = section?.label.trim() === 'Audiobooks';
+  const audio = sessionFormat === 'Audiobooks';
   const date = sessionDate.value;
   const { availableDayCount, sessionTarget, today } = window.ReadingSchedule;
   // Android's metricColumn captions carry no punctuation.
@@ -888,15 +888,20 @@ const renderHistory = (current) => {
   }));
   const formatBooks = books.filter(({ section }) => section.label.trim() === format);
   const formatAudio = format === 'Audiobooks';
-  // Session defaults to books inside their reading window, like Charts; All reveals the rest.
+  // Like Charts, use target windows, not the live plan that advances past rest days.
   const showAll = sessionAll.getAttribute('aria-pressed') === 'true';
-  const { targets, error } = !showAll && current ? bookTargets(current, format) : { targets: {} };
-  const today = window.ReadingSchedule.today();
+  const { targetBaselines, today } = window.ReadingSchedule;
+  const day = today();
+  let windows = {}, error;
+  if (!showAll && formatBooks.length) {
+    try { windows = targetBaselines(current.plan, formatBooks[0].section, day, current.sessions.sessions); }
+    catch (cause) { error = cause.message; }
+  }
   const matching = formatBooks.filter(({ book }) => {
     if (showAll) return true;
-    const target = targets[String(book.id).trim()];
-    return window.ReadingSchedule.units(book, formatAudio).remaining > 0 && target &&
-      target.startDate <= today && today <= target.deadline;
+    const baseline = windows[String(book.id).trim()];
+    return window.ReadingSchedule.units(book, formatAudio).remaining > 0 && baseline &&
+      baseline.startDate <= day && day <= baseline.deadline;
   });
   // Prefer a visible book; if none is in the window, keep the current metrics target.
   if (matching.length && !matching.some(({ book }) => book.id === sessionBook.value)) sessionBook.value = matching[0].book.id;
