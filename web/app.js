@@ -797,7 +797,7 @@ async function encodeBundleChanges(current, updates) {
   data['manifest.json'] = encoder.encode(JSON.stringify(manifest));
   window.validateBundleContents({ 'plan.json': updates['plan.json'] || current.plan,
     'books.json': updates['books.json'] || current.books,
-    'sessions.json': updates['sessions.json'] || current.sessions }, new WeakMap());
+    'sessions.json': updates['sessions.json'] || current.sessions }, new WeakMap(), { legacyCopies: true });
   return Object.fromEntries(bundleNames.map((name) => [name, encodeFile(data[name])]));
 }
 
