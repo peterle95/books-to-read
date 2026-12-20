@@ -467,6 +467,51 @@ async function checkFutureSession(page, withUnscheduledSibling) {
 test('Charts and Session keep page 37 as today’s target despite a future session', async ({ page }) => checkFutureSession(page, false));
 test('an unscheduled sibling does not replace the saved window in Charts or Session', async ({ page }) => checkFutureSession(page, true));
 
+test('Charts shows the current required pace on a rest day without advancing the target', async ({ page }) => {
+  const today = '2026-12-20';
+  const deadline = '2027-01-04';
+  await page.clock.setFixedTime(new Date(`${today}T12:00:00`));
+  await importFixture(page, {
+    'plan.json': { schema_version: 2, start_date: '2026-12-01', end_date: deadline, end_label: 'Quarter end',
+      rest_days: [{ start_date: today, end_date: today }] },
+    'books.json': { schema_version: 2, sections: [
+      { label: 'Physical books', simultaneous_groups: [], books: [
+        { id: 'paper', number: 1, title: 'Paper', start_page: 1, end_page: 175, current_page: 47,
+          baseline_schedule: { start_date: '2026-12-19', deadline, daily_target: 11 } },
+      ] },
+      { label: 'Digital books', simultaneous_groups: [], books: [] },
+      { label: 'Audiobooks', simultaneous_groups: [], books: [] },
+    ] },
+    'sessions.json': { schema_version: 2, sessions: { paper: [
+      { id: 'earlier', date: '2026-12-16', current_page: 39, pages_read: 39 },
+      { id: 'last', date: '2026-12-17', current_page: 47, pages_read: 8 },
+    ] } },
+  });
+  const session = page.getByRole('button', { name: 'Session', exact: true });
+  const metrics = page.locator('.session-metrics strong');
+  await session.click();
+  await page.getByRole('button', { name: 'All', exact: true }).click();
+  await page.getByRole('button', { name: 'Choose book Paper' }).click();
+  await expect(metrics).toHaveText(['47', '9']);
+
+  const checkRestDay = async (read, pace) => {
+    await page.getByRole('button', { name: 'Charts', exact: true }).click();
+    const markers = page.locator('#charts line[stroke="#9f3a2b"]');
+    const { x, y } = await markers.first().evaluate((line) => new DOMPoint(line.x1.baseVal.value,
+      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM()).toJSON());
+    await page.mouse.click(x, y);
+    await expect(page.locator('.chart-day-readout text')).toHaveText(['Dec 20', `Target 47 · Read ${read}`, `Need ${pace}/day`]);
+    const stripBottom = await markers.nth(1).evaluate((line) => line.y2.baseVal.value);
+    const paceDot = await page.locator('#charts circle[fill="#b56b3c"]').evaluate((dot) => dot.cy.baseVal.value);
+    expect(paceDot).toBeLessThan(stripBottom);
+  };
+  await checkRestDay(47, 9);
+  await session.click();
+  await logPage(page, '55');
+  await expect(metrics).toHaveText(['47', '8']);
+  await checkRestDay(55, 8);
+});
+
 test('the first session after import counts only new reading, including after correction and deletion', async ({ page }) => {
   const baseline_schedule = { start_date: '2026-12-09', deadline: '2026-12-27', daily_target: 2 };
   await importPaperPlan(page, [{ id: 'paper', number: 1, title: 'Paper', start_page: 1, end_page: 100,
