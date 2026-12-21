@@ -394,8 +394,9 @@
   };
 
   const readingNow = (book, sessions, label, baseline, todayIso) => {
-    if (!baseline || baseline.startDate > todayIso || todayIso > baseline.deadline) return false;
-    const { total, throughToday } = progressToday(book, sessions, label, parse(todayIso));
+    const today = parse(todayIso);
+    if (!baseline || parse(baseline.startDate) > today || today > parse(baseline.deadline)) return false;
+    const { total, throughToday } = progressToday(book, sessions, label, today);
     return throughToday < total;
   };
 

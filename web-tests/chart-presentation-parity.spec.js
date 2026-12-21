@@ -1,5 +1,6 @@
 const { test, expect } = require('@playwright/test');
 const { createHash } = require('node:crypto');
+const { logPage } = require('./bundle-helper');
 const { openChartPanel, chooseChartBook, toggleChartAll } = require('./chart-menu-helpers');
 
 const date = (offset) => {
@@ -428,17 +429,12 @@ async function checkChartToday(page, target, read, need) {
   ]);
 }
 
-async function logPage(page, value) {
-  await page.locator('#session-position').fill(value);
-  await page.getByRole('button', { name: 'Add session' }).click();
-  await expect(page.locator('#session-position')).toHaveValue('');
-}
-
 test.describe('reading dates', () => {
   test.use({ timezoneId: 'UTC', viewport: { width: 390, height: 844 } });
 
   test('a future finish keeps Paper in both default pickers until its reading day', async ({ page }) => {
-    const baseline_schedule = { start_date: '2026-12-09', deadline: '2026-12-27', daily_target: 2 };
+    // Schema 2 also accepts an unpadded day, which sorts after "18" as text.
+    const baseline_schedule = { start_date: '2026-12-9', deadline: '2026-12-27', daily_target: 2 };
     await importPaperPlan(page, [
       { id: 'paper', number: 1, title: 'Paper', start_page: 1, end_page: 100, current_page: 30, baseline_schedule },
       { id: 'next', number: 2, title: 'Next', start_page: 1, end_page: 100,
@@ -491,7 +487,10 @@ test.describe('reading dates', () => {
       current_page: 50, baseline_schedule }], { paper: [
       { id: 'before', date: '2026-12-15', current_page: 15, pages_read: 15 },
       { id: 'deadline', date: '2026-12-16', current_page: 25, pages_read: 10 },
+      { id: 'removed', date: '2026-12-16', current_page: 40, pages_read: 15 },
+      { id: 'removed ', date: '2026-12-16', current_page: 40, pages_read: 15, deleted: true },
       { id: 'after', date: '2026-12-17', current_page: 50, pages_read: 25 },
+      { id: ' after', date: '2026-12-17', current_page: 50, pages_read: 25 },
     ] }, '2026-12-31');
     const storage = () => page.evaluate(() => [readerStorage.getItem(bundleKey), readerStorage.getItem(scheduleKey)]);
     const before = await storage();

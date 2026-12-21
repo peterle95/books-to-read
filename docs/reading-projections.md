@@ -126,11 +126,13 @@ Retained history availability depends on the existing history/sync privacy rules
 
 The chart's daily strip is **not** the behavioral projection:
 
-- Before today: sum recorded daily reading, including historical rest-day reading.
+- Before today: sum recorded daily reading, including reading on rest days and
+  after the deadline.
 - Today: remaining work / reading days through the deadline, rounded up.
 - After today: hold today's remaining work fixed and divide by reading days
   still left, assuming no further progress. This rises as the deadline approaches.
-- Rest days show zero; stop the strip at the deadline, not at predicted completion.
+- Required pace is zero on rest days and stops at the deadline, not at predicted
+  completion. This cutoff does not apply to past reading.
 
 The separate Pages/day (or Time/day) strip is capped near historical reading and
 twice today's need, with a round-number tick ladder. Expansion reveals the full

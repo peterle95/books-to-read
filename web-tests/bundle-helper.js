@@ -21,4 +21,10 @@ async function confirmBundleImport(page, accept = true) {
   } finally { page.off('dialog', confirm); }
 }
 
-module.exports = { confirmBundleImport };
+async function logPage(page, value) {
+  await page.locator('#session-position').fill(value);
+  await page.getByRole('button', { name: 'Add session', exact: true }).click();
+  await expect(page.locator('#session-position')).toHaveValue('');
+}
+
+module.exports = { confirmBundleImport, logPage };
