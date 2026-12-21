@@ -393,6 +393,22 @@
     return { total, stored, daybreak, throughToday };
   };
 
+  const readingNow = (book, sessions, label, baseline, todayIso) => {
+    const today = parse(todayIso);
+    if (!baseline || parse(baseline.startDate) > today || today > parse(baseline.deadline)) return false;
+    const { total, throughToday } = progressToday(book, sessions, label, today);
+    return throughToday < total;
+  };
+
+  // Only adjust the scheduling copy, never the positions stored in the bundle.
+  const setRemainingWork = (section, sectionFile, sessionsByBook, today, asOf) => {
+    for (const book of section.books) {
+      const raw = sectionFile.books[book.number - 1];
+      const progress = progressToday(raw, sessionsByBook[book.id], section.label, today);
+      book.remaining = book.total - progress[asOf];
+    }
+  };
+
   const bookTarget = (book, sessions, label, { start, deadline, today, rest, selectedDay = today }) => {
     const { total, stored, daybreak, throughToday } = progressToday(book, sessions, label, today);
     // Keep current required pace separate from the pace frozen at daybreak.
@@ -427,11 +443,7 @@
     if (section.books.every(book => Object.hasOwn(saved, book.id))) return saved;
     // The fallback divides days by the whole section's remaining work. Freeze
     // every sibling at daybreak, without changing the books in the snapshot.
-    for (const book of section.books) {
-      const raw = sectionFile.books[book.number - 1];
-      const { daybreak } = progressToday(raw, sessionsByBook[book.id], section.label, today);
-      book.remaining = book.total - daybreak;
-    }
+    setRemainingWork(section, sectionFile, sessionsByBook, today, 'daybreak');
     // Validate start overrides against the book's own deadline, not a shorter
     // fallback slot. Only unscheduled books need the recalculated windows.
     const windows = { ...calculateRemaining(), ...saved };
@@ -469,12 +481,13 @@
   };
 
   // The remaining-work plan decides which books appear; page amounts match Session.
-  const todayReading = (planFile, booksFile, label, todayIso = window.ReadingSchedule.today()) => {
-    const sections = sectionsFromBooksFile(booksFile);
-    const section = sections.find((item) => item.label === label.trim());
-    if (!section) return {};
+  const todayReading = (planFile, booksFile, label, todayIso = window.ReadingSchedule.today(), sessionsByBook) => {
+    const sectionFile = booksFile.sections.find((item) => item.label.trim() === label.trim());
+    if (!sectionFile) return {};
+    const [section] = sectionsFromBooksFile({ sections: [sectionFile] });
     const rest = normalizeRestDays(planFile.rest_days);
     const today = parse(todayIso), end = parse(planFile.end_date);
+    if (sessionsByBook) setRemainingWork(section, sectionFile, sessionsByBook, today, 'throughToday');
     const start = effectiveRemainingStart(parse(planFile.start_date), end, today, rest);
     const live = calculateBaselines([section], iso(start), planFile.end_date, planFile.rest_days, true);
     const sessionBaselines = section.audio ? null : savedSectionBaselines(booksFile, section) || live;
@@ -507,6 +520,7 @@
 
   window.ReadingSchedule = {
     todayReading,
+    readingNow,
     applyStartOverride,
     sectionsFromBooksFile,
     units,

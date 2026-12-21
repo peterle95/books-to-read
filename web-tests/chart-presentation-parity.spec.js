@@ -1,5 +1,6 @@
 const { test, expect } = require('@playwright/test');
 const { createHash } = require('node:crypto');
+const { logPage } = require('./bundle-helper');
 const { openChartPanel, chooseChartBook, toggleChartAll } = require('./chart-menu-helpers');
 
 const date = (offset) => {
@@ -428,11 +429,94 @@ async function checkChartToday(page, target, read, need) {
   ]);
 }
 
-async function logPage(page, value) {
-  await page.locator('#session-position').fill(value);
-  await page.getByRole('button', { name: 'Add session' }).click();
-  await expect(page.locator('#session-position')).toHaveValue('');
-}
+test.describe('reading dates', () => {
+  test.use({ timezoneId: 'UTC', viewport: { width: 390, height: 844 } });
+
+  test('a future finish keeps Paper in both default pickers until its reading day', async ({ page }) => {
+    // Schema 2 also accepts an unpadded day, which sorts after "18" as text.
+    const baseline_schedule = { start_date: '2026-12-9', deadline: '2026-12-27', daily_target: 2 };
+    await importPaperPlan(page, [
+      { id: 'paper', number: 1, title: 'Paper', start_page: 1, end_page: 100, current_page: 30, baseline_schedule },
+      { id: 'next', number: 2, title: 'Next', start_page: 1, end_page: 100,
+        baseline_schedule: { start_date: '2026-12-28', deadline: '2026-12-31', daily_target: 25 } },
+    ], { paper: [{ id: 'yesterday', date: '2026-12-17', current_page: 30, pages_read: 30 }], next: [] }, '2026-12-31');
+    const session = page.getByRole('button', { name: 'Session', exact: true });
+    const choices = page.locator('#session-books button');
+    const date = page.locator('#session-date');
+    await session.click();
+    await date.fill('2026-12-19');
+    await logPage(page, '100');
+    for (const reload of [false, true]) {
+      if (reload) await page.reload();
+      await session.click();
+      await expect(date).toHaveValue('2026-12-18');
+      await expect(choices).toHaveText(['1. Paper']);
+      await expect(page.locator('.session-metrics strong')).toHaveText(['37', '7']);
+      await date.fill('2026-12-28');
+      await page.locator('#session-all').click();
+      await expect(choices).toHaveText(['1. Paper', '2. Next']);
+      await page.locator('#session-all').click();
+      await expect(choices).toHaveText(['1. Paper']);
+      await checkChartToday(page, 37, 30, 7);
+      await expect(page.locator('#chart-book-control button')).toHaveText(['1. Paper']);
+      await toggleChartAll(page);
+      await expect(page.locator('#chart-book-control button')).toHaveText(['1. Paper', '2. Next']);
+    }
+    const saved = await page.evaluate(() => readBundleFiles());
+    expect(saved.books.sections[0].books[0]).toMatchObject({ current_page: 100, baseline_schedule });
+    expect(saved.sessions.sessions.paper[1]).toMatchObject({ date: '2026-12-19', current_page: 100, pages_read: 70 });
+
+    await page.clock.setFixedTime(new Date('2026-12-19T12:00:00Z'));
+    await page.reload();
+    await session.click();
+    await expect(choices).toHaveText(['2. Next']);
+    await page.getByRole('button', { name: 'Charts', exact: true }).click();
+    await expect(page.locator('#charts')).toContainText('No currently reading books');
+    await toggleChartAll(page);
+    await expect(page.locator('#chart-book-summary')).toHaveText('Paper');
+    await page.keyboard.press('Escape');
+    const svg = page.locator('#charts svg');
+    const x = await svg.locator('line[stroke="#9f3a2b"]').first().getAttribute('x1');
+    await svg.click({ position: { x: Number(x), y: 100 } });
+    await expect(svg.locator('.chart-day-readout')).toContainText('Read 100');
+  });
+
+  test('the daily strip shows actual reading past the deadline without extending required pace', async ({ page }) => {
+    const baseline_schedule = { start_date: '2026-12-09', deadline: '2026-12-16', daily_target: 13 };
+    await importPaperPlan(page, [{ id: 'paper', number: 1, title: 'Paper', start_page: 1, end_page: 100,
+      current_page: 50, baseline_schedule }], { paper: [
+      { id: 'before', date: '2026-12-15', current_page: 15, pages_read: 15 },
+      { id: 'deadline', date: '2026-12-16', current_page: 25, pages_read: 10 },
+      { id: 'removed', date: '2026-12-16', current_page: 40, pages_read: 15 },
+      { id: 'removed ', date: '2026-12-16', current_page: 40, pages_read: 15, deleted: true },
+      { id: 'after', date: '2026-12-17', current_page: 50, pages_read: 25 },
+      { id: ' after', date: '2026-12-17', current_page: 50, pages_read: 25 },
+    ] }, '2026-12-31');
+    const storage = () => page.evaluate(() => [readerStorage.getItem(bundleKey), readerStorage.getItem(scheduleKey)]);
+    const before = await storage();
+    await page.getByRole('button', { name: 'Charts', exact: true }).click();
+    await toggleChartAll(page);
+    await page.keyboard.press('Escape');
+    const svg = page.locator('#charts svg');
+    const readout = svg.locator('.chart-day-readout');
+    const days = await svg.locator('[data-series="actual"]').evaluate(line => [...line.points].map(point => point.x));
+    for (const [day, read, daily] of [[15, 15, 15], [16, 25, 10], [17, 50, 25]]) {
+      await svg.click({ position: { x: days[day - 9], y: 100 } });
+      await expect(readout.locator('text')).toHaveText([`Dec ${day}`, `Read ${read}`, `Pages/day ${daily}`]);
+    }
+    await svg.click({ position: { x: days[18 - 9], y: 100 } });
+    await expect(readout).toContainText('Dec 18');
+    await expect(readout).not.toContainText('Need');
+    const plotted = await svg.evaluate(element => {
+      const strip = element.querySelectorAll('.chart-explore-surface')[1].getBBox();
+      const max = Number([...element.querySelectorAll('.chart-daily-tick')].at(-1).textContent);
+      return [...element.querySelector('[data-series="required"]').points].slice(6).map(({ x, y }) =>
+        [x, Math.round((strip.y + strip.height - y) * max / strip.height)]);
+    });
+    expect(plotted).toEqual([[days[6], 15], [days[7], 10], [days[8], 25]]);
+    expect(await storage()).toEqual(before);
+  });
+});
 
 async function checkFutureSession(page, withUnscheduledSibling) {
   const baseline_schedule = { start_date: '2026-12-09', deadline: '2026-12-27', daily_target: 2 };

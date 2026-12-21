@@ -703,13 +703,14 @@ targetLabel.append(targetCaption, targetValue);
 paceLabel.append(paceCaption, paceValue);
 sessionMetrics.append(targetLabel, paceLabel, saveSession);
 sessionPosition.closest('.session-field-row').after(sessionMetrics);
+const isRestDay = (plan, date) => window.ReadingSchedule.availableDayCount(date, date, plan.rest_days) === 0;
 const updateSessionTarget = () => {
   const current = readBundleFiles();
   const section = current?.books.sections.find((item) => item.books.some((book) => book.id === sessionBook.value));
   const book = section?.books.find((item) => item.id === sessionBook.value);
   const audio = sessionFormat === 'Audiobooks';
   const date = sessionDate.value;
-  const { availableDayCount, sessionTarget, today } = window.ReadingSchedule;
+  const { sessionTarget, today } = window.ReadingSchedule;
   // Android's metricColumn captions carry no punctuation.
   targetCaption.textContent = audio ? 'Target time left' : 'Target page';
   paceCaption.textContent = audio ? 'Time per day' : 'Pages per day';
@@ -717,7 +718,7 @@ const updateSessionTarget = () => {
   let restDay = false;
   try {
     if (current && window.AndroidControls.sync(sessionDate) && date) {
-      restDay = availableDayCount(date, date, current.plan.rest_days) === 0;
+      restDay = isRestDay(current.plan, date);
       if (restDay) {
         targetValue.textContent = 'Rest day';
       } else if (book) {
@@ -780,20 +781,25 @@ const resolveSession = (current, bookId, sessionId = null) => {
   const section = current?.books.sections.find((item) => item.books.some((book) => book.id === bookId));
   if (!section) throw new Error(sessionId ? 'This book changed. Cancel and choose it again.' : 'Choose a book.');
   const book = section.books.find((item) => item.id === bookId);
-  const sessions = current.sessions.sessions[book.id] ||= [];
-  const existing = sessionId && sessions.find((session) => session.id === sessionId && !session.deleted);
-  if (sessionId && (!existing || sessions.some((session) => session.id === sessionId && session.deleted))) throw new Error('This session changed. Cancel and choose it again.');
-  return { section, book, sessions, existing };
+  const sessions = current.sessions.sessions[book.id.trim()] ||= [];
+  const chain = sessionId && window.readingSessionDetails(book, sessions, section.label);
+  const existing = chain && chain.find(({ session }) => session.id.trim() === sessionId.trim());
+  if (sessionId && (!existing || existing.deleted)) throw new Error('This session changed. Cancel and choose it again.');
+  const audio = isAudioFormat(section.label);
+  // Resolve legacy amount-only positions before editing or deleting their predecessor.
+  if (existing) for (const { copies, position } of chain) {
+    for (const copy of copies) copy[audio ? 'current_time_seconds' : 'current_page'] ??= position;
+  }
+  const end = audio ? Number(book.end_time_seconds ?? book.duration_seconds ?? book.pages) : Number(book.end_page ?? book.pages);
+  return { section, book, sessions, existing, audio, end };
 };
 const saveReadingSession = (current, bookId, dateValue, positionValue, sessionId = null) => {
-  const { section, book, sessions, existing } = resolveSession(current, bookId, sessionId);
-  const audio = section.label.trim() === 'Audiobooks';
-  const end = audio ? Number(book.end_time_seconds ?? book.duration_seconds ?? book.pages) : Number(book.end_page ?? book.pages);
+  const { section, book, sessions, existing, audio, end } = resolveSession(current, bookId, sessionId);
   window.AndroidControls.parseDate(dateValue);
   const date = dateValue;
   const position = window.parseReadingUnits(positionValue, audio);
   const today = window.ReadingSchedule.today();
-  const target = !existing && date === today
+  const target = !existing && date === today && !isRestDay(current.plan, date)
     ? window.ReadingSchedule.sessionTarget(current.plan, current.books, section.label, book.id, date, today, current.sessions.sessions) : null;
   const reachesTarget = target && target.units > target.completed &&
     (audio ? end - position - Number(book.start_time_seconds ?? 0) : position - Number(book.start_page ?? 1) + 1) >= target.units;
@@ -803,11 +809,12 @@ const saveReadingSession = (current, bookId, dateValue, positionValue, sessionId
     const { completed, remaining } = window.ReadingSchedule.units(book, audio);
     if (completed) book.carry_position = end - remaining;
   }
-  const session = existing || { id: crypto.randomUUID() };
-  Object.assign(session, { date }, audio
-    ? { current_time_seconds: end - position, remaining_time_seconds: position }
-    : { current_page: position });
-  if (!existing) sessions.push(session);
+  const update = audio
+    ? { date, current_time_seconds: end - position, remaining_time_seconds: position }
+    : { date, current_page: position };
+  if (existing) {
+    for (const session of existing.copies) Object.assign(session, update);
+  } else sessions.push({ id: crypto.randomUUID(), ...update });
   window.recalculateReadingHistory(book, sessions, section.label);
   if (reachesTarget) book.target_completed_date = today;
   if (existing) window.clearReadingTargetCompletion(current.plan, current.books, section.label, book, today, current.sessions.sessions);
@@ -819,21 +826,21 @@ sessionForm.addEventListener('submit', async (event) => {
 
 const entryDialog = document.querySelector('#session-entry-dialog');
 const entryDate = document.querySelector('#session-entry-date');
+const entryDay = session => window.ReadingSchedule.iso(window.ReadingSchedule.parseDate(session.date));
 window.AndroidControls.date(entryDate, { mode: 'text' });
 const entryPosition = document.querySelector('#session-entry-position');
 let entryTarget = null;
 const openSessionEntry = (bookId, sessionId, remove, trigger) => {
   try {
-    const { section, book, existing } = resolveSession(readBundleFiles(), bookId, sessionId);
-    const audio = section.label.trim() === 'Audiobooks';
+    const { existing, audio, end } = resolveSession(readBundleFiles(), bookId, sessionId);
     entryTarget = { bookId, sessionId, remove, trigger };
     document.querySelector('#session-entry-heading').textContent = remove ? 'Delete entry?' : 'Edit session';
     document.querySelector('#session-entry-fields').hidden = remove;
     document.querySelector('#session-entry-delete').hidden = !remove;
     document.querySelector('#session-entry-save').textContent = remove ? 'Delete' : 'Save';
     entryDate.disabled = entryPosition.disabled = remove;
-    window.AndroidControls.sync(entryDate, existing.date);
-    entryPosition.value = audio ? window.formatReadingTime(existing.remaining_time_seconds ?? book.end_time_seconds - existing.current_time_seconds) : existing.current_page;
+    window.AndroidControls.sync(entryDate, entryDay(existing.session));
+    entryPosition.value = audio ? window.formatReadingTime(end - existing.position) : existing.position;
     entryPosition.inputMode = audio ? 'text' : 'numeric';
     document.querySelector('#session-entry-position-label').textContent = audio ? 'Session time left' : 'Session current page';
     document.querySelector('#session-entry-status').textContent = '';
@@ -853,7 +860,7 @@ document.querySelector('#session-entry-form').addEventListener('submit', async (
   const saved = await editorAction((current) => {
     if (!remove) return saveReadingSession(current, bookId, entryDate.value, entryPosition.value, sessionId);
     const { section, book, sessions, existing } = resolveSession(current, bookId, sessionId);
-    existing.deleted = true;
+    for (const session of existing.copies) session.deleted = true;
     window.recalculateReadingHistory(book, sessions, section.label);
     window.clearReadingTargetCompletion(current.plan, current.books, section.label, book, window.ReadingSchedule.today(), current.sessions.sessions);
   }, document.querySelector('#session-entry-status'));
@@ -887,25 +894,23 @@ const renderHistory = (current) => {
     return button;
   }));
   const formatBooks = books.filter(({ section }) => section.label.trim() === format);
-  const formatAudio = format === 'Audiobooks';
   const showAll = sessionAll.getAttribute('aria-pressed') === 'true';
-  const { availableDayCount, targetBaselines, today, todayReading } = window.ReadingSchedule;
+  const { readingNow, targetBaselines, today, todayReading } = window.ReadingSchedule;
   const day = today();
   let windows = {}, error;
   if (!showAll && formatBooks.length) {
     try {
       // The live plan starts on the next reading day. On a rest day, use the
       // same target windows as Charts so resting doesn't hide active books.
-      windows = availableDayCount(day, day, current.plan.rest_days) === 0
+      windows = isRestDay(current.plan, day)
         ? targetBaselines(current.plan, formatBooks[0].section, day, current.sessions.sessions)
-        : todayReading(current.plan, current.books, format, day);
+        : todayReading(current.plan, current.books, format, day, current.sessions.sessions);
     } catch (cause) { error = cause.message; }
   }
   const matching = formatBooks.filter(({ book }) => {
     if (showAll) return true;
-    const baseline = windows[String(book.id).trim()];
-    return window.ReadingSchedule.units(book, formatAudio).remaining > 0 && baseline &&
-      baseline.startDate <= day && day <= baseline.deadline;
+    const id = book.id.trim();
+    return readingNow(book, current.sessions.sessions[id], format, windows[id], day);
   });
   // Prefer a visible book; if none is in the window, keep the current metrics target.
   if (matching.length && !matching.some(({ book }) => book.id === sessionBook.value)) sessionBook.value = matching[0].book.id;
@@ -933,35 +938,42 @@ const renderHistory = (current) => {
   }
   const { section, book } = history;
   const { audio, units, percent } = bookProgress(book, section.label);
-  const events = [...(current.sessions.sessions[book.id] || [])].filter((session) => !session.deleted).reverse();
+  // Keep the most recent day at the top, but show each day's chain in
+  // canonical order, as in Historical data.
+  const events = window.readingSessionDetails(book, current.sessions.sessions[book.id.trim()] || [], section.label)
+    .filter((event) => !event.deleted);
+  const recorded = (rows) => {
+    const total = rows.reduce((sum, { amount }) => sum + amount, 0);
+    return audio ? window.formatReadingTime(total) : total;
+  };
   const summary = document.createElement('p');
-  summary.textContent = `${audio ? 'Time left ' + window.formatReadingTime(units.remaining) : 'Current page ' + (book.current_page ?? book.start_page)} | ${percent}% | total recorded ${audio ? window.formatReadingTime(events.reduce((sum, session) => sum + session.time_listened_seconds, 0)) : events.reduce((sum, session) => sum + session.pages_read, 0)} | last read ${events[0]?.date || '-'}`;
+  summary.textContent = `${audio ? 'Time left ' + window.formatReadingTime(units.remaining) : 'Current page ' + (book.current_page ?? book.start_page)} | ${percent}% | total recorded ${recorded(events)} | last read ${events.length ? entryDay(events.at(-1).session) : '-'}`;
   const heading = document.createElement('h3');
   heading.textContent = book.title;
   const groups = new Map();
-  for (const session of events) {
-    if (!groups.has(session.date)) groups.set(session.date, []);
-    groups.get(session.date).push(session);
+  for (const event of events) {
+    const date = entryDay(event.session);
+    if (!groups.has(date)) groups.set(date, []);
+    groups.get(date).push(event);
   }
-  const items = [...groups].map(([date, day]) => {
+  const items = [...groups].reverse().map(([date, day]) => {
     const item = document.createElement('li');
     const details = document.createElement('details');
     const previous = [...document.querySelectorAll('#history-list details')].find((entry) => entry.dataset.day === date);
     details.open = day.length === 1 || content.dataset.bookId === book.id && !!previous?.open;
     details.dataset.day = date;
     const title = document.createElement('summary');
-    const total = day.reduce((sum, session) => sum + (audio ? session.time_listened_seconds : session.pages_read), 0);
-    title.textContent = `${date} | pages read: ${audio ? window.formatReadingTime(total) : total}${day.length > 1 ? ` (${day.length} sessions)` : ''}`;
+    title.textContent = `${date} | pages read: ${recorded(day)}${day.length > 1 ? ` (${day.length} sessions)` : ''}`;
     details.append(title);
-    for (const session of day) {
+    for (const { session, position, amount } of day) {
       const row = document.createElement('div');
-      const start = audio ? session.current_time_seconds - session.time_listened_seconds : session.current_page - session.pages_read + 1;
-      row.append(`${audio ? 'Started at ' + window.formatReadingTime(start) : 'Started at page ' + start} | contribution ${audio ? window.formatReadingTime(session.time_listened_seconds) : session.pages_read} `);
+      const start = position - amount + (audio ? 0 : 1);
+      row.append(`${audio ? 'Started at ' + window.formatReadingTime(start) : 'Started at page ' + start} | contribution ${audio ? window.formatReadingTime(amount) : amount} `);
       const actions = document.createElement('div');
       actions.className = 'history-actions';
       for (const remove of [false, true]) {
         const action = remove ? 'Delete' : 'Edit';
-        const button = editorButton(action, `${action} session ${book.title} ${session.date}`, () => openSessionEntry(book.id, session.id, remove, button));
+        const button = editorButton(action, `${action} session ${book.title} ${date}`, () => openSessionEntry(book.id, session.id, remove, button));
         button.dataset.sessionId = session.id;
         button.dataset.action = action.toLowerCase();
         actions.append(button);

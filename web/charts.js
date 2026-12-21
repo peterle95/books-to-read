@@ -215,9 +215,14 @@
     const scheduledStart = parseDate(baseline?.startDate || state.startDate);
     const deadline = parseDate(baseline?.deadline || state.endDate);
     const horizon = parseDate(forecast.horizon);
-    const ordered = sessions.filter((session) => !session.deleted && parseDate(session.date) <= day)
-      .sort((a, b) => parseDate(a.date) - parseDate(b.date));
-    const firstSession = ordered.length ? parseDate(ordered[0].date) : scheduledStart;
+    // Retained rows already have one contribution per logical session.
+    // A local bundle can still have multiple copies or a padded tombstone.
+    const history = sessions
+      ? sessions.map(session => ({ session, position: session.position, amount: audio ? session.time_listened_seconds : session.pages_read }))
+      : window.readingSessionDetails(book, planSessions || [], label);
+    const ordered = history.filter(row => !row.deleted && parseDate(row.session.date) <= day)
+      .map(row => ({ date: parseDate(row.session.date), position: row.position, amount: row.amount }));
+    const firstSession = ordered.length ? ordered[0].date : scheduledStart;
     // Reserve one supported day for the chart's nonzero-width x axis.
     const start = Math.max(day - 3660, Math.min(scheduledStart, firstSession, horizon - 1));
     const end = Math.max(start + 1, Math.min(horizon, Math.max(deadline, day, trial?.finish ?? day,
@@ -226,11 +231,9 @@
     const rest = window.ReadingSchedule.normalizeRestDays(state.restDays);
     const isReadingDay = (day) => !rest.some((range) => range.start <= day && day <= range.end);
     const from = Number(audio ? book.start_time_seconds || 0 : book.start_page ?? 1);
-    const endPosition = Number(audio ? book.end_time_seconds ?? book.duration_seconds : book.end_page ?? book.pages);
-    const actualOn = (date) => Math.max(0, ...ordered.filter((session) => parseDate(session.date) <= date).map((session) =>
-      (audio ? session.current_time_seconds ?? endPosition - session.remaining_time_seconds : session.current_page) - from + (audio ? 0 : 1)));
+    const actualOn = (date) => Math.max(0, ...ordered.filter(row => row.date <= date).map(row => row.position - from + (audio ? 0 : 1)));
     const dailyRead = new Map();
-    for (const session of ordered) dailyRead.set(parseDate(session.date), (dailyRead.get(parseDate(session.date)) || 0) + Number(audio ? session.time_listened_seconds : session.pages_read));
+    for (const { date, amount } of ordered) dailyRead.set(date, (dailyRead.get(date) || 0) + amount);
     const initialDays = scheduledStart < start ? availableDayCount(iso(scheduledStart), iso(start - 1), state.restDays) : 0;
     let plannedDays = initialDays;
     const target = window.ReadingSchedule.bookTarget(book, planSessions, label, { start: scheduledStart, deadline, today: day, rest });
@@ -240,7 +243,7 @@
       const isReading = isReadingDay(date);
       if (date >= scheduledStart && isReading) plannedDays += 1;
       const actual = date < day ? actualOn(date) : forecast.completed;
-      const required = date > deadline ? -1 : date < day ? dailyRead.get(date) || 0
+      const required = date < day ? dailyRead.get(date) || 0 : date > deadline ? -1
         : date >= scheduledStart && isReading && daysRemaining ? Math.ceil((progress.total - actual) / daysRemaining - 1e-9) : 0;
       data.push({ date, planned: date > deadline ? progress.total : Math.min(progress.total, Math.ceil((baseline?.dailyTarget || 0) * plannedDays - 1e-9)),
         target: date >= day && date >= scheduledStart ? target.atDay(date) : -1, actual, required,
@@ -602,14 +605,13 @@
       natural = window.ReadingProjection.fromBundle({ bundle, sections: sectionsForState(bundle, state), state, today });
       for (const section of bundle.books.sections) for (const book of section.books) {
         const progress = units(book, section.label.trim() === 'Audiobooks');
-        const baseline = baselines[String(book.id).trim()];
-        const readingToday = progress.remaining > 0 && baseline && baseline.startDate <= today && today <= baseline.deadline;
-        if (progress.total > 0 && (all.dataset.show === 'all' || readingToday)) {
-          const sessions = retained ? retained.filter(row =>
-            row.book_id === book.id.trim() && (row.format === 'Audiobooks') === (section.label.trim() === 'Audiobooks'))
-            : bundle.sessions[String(book.id).trim()] || [];
+        const id = book.id.trim();
+        if (progress.total > 0 && (all.dataset.show === 'all' ||
+          window.ReadingSchedule.readingNow(book, bundle.sessions[id], section.label, baselines[id], today))) {
+          const sessions = retained?.filter(row =>
+            row.book_id === id && (row.format === 'Audiobooks') === (section.label.trim() === 'Audiobooks'));
           choices.push({ book, label: section.label, sessions, state, baselines,
-            forecast: natural.books.find((item) => item.id === String(book.id).trim()) });
+            forecast: natural.books.find((item) => item.id === id) });
         }
       }
     }

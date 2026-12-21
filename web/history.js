@@ -49,11 +49,15 @@ function sessionContributions({ ordered, positions, deleted, baseline, amountKey
   let previous = baseline;
   for (const session of ordered) {
     const id = session.id.trim();
-    if (details.has(id)) continue;
+    const existing = details.get(id);
+    if (existing) {
+      existing.copies.push(session);
+      continue;
+    }
     const position = positions.get(session), removed = deleted.has(id);
     const amount = removed ? session[amountKey] ?? 0 : position - previous;
     if (!removed) previous = position;
-    details.set(id, { session, position, amount, deleted: removed });
+    details.set(id, { session, copies: [session], position, amount, deleted: removed });
   }
   return details;
 }
