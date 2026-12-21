@@ -167,10 +167,10 @@ async function validateBundleBytes(buffers) {
     return parsed;
 }
 
-async function repairBundleHistory(parsed, encoded) {
+async function repairBundleHistory(parsed, encoded, installed) {
   const plan = parsed['plan.json'], books = parsed['books.json'];
   const sessions = parsed['sessions.json'], manifest = parsed['manifest.json'];
-  const updates = window.eraseReadingBooks(books, sessions);
+  const updates = window.eraseReadingBooks(books, sessions, window.readingErasures(sessions, installed));
   for (const section of books.sections) {
     for (const book of section.books || []) {
       if (window.recalculateReadingHistory(book, sessions.sessions[book.id.trim()], section.label, false)) updates['sessions.json'] = sessions;
@@ -226,19 +226,31 @@ function renderBackupArchives() {
   backupArchives.hidden = !list.childElementCount;
 }
 
-// Scrub plans archived on this device; downloaded ZIPs are scrubbed on restore.
-window.eraseArchivedReadingBooks = async () => {
-  const saved = readerStorage.getItem(backupArchivesKey), archives = JSON.parse(saved) || {};
+async function scrubSnapshot(snapshot, incoming) {
+  const markers = window.readingErasures(snapshot.sessions, incoming);
+  const updates = window.eraseReadingBooks(snapshot.books, snapshot.sessions, markers);
+  if (!Object.keys(updates).length) return null;
+  if (snapshot.manifest.revision === Number.MAX_SAFE_INTEGER) throw Error('Cannot increment bundle revision.');
+  return { ...await encodeBundleChanges(snapshot, updates), lineage: snapshot.encoded.lineage };
+}
+
+async function scrubArchives(archives, incoming) {
   let changed = false;
   for (const [id, encoded] of Object.entries(archives)) {
     const snapshot = readBundleFiles(encoded);
     if (!snapshot) continue;
-    const updates = window.eraseReadingBooks(snapshot.books, snapshot.sessions);
-    if (!Object.keys(updates).length) continue;
-    archives[id] = { ...await encodeBundleChanges(snapshot, updates), lineage: encoded.lineage };
+    const repaired = await scrubSnapshot(snapshot, incoming);
+    if (!repaired) continue;
+    archives[id] = repaired;
     changed = true;
   }
-  if (!changed) return;
+  return changed;
+}
+
+// Scrub plans archived on this device; downloaded ZIPs are scrubbed on restore.
+window.eraseArchivedReadingBooks = async () => {
+  const saved = readerStorage.getItem(backupArchivesKey), archives = JSON.parse(saved) || {};
+  if (!await scrubArchives(archives)) return;
   if (readerStorage.getItem(backupArchivesKey) !== saved) throw Error('The archived plans changed. Try again.');
   readerStorage.setItem(backupArchivesKey, JSON.stringify(archives));
   renderBackupArchives();
@@ -293,7 +305,8 @@ bundleForm.addEventListener('submit', async (event) => {
       buffers['manifest.json'] = new TextEncoder().encode(JSON.stringify(manifest));
     }
     const snapshot = Object.fromEntries(names.map(name => [name, encodeFile(new Uint8Array(buffers[name]))]));
-    const encoded = await repairBundleHistory(parsed, snapshot);
+    // Older installations may only have recorded the deletion in the plan.
+    const encoded = await repairBundleHistory(parsed, snapshot, current?.sessions);
     let target;
     if (!id && (current || Object.keys(archives).length)) {
       target = await chooseOlderBackupTarget(current?.encoded, archives);
@@ -322,26 +335,31 @@ bundleForm.addEventListener('submit', async (event) => {
       const priorId = currentId || crypto.randomUUID();
       archives[priorId] = { ...snapshot, lineage: priorId };
     }
+    // Stage cross-plan erasures in memory. An archive restore can affect the
+    // current book too, but must never switch the current plan's identity.
+    const history = parsed['sessions.json'];
+    if (archiveOnly) archives[target] = encoded;
+    const scrubbed = history.erased_books && await scrubArchives(archives, history);
+    const replacement = archiveOnly ? current && history.erased_books && await scrubSnapshot(current, history) : encoded;
+    const saveArchives = archiveOnly || archiveCurrent || scrubbed;
     if (bundleWritePending || readerStorage.getItem(bundleKey) !== original || readerStorage.getItem(scheduleKey) !== legacySchedule ||
       readerStorage.getItem(backupArchivesKey) !== savedArchives) throw Error('The saved plans changed during import. Try again.');
-    if (archiveOnly) {
-      archives[target] = encoded;
-      readerStorage.setItem(backupArchivesKey, JSON.stringify(archives));
-    } else {
-      if (archiveCurrent) readerStorage.setItem(backupArchivesKey, JSON.stringify(archives));
+    if (saveArchives) readerStorage.setItem(backupArchivesKey, JSON.stringify(archives));
+    if (replacement) {
       try {
-        saveLocalBundle(encoded, true);
+        saveLocalBundle(replacement, true);
       } catch (error) {
-        if (archiveCurrent) {
+        if (saveArchives) {
           if (savedArchives === null) readerStorage.removeItem(backupArchivesKey);
           else readerStorage.setItem(backupArchivesKey, savedArchives);
         }
         throw error;
       }
-      readerStorage.removeItem(scheduleKey);
+      if (!archiveOnly) readerStorage.removeItem(scheduleKey);
       scheduleState = null;
       imported = true;
     }
+    window.rememberReadingErasures(history, current?.sessions);
     showExports();
     renderBackupArchives();
   } catch (error) {
@@ -411,6 +429,7 @@ const readBundleData = () => {
       sessions: sessionFile.sessions || {},
       retained: sessionFile.retained,
       erased_books: sessionFile.erased_books,
+      erasure_versions: sessionFile.erasure_versions,
       lineage: encoded.lineage?.toLowerCase(),
       sections: window.ReadingSchedule.sectionsFromBooksFile(booksFile),
     };
@@ -862,10 +881,14 @@ activateQueuedQuarter.addEventListener('click', async () => {
     if (!window.ReadingPlanHistory || !next) throw Error('The queued quarter is not ready to activate.');
     const plan = { ...current.plan, start_date: next.start, end_date: next.end, end_label: 'Quarter end',
       rest_days: (current.plan.rest_days || []).filter(range => range.end_date >= next.start) };
+    for (const section of next.sections) for (const book of section.books) {
+      if (book.carry_position != null) window.preserveReadingProgress(current.sessions, book);
+    }
+    const { erased_books, erasure_versions } = current.sessions;
     await writeBundleFiles({
       'plan.json': plan,
       'books.json': withPlanBaselines({ schema_version: 2, sections: next.sections }, plan, undefined, true),
-      'sessions.json': { schema_version: 2, sessions: next.sessions },
+      'sessions.json': { schema_version: 2, sessions: next.sessions, erased_books, erasure_versions },
     }, true, window.ReadingPlanHistory.start);
     scheduleState = null;
     renderSchedule();

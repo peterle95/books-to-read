@@ -1,6 +1,6 @@
 const { test, expect } = require('@playwright/test');
 const { randomUUID } = require('node:crypto');
-const { fixtureBundle, sha256 } = require('./fixture-bundle');
+const { fixtureBundle, fixtureSnapshot, setFixtureTime, sha256 } = require('./fixture-bundle');
 const { confirmBundleImport } = require('./bundle-helper');
 const { readBackup } = require('./backup-helper');
 const { openBook, saveDetail } = require('./books-helper');
@@ -159,6 +159,57 @@ test('ambiguous legacy data is kept local-only, never assigned to either authent
   await login(page, 'a');
   await expect(page.locator('#source-status')).toContainText('JSON not loaded');
   expect(cloud.writes).toEqual([]);
+});
+
+test('only the adopting reader remembers a published erasure and forecasts subsequent reading', async ({ page, context }) => {
+  const cloud = await mock(context);
+  const snapshot = changeFile(fixtureSnapshot('reversed-history'), 'sessions.json', file => {
+    // Even later-dated rows in a legacy marked copy lack proof of new reading.
+    file.erased_books = { ordered: '2026-10-31', absent: '2026-11-25' };
+  });
+  cloud.rows.set('a', { revision: randomUUID(), snapshot });
+  await setFixtureTime(page);
+  await page.goto('./?test-plan-history=1');
+  await login(page, 'a');
+  await button(page, 'Sign out on this device').click();
+  await importPlan(page, 'reversed-history');
+  await importPlan(page, 'history-transfer', undefined, randomUUID());
+  await login(page, 'a');
+  const markers = () => page.evaluate(() => window.erasedReadingBooks());
+  await expect(button(page, 'Adopt published plan')).toBeVisible();
+  expect(await markers()).toEqual({});
+  page.once('dialog', dialog => dialog.accept());
+  await button(page, 'Adopt published plan').click();
+  await expect(page.locator('#sync-status')).toHaveText('Synced');
+  await page.reload();
+  expect(await markers()).toEqual({ ordered: '2026-10-31', absent: '2026-11-25' });
+  expect(await page.evaluate(() => readBundleFiles().sessions.sessions.ordered)).toEqual([]);
+  await settings(page);
+  const download = page.waitForEvent('download');
+  await button(page, 'Export archived plan ZIP').click();
+  const archived = readBackup(await (await download).path());
+  expect(JSON.parse(Buffer.from(archived['sessions.json'])).sessions.ordered).toEqual([]);
+  await button(page, 'Session').click();
+  await page.locator('#session-position').fill('12');
+  await button(page, 'Add session').click();
+  await expect(page.locator('#session-position')).toHaveValue('');
+  const forecast = () => page.evaluate(() => window.forecastReadingSessions(readBundleData()));
+  const fresh = await forecast();
+  expect(fresh).toMatchObject([{ book_id: 'ordered', current_page: 12, pages_read: 12 }]);
+  await button(page, 'Books').click();
+  await openBook(page, 'Ordered');
+  await page.locator('#delete-book').click();
+  await button(page, 'Remove from this plan').click();
+  await expect(page.locator('#book-detail')).toBeHidden();
+  await settings(page);
+  await expect(page.locator('#sync-status')).toHaveText('Synced');
+  await page.reload();
+  expect(await forecast()).toEqual(fresh);
+  await login(page, 'b');
+  expect(await markers()).toEqual({});
+  await button(page, 'Sign out on this device').click();
+  await importPlan(page, 'reversed-history');
+  expect(await page.evaluate(() => readBundleFiles().books.sections[0].books[0].current_page)).toBe(30);
 });
 
 test('two authenticated libraries keep offline edits and backups across switches and offline reload', async ({ page, context }) => {

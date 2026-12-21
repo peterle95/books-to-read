@@ -56,7 +56,7 @@
       return [name, Uint8Array.from(atob(s[name]), c => c.charCodeAt(0))];
     }));
     const data = await validateBundleBytes(bytes);
-    return repair ? repairBundleHistory(data, s) : data;
+    return repair ? repairBundleHistory(data, s, localSessionsFile()) : data;
   }
   function summary(data) {
     if (!data) return 'No plan';
@@ -142,23 +142,15 @@
   // current plan's marker and the server's tombstones both apply.
   function hideErasedPastData(data, currentSessions, local, retained) {
     const sessionsFile = data['sessions.json'], booksFile = data['books.json'];
-    const erased = window.erasedReadingBooks(sessionsFile, currentSessions, local);
+    window.eraseReadingBooks(booksFile, sessionsFile, window.readingErasures(sessionsFile, currentSessions, local));
     const tombstones = new Set(retained.filter(row => row.deleted).map(row => row.id.trim()));
     for (const section of booksFile.sections) {
-      const audio = String(section.label ?? '').trim() === 'Audiobooks';
       for (const book of section.books || []) {
         const id = String(book.id ?? '').trim();
-        if (Object.hasOwn(erased, id)) {
-          if (audio) { book.current_time_seconds = null; book.time_listened_seconds = 0; book.remaining_time_seconds = null; }
-          else { book.current_page = null; book.pages_read = 0; }
-          delete book.carry_position;
-          if (book.target_completed_date) book.target_completed_date = null;
-        }
         for (const key of Object.keys(sessionsFile.sessions || {})) {
           if (String(key).trim() !== id) continue;
           const list = sessionsFile.sessions[key];
           if (!Array.isArray(list)) continue;
-          if (Object.hasOwn(erased, id)) { sessionsFile.sessions[key] = []; continue; }
           const deletedIds = new Set(list.filter(session => session?.deleted === true).map(session => String(session.id ?? '').trim()));
           sessionsFile.sessions[key] = list.filter(session => session && session.deleted !== true
             && !deletedIds.has(String(session.id ?? '').trim())
@@ -295,10 +287,17 @@
   }
   // Journal a local installation together with its new comparison base. A
   // crash between the two localStorage writes must never imply an upload.
+  let scrubArchivesPending = false;
   function installBundle({ from, to }, message) {
     const source = raw();
+    const previous = localSessionsFile();
     if (source === from) readerStorage.setItem(bundleKey, to);
     else if (source !== to) throw Error(message);
+    // A validated preview is not an installation. Remember only the copy
+    // actually installed, including an interrupted journal resumed on reload.
+    const installed = localSessionsFile();
+    window.rememberReadingErasures(previous, installed);
+    if (installed?.erased_books) scrubArchivesPending = true;
   }
   function finish(state) {
     if (!state.apply) return state;
@@ -867,7 +866,15 @@
     nextCommand = null;
     busy = true;
     const epoch = generation;
-    try { await cycle(command, epoch); await refreshRetainedSessions(epoch); failures = 0; }
+    try {
+      await cycle(command, epoch);
+      if (scrubArchivesPending) {
+        await window.eraseArchivedReadingBooks();
+        scrubArchivesPending = false;
+      }
+      await refreshRetainedSessions(epoch);
+      failures = 0;
+    }
     catch (error) {
       if (epoch === generation) {
         failures++;

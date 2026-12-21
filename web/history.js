@@ -132,8 +132,8 @@ window.forecastReadingSessions = bundle => {
   const retained = window.ReadingPlanHistory?.retainedSessions?.(bundle.lineage);
   if (!bundle.lineage || !retained) return null;
   const rows = window.overlayReadingSessionRows(new Map(retained.map(row => [row.id, row])), bundle);
-  const positions = new Map(), erased = window.erasedReadingBooks(bundle);
-  return [...rows.values()].filter(row => !row.deleted && !Object.hasOwn(erased, row.book_id)).sort((a, b) =>
+  const positions = new Map(), erased = window.readingErasures(bundle);
+  return [...rows.values()].filter(row => !row.deleted && readingAfterErasure(row.id, erased[row.book_id])).sort((a, b) =>
     window.compareReadingSessions(a, b, a.position, b.position)).map(row => {
     const key = JSON.stringify([row.plan_id, row.book_id, row.format, row.start_position]);
     const before = positions.get(key) ?? row.start_position;
@@ -144,17 +144,50 @@ window.forecastReadingSessions = bundle => {
   });
 };
 
-// Erased books keep only an ID and date: on this device and in each bundle
-// that mentions them, so stale sync copies and older backups lose their data.
-// Every reader and writer of the erased_books marker goes through this helper.
+// Schema 2 keeps the original date marker. A repeat on the same day needs a
+// generation too; a date-only marker is generation zero. Never let a restore
+// roll either the day or its generation back.
 const erasedBooksKey = 'reading-plan-erased-books-v1';
-window.erasedReadingBooks = (...files) => {
-  let saved = {};
-  try { saved = JSON.parse(readerStorage.getItem(erasedBooksKey)) || {}; } catch { /* Bundle markers still apply. */ }
-  return Object.assign(saved, ...files.map(file => file?.erased_books));
+window.readingErasures = (...files) => {
+  const markers = Object.create(null);
+  const add = (id, day, version = 0) => {
+    const saved = markers[id];
+    day = window.ReadingSchedule.iso(window.ReadingSchedule.parseDate(day));
+    if (!saved || day > saved.day || (day === saved.day && version > saved.version)) markers[id] = { day, version };
+  };
+  let saved;
+  try { saved = JSON.parse(readerStorage.getItem(erasedBooksKey)); } catch { /* Bundle markers still apply. */ }
+  for (const [id, value] of Object.entries(saved || {})) {
+    if (typeof value === 'string') add(id, value);
+    else add(id, value.day, value.version);
+  }
+  for (const file of files) for (const [id, day] of Object.entries(file?.erased_books || {})) {
+    add(id, day, Object.hasOwn(file.erasure_versions || {}, id) ? file.erasure_versions[id] : 0);
+  }
+  return markers;
 };
-window.rememberErasedReadingBooks = (markers) => {
-  readerStorage.setItem(erasedBooksKey, JSON.stringify(window.erasedReadingBooks({ erased_books: markers })));
+window.erasedReadingBooks = (...files) => Object.fromEntries(
+  Object.entries(window.readingErasures(...files)).map(([id, marker]) => [id, marker.day]));
+window.rememberErasedReadingBooks = erased_books => window.rememberReadingErasures({ erased_books });
+window.rememberReadingErasures = (...files) => {
+  if (!files.some(file => file?.erased_books)) return;
+  const markers = window.readingErasures(...files);
+  const saved = Object.fromEntries(Object.entries(markers).map(([id, marker]) => [id, marker.version ? marker : marker.day]));
+  readerStorage.setItem(erasedBooksKey, JSON.stringify(saved));
+};
+// The retained-session service preserves opaque text IDs, not extra fields.
+// Only a new session can attest to the erasure it follows. Never infer this
+// from its reading date (which can be backdated) or stamp an imported row.
+const erasureSuffix = marker => marker ? `:after:${marker.day}:${marker.version}` : '';
+window.newReadingSessionId = (file, id) => crypto.randomUUID() + erasureSuffix(window.readingErasures(file)[id.trim()]);
+const readingAfterErasure = (id, marker) => !marker || (typeof id === 'string' && id.trim().endsWith(erasureSuffix(marker)));
+// A rollover or range edit drops the session list but may keep its position.
+// Keep the originating ID only when needed to distinguish this from old carry.
+window.preserveReadingProgress = (file, book) => {
+  const id = book.id.trim(), marker = window.readingErasures(file)[id];
+  if (!marker) return;
+  const origin = file.sessions[id]?.findLast(row => !row.deleted && readingAfterErasure(row.id, marker));
+  if (origin) book.progress_session_id = origin.id;
 };
 // Remove from this plan: keep the book's sessions as retained rows so
 // forecasts and other plans still see them.
@@ -170,46 +203,69 @@ window.eraseRemovedReadingBook = (current, book, label) => {
   const id = book.id.trim();
   const rows = window.readingSessionRows(book, current.sessions.sessions[id] || [], label)
     .concat((window.ReadingPlanHistory?.retainedSessions?.(current.encoded.lineage) || []).filter(row => row.book_id === id));
-  const markers = { [id]: window.ReadingSchedule.today() };
+  const markers = window.readingErasures(current.sessions), today = window.ReadingSchedule.today();
+  const previous = markers[id];
+  markers[id] = previous && previous.day >= today
+    ? { day: previous.day, version: previous.version + 1 } : { day: today, version: 0 };
   current.sessions.retained = { ...current.sessions.retained, ...Object.fromEntries(rows.map(row => [row.id, row])) };
-  current.sessions.erased_books = { ...current.sessions.erased_books, ...markers };
   // Rewrites each retained row as a plan-less tombstone, keeping id and book_id.
-  window.eraseReadingBooks(current.books, current.sessions, window.erasedReadingBooks(current.sessions));
-  return markers;
+  window.eraseReadingBooks(current.books, current.sessions, markers);
+  return current.sessions;
 };
 // Clears sessions and progress (including the target_completed_date flag,
 // which records that a day's target was met) but keeps the book, its range,
 // baseline schedule and deadline override.
-window.eraseReadingBooks = (books, file, markers = window.erasedReadingBooks(file)) => {
+window.eraseReadingBooks = (books, file, markers = window.readingErasures(file)) => {
   const updates = {};
   const mark = id => {
-    if (file.erased_books?.[id]) return;
-    file.erased_books = { ...file.erased_books, [id]: markers[id] };
+    const { day, version } = markers[id];
+    if (file.erased_books?.[id] === day && (file.erasure_versions?.[id] ?? 0) === version) return;
+    file.erased_books = { ...file.erased_books, [id]: day };
+    if (version) file.erasure_versions = { ...file.erasure_versions, [id]: version };
+    else if (file.erasure_versions) delete file.erasure_versions[id];
     updates['sessions.json'] = file;
   };
+  for (const id of Object.keys(file.erased_books || {})) mark(id);
   for (const section of books.sections) for (const book of section.books || []) {
     const id = book.id.trim();
     if (!Object.hasOwn(markers, id)) continue;
     mark(id);
     const key = Object.hasOwn(file.sessions, book.id) ? book.id : id;
-    if (file.sessions[key]?.length) { file.sessions[key] = []; updates['sessions.json'] = file; }
+    const sessions = file.sessions[key], kept = sessions.filter(row => readingAfterErasure(row.id, markers[id]));
+    const removed = kept.length !== sessions.length;
+    if (removed) { file.sessions[key] = kept; updates['sessions.json'] = file; }
+    const carried = readingAfterErasure(book.progress_session_id, markers[id]);
+    if (!removed && (carried || (kept.some(row => !row.deleted) && book.carry_position == null))) continue;
     const audio = section.label.trim() === 'Audiobooks';
     const [currentKey, amountKey] = audio ? ['current_time_seconds', 'time_listened_seconds'] : ['current_page', 'pages_read'];
     if (book[currentKey] != null || book[amountKey] || book.carry_position != null || book.target_completed_date
       || (audio && book.remaining_time_seconds != null)) {
-      book[currentKey] = null;
-      book[amountKey] = 0;
-      if (audio) book.remaining_time_seconds = null;
-      if (book.target_completed_date) book.target_completed_date = null;
-      delete book.carry_position;
-      updates['books.json'] = books;
+      const before = JSON.stringify(book);
+      if (book.target_completed_date && !kept.some(row => !row.deleted && row.date === book.target_completed_date)) {
+        book.target_completed_date = null;
+      }
+      if (!carried) {
+        delete book.carry_position;
+        delete book.progress_session_id;
+      }
+      if (kept.length) {
+        if (window.recalculateReadingHistory(book, kept, section.label)) updates['sessions.json'] = file;
+      } else {
+        const { baseline, end, start } = readingSessionChain(book, kept, section.label);
+        book[currentKey] = book.carry_position ?? null;
+        book[amountKey] = baseline - start + (audio ? 0 : 1);
+        if (audio) book.remaining_time_seconds = book.carry_position == null ? null : end - baseline;
+      }
+      if (JSON.stringify(book) !== before) updates['books.json'] = books;
     }
   }
   for (const [id, row] of Object.entries(file.retained || {})) {
     if (!Object.hasOwn(markers, row.book_id)) continue;
     mark(row.book_id);
-    if (row.deleted && !row.position && !row.start_position && row.date === markers[row.book_id]) continue;
-    file.retained[id] = { id, book_id: row.book_id, format: row.format, date: markers[row.book_id], position: 0, start_position: 0, deleted: true };
+    if (readingAfterErasure(row.id, markers[row.book_id])) continue;
+    const { day } = markers[row.book_id];
+    if (row.deleted && !row.position && !row.start_position && row.date === day) continue;
+    file.retained[id] = { id, book_id: row.book_id, format: row.format, date: day, position: 0, start_position: 0, deleted: true };
     updates['sessions.json'] = file;
   }
   return updates;

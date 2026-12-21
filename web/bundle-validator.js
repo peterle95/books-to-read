@@ -159,6 +159,13 @@ window.validateBundleContents = (values, nonIntegers) => {
       date(day, 'erased book date');
     }
   }
+  if (sessionsFile.erasure_versions !== undefined) {
+    if (!object(sessionsFile.erasure_versions)) fail('sessions.json', 'erasure versions must be an object');
+    for (const [id, version] of Object.entries(sessionsFile.erasure_versions)) {
+      if (!Object.hasOwn(sessionsFile.erased_books || {}, id) || !Number.isSafeInteger(version) || version < 1
+        || nonIntegers.get(sessionsFile.erasure_versions)?.has(id)) fail('sessions.json', 'invalid erasure version');
+    }
+  }
   if (!object(sessionsFile.sessions)) fail('sessions.json', 'sessions must be an object');
   if (Object.keys(sessionsFile.sessions).length !== books.size || Object.keys(sessionsFile.sessions).some((id) => !books.has(id))) fail('sessions.json', 'session lists must match book IDs');
   const sessionIds = new Set();

@@ -190,6 +190,38 @@ test('activating a queued quarter keeps the same book and projects from its surv
   await expect(page.locator('#saved-plan-detail')).toContainText('Archived paperback');
 });
 
+test('a queued quarter carries new progress after erasure through the next sync repair', async ({ page, context }) => {
+  await page.clock.setFixedTime(new Date('2026-11-25T12:00:00'));
+  const existing = changeFile(fixtureSnapshot('reversed-history'), 'sessions.json', file => {
+    file.erased_books = { ordered: '2026-11-25' };
+  });
+  const cloud = await setup({ page, context, existing });
+  const published = name => JSON.parse(Buffer.from(cloud.published.snapshot[name], 'base64'));
+  await button(page, 'Session').click();
+  await page.locator('#session-position').fill('12');
+  await button(page, 'Add session').click();
+  await expect(page.locator('#session-position')).toHaveValue('');
+  await button(page, 'Plan').click();
+  await button(page, 'Plan next quarter').click();
+  await button(page, 'Save plan').click();
+  await expect.poll(() => published('books.json').planned_quarter?.start_date).toBe('2027-01-01');
+  await page.clock.setFixedTime(new Date('2027-01-01T12:00:00'));
+  await page.reload();
+  await button(page, 'Plan').click();
+  await expect(page.locator('#sync-status')).toHaveText('Synced');
+  await button(page, 'Activate queued quarter').click();
+  await expect.poll(() => published('plan.json').start_date).toBe('2027-01-01');
+  await button(page, 'Session').click();
+  await page.locator('#session-position').fill('15');
+  await button(page, 'Add session').click();
+  await expect.poll(() => published('sessions.json').sessions.ordered[0]?.current_page).toBe(15);
+  expect(published('sessions.json').sessions.ordered[0].pages_read).toBe(3);
+  expect(published('books.json').sections[0].books[0]).toMatchObject({ current_page: 15, carry_position: 12 });
+  await button(page, 'Plan').click();
+  await button(page, 'Historical data').click();
+  await expect(page.locator('#saved-plan-detail .b-session-line')).toHaveCount(1);
+});
+
 test('removing a book before its latest session syncs preserves that session for upload', async ({ page, context }) => {
   const cloud = await setup({ page, context });
   const book = JSON.parse(Buffer.from(cloud.published.snapshot['books.json'], 'base64')).sections[0].books[0];
