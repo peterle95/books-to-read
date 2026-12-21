@@ -703,13 +703,14 @@ targetLabel.append(targetCaption, targetValue);
 paceLabel.append(paceCaption, paceValue);
 sessionMetrics.append(targetLabel, paceLabel, saveSession);
 sessionPosition.closest('.session-field-row').after(sessionMetrics);
+const isRestDay = (plan, date) => window.ReadingSchedule.availableDayCount(date, date, plan.rest_days) === 0;
 const updateSessionTarget = () => {
   const current = readBundleFiles();
   const section = current?.books.sections.find((item) => item.books.some((book) => book.id === sessionBook.value));
   const book = section?.books.find((item) => item.id === sessionBook.value);
   const audio = sessionFormat === 'Audiobooks';
   const date = sessionDate.value;
-  const { availableDayCount, sessionTarget, today } = window.ReadingSchedule;
+  const { sessionTarget, today } = window.ReadingSchedule;
   // Android's metricColumn captions carry no punctuation.
   targetCaption.textContent = audio ? 'Target time left' : 'Target page';
   paceCaption.textContent = audio ? 'Time per day' : 'Pages per day';
@@ -717,7 +718,7 @@ const updateSessionTarget = () => {
   let restDay = false;
   try {
     if (current && window.AndroidControls.sync(sessionDate) && date) {
-      restDay = availableDayCount(date, date, current.plan.rest_days) === 0;
+      restDay = isRestDay(current.plan, date);
       if (restDay) {
         targetValue.textContent = 'Rest day';
       } else if (book) {
@@ -793,7 +794,7 @@ const saveReadingSession = (current, bookId, dateValue, positionValue, sessionId
   const date = dateValue;
   const position = window.parseReadingUnits(positionValue, audio);
   const today = window.ReadingSchedule.today();
-  const target = !existing && date === today
+  const target = !existing && date === today && !isRestDay(current.plan, date)
     ? window.ReadingSchedule.sessionTarget(current.plan, current.books, section.label, book.id, date, today, current.sessions.sessions) : null;
   const reachesTarget = target && target.units > target.completed &&
     (audio ? end - position - Number(book.start_time_seconds ?? 0) : position - Number(book.start_page ?? 1) + 1) >= target.units;
@@ -887,25 +888,23 @@ const renderHistory = (current) => {
     return button;
   }));
   const formatBooks = books.filter(({ section }) => section.label.trim() === format);
-  const formatAudio = format === 'Audiobooks';
   const showAll = sessionAll.getAttribute('aria-pressed') === 'true';
-  const { availableDayCount, targetBaselines, today, todayReading } = window.ReadingSchedule;
+  const { readingNow, targetBaselines, today, todayReading } = window.ReadingSchedule;
   const day = today();
   let windows = {}, error;
   if (!showAll && formatBooks.length) {
     try {
       // The live plan starts on the next reading day. On a rest day, use the
       // same target windows as Charts so resting doesn't hide active books.
-      windows = availableDayCount(day, day, current.plan.rest_days) === 0
+      windows = isRestDay(current.plan, day)
         ? targetBaselines(current.plan, formatBooks[0].section, day, current.sessions.sessions)
-        : todayReading(current.plan, current.books, format, day);
+        : todayReading(current.plan, current.books, format, day, current.sessions.sessions);
     } catch (cause) { error = cause.message; }
   }
   const matching = formatBooks.filter(({ book }) => {
     if (showAll) return true;
-    const baseline = windows[String(book.id).trim()];
-    return window.ReadingSchedule.units(book, formatAudio).remaining > 0 && baseline &&
-      baseline.startDate <= day && day <= baseline.deadline;
+    const id = book.id.trim();
+    return readingNow(book, current.sessions.sessions[id], format, windows[id], day);
   });
   // Prefer a visible book; if none is in the window, keep the current metrics target.
   if (matching.length && !matching.some(({ book }) => book.id === sessionBook.value)) sessionBook.value = matching[0].book.id;

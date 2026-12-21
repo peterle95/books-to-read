@@ -138,6 +138,97 @@ test('rest-day dates hide session targets but keep reading-window books selectab
   await expect.poll(() => saved('audio')).toMatchObject({ date: '2026-11-25', remaining_time_seconds: 5 });
 });
 
+function restDayPlan() {
+  const { plan, books, sessions } = structuredClone(require('./fixtures/synthetic-bundles.json')['session-targets']);
+  plan.start_date = '2026-11-24';
+  plan.rest_days = [{ start_date: '2026-11-25', end_date: '2026-11-25' }];
+  for (const section of books.sections) for (const book of section.books) book.baseline_schedule.start_date = plan.start_date;
+  return { plan, books, sessions };
+}
+
+async function loadRestDayPlan(page, { plan, books, sessions }) {
+  await setFixtureTime(page);
+  await page.goto('./');
+  await page.evaluate(files => writeBundleFiles(files), { 'plan.json': plan, 'books.json': books, 'sessions.json': sessions });
+  await page.reload();
+}
+
+test('a rest-day session before a future finish preserves earlier target credit through edits and deletion', async ({ page }) => {
+  const { plan, books, sessions } = restDayPlan();
+  const yesterday = '2026-11-24', today = '2026-11-25';
+  const paper = books.sections[0].books[0];
+  Object.assign(paper, { carry_position: 1, current_page: 8, pages_read: 8, target_completed_date: yesterday });
+  sessions.sessions.paper = [
+    { id: 'earned', date: yesterday, current_page: 3, pages_read: 2 },
+    { id: 'removed', date: today, current_page: 8, pages_read: 5, deleted: true },
+    { id: 'future', date: '2026-11-26', current_page: 8, pages_read: 5 },
+  ];
+  await loadRestDayPlan(page, { plan, books, sessions });
+  await page.getByRole('button', { name: 'Charts', exact: true }).click();
+  await expect(page.locator('#chart-book-summary')).toHaveText('Paper');
+  await page.getByRole('button', { name: 'Session', exact: true }).click();
+  await page.getByRole('button', { name: 'Choose book Paper' }).click();
+  const credit = () => page.evaluate(() => readBundleFiles().books.sections[0].books[0].target_completed_date);
+  await page.locator('#session-position').fill('5');
+  await page.getByRole('button', { name: 'Add session' }).click();
+  await expect(page.locator('#session-position')).toHaveValue('');
+  expect(await credit()).toBe(yesterday);
+  await page.getByRole('button', { name: 'Entries', exact: true }).click();
+  for (const action of ['Edit', 'Delete']) {
+    await page.getByRole('button', { name: `${action} session Paper ${today}` }).click();
+    if (action === 'Edit') await page.locator('#session-entry-position').fill('6');
+    await page.locator('#session-entry-save').click();
+    await expect(page.locator('#session-entry-dialog')).toBeHidden();
+    expect(await credit()).toBe(yesterday);
+  }
+  await page.locator('#close-entries').click();
+  await expect(page.locator('.session-metrics')).toHaveAttribute('data-completed', 'false');
+});
+
+for (const audio of [false, true]) {
+  const title = audio ? 'Audio' : 'Paper';
+  for (const overdue of [false, true]) {
+    test(`${title} rest-day reading earns no target credit ${overdue ? 'when overdue under All' : 'after removing the rest day'}`, async ({ page }) => {
+      const fixture = restDayPlan();
+      const index = audio ? 2 : 0;
+      const book = fixture.books.sections[index].books[0];
+      if (overdue) Object.assign(book.baseline_schedule, { deadline: '2026-11-24', daily_target: 8 });
+      await loadRestDayPlan(page, fixture);
+      const session = page.getByRole('button', { name: 'Session', exact: true });
+      await session.click();
+      if (audio) await page.getByRole('button', { name: 'Choose Audiobooks' }).click();
+      if (overdue) {
+        await expect(page.locator('#session-books button')).toHaveCount(0);
+        await page.locator('#session-all').click();
+      }
+      await page.getByRole('button', { name: `Choose book ${title}` }).click();
+      const metrics = page.locator('.session-metrics');
+      await expect(metrics).toHaveText(/Rest day/);
+      await expect(metrics.locator('small').first()).toBeHidden();
+      await expect(metrics.locator('small').last()).toBeHidden();
+      const position = page.locator('#session-position');
+      const work = overdue ? 8 : 3;
+      await position.fill(String(audio ? 8 - work : work));
+      await page.getByRole('button', { name: 'Add session' }).click();
+      await expect(position).toHaveValue('');
+      const saved = await page.evaluate(() => readBundleFiles());
+      expect(saved.sessions.sessions[book.id][0]).toMatchObject({ date: '2026-11-25', [audio ? 'time_listened_seconds' : 'pages_read']: work });
+      expect.soft(saved.books.sections[index].books[0].target_completed_date).toBeNull();
+      await expect(metrics).toHaveAttribute('data-completed', 'false');
+      if (overdue) return;
+
+      await page.getByRole('button', { name: 'Plan', exact: true }).click();
+      await page.getByRole('button', { name: 'Rest days', exact: true }).click();
+      await page.getByRole('button', { name: /Remove rest days/ }).click();
+      await expect(page.locator('#rest-days-list li')).toHaveCount(0);
+      await page.locator('#close-rest-days').click();
+      await session.click();
+      await expect(metrics.locator('strong').first()).toHaveText(audio ? '0:00:04' : '4');
+      await expect(metrics).toHaveAttribute('data-completed', 'false');
+    });
+  }
+}
+
 test('session targets and completion track recorded, corrected and deleted progress in both formats', async ({ page }) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'reading-session-parity-'));
   try {
@@ -178,12 +269,14 @@ test('session targets and completion track recorded, corrected and deleted progr
     await page.waitForFunction(() => typeof bundleWritePending === 'undefined' || !bundleWritePending);
     await expect(page.locator('#session-form')).toContainText(/Target page\s*2/);
     expect((await getBook('paper')).target_completed_date).toBe(today);
+    await expect(page.locator('.session-metrics')).toHaveAttribute('data-completed', 'true');
 
     await edit('paper', today);
     await page.locator('#session-entry-position').fill('1');
     await page.locator('#session-entry-save').click();
     expect((await getBook('paper')).target_completed_date).toBeNull();
     await page.locator('#close-entries').click();
+    await expect(page.locator('.session-metrics')).toHaveAttribute('data-completed', 'false');
     await edit('paper', today);
     await page.locator('#session-entry-position').fill('8');
     await page.locator('#session-entry-save').click();
@@ -207,8 +300,10 @@ test('session targets and completion track recorded, corrected and deleted progr
     await position.fill('6');
     await page.getByRole('button', { name: 'Add session' }).click();
     expect((await getBook('audio')).target_completed_date).toBe(today);
+    await expect(page.locator('.session-metrics')).toHaveAttribute('data-completed', 'true');
     await remove('audio', today);
     expect((await getBook('audio')).target_completed_date).toBeNull();
+    await expect(page.locator('.session-metrics')).toHaveAttribute('data-completed', 'false');
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }

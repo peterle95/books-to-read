@@ -240,7 +240,7 @@
       const isReading = isReadingDay(date);
       if (date >= scheduledStart && isReading) plannedDays += 1;
       const actual = date < day ? actualOn(date) : forecast.completed;
-      const required = date > deadline ? -1 : date < day ? dailyRead.get(date) || 0
+      const required = date < day ? dailyRead.get(date) || 0 : date > deadline ? -1
         : date >= scheduledStart && isReading && daysRemaining ? Math.ceil((progress.total - actual) / daysRemaining - 1e-9) : 0;
       data.push({ date, planned: date > deadline ? progress.total : Math.min(progress.total, Math.ceil((baseline?.dailyTarget || 0) * plannedDays - 1e-9)),
         target: date >= day && date >= scheduledStart ? target.atDay(date) : -1, actual, required,
@@ -602,14 +602,14 @@
       natural = window.ReadingProjection.fromBundle({ bundle, sections: sectionsForState(bundle, state), state, today });
       for (const section of bundle.books.sections) for (const book of section.books) {
         const progress = units(book, section.label.trim() === 'Audiobooks');
-        const baseline = baselines[String(book.id).trim()];
-        const readingToday = progress.remaining > 0 && baseline && baseline.startDate <= today && today <= baseline.deadline;
-        if (progress.total > 0 && (all.dataset.show === 'all' || readingToday)) {
+        const id = book.id.trim();
+        if (progress.total > 0 && (all.dataset.show === 'all' ||
+          window.ReadingSchedule.readingNow(book, bundle.sessions[id], section.label, baselines[id], today))) {
           const sessions = retained ? retained.filter(row =>
-            row.book_id === book.id.trim() && (row.format === 'Audiobooks') === (section.label.trim() === 'Audiobooks'))
-            : bundle.sessions[String(book.id).trim()] || [];
+            row.book_id === id && (row.format === 'Audiobooks') === (section.label.trim() === 'Audiobooks'))
+            : bundle.sessions[id] || [];
           choices.push({ book, label: section.label, sessions, state, baselines,
-            forecast: natural.books.find((item) => item.id === String(book.id).trim()) });
+            forecast: natural.books.find((item) => item.id === id) });
         }
       }
     }
