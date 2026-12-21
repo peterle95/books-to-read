@@ -50,12 +50,7 @@
   }
   async function validate(s, cloud = true, repair = false) {
     if (cloud && !uuid(s?.lineage)) throw Error('Snapshot is missing its plan identity.');
-    if (!s || Object.keys(s).some(name => name !== 'lineage' && !bundleNames.includes(name))) throw Error('Unexpected snapshot contents.');
-    const bytes = Object.fromEntries(bundleNames.map(name => {
-      if (typeof s?.[name] !== 'string') throw Error(`Missing ${name}.`);
-      return [name, Uint8Array.from(atob(s[name]), c => c.charCodeAt(0))];
-    }));
-    const data = await validateBundleBytes(bytes);
+    const data = await validateSnapshotBytes(s);
     return repair ? repairBundleHistory(data, s, localSessionsFile()) : data;
   }
   function summary(data) {
@@ -142,7 +137,7 @@
   // current plan's marker and the server's tombstones both apply.
   function hideErasedPastData(data, currentSessions, local, retained) {
     const sessionsFile = data['sessions.json'], booksFile = data['books.json'];
-    window.eraseReadingBooks(booksFile, sessionsFile, window.readingErasures(sessionsFile, currentSessions, local));
+    window.eraseReadingBooks(booksFile, sessionsFile, window.readingErasures(sessionsFile, currentSessions, local), data['plan.json']);
     const tombstones = new Set(retained.filter(row => row.deleted).map(row => row.id.trim()));
     for (const section of booksFile.sections) {
       for (const book of section.books || []) {

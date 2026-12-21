@@ -1,7 +1,7 @@
 const { test, expect } = require('@playwright/test');
 const { randomUUID } = require('node:crypto');
 const { fixtureBundle, fixtureSnapshot, setFixtureTime, sha256 } = require('./fixture-bundle');
-const { confirmBundleImport } = require('./bundle-helper');
+const { confirmBundleImport, logPage } = require('./bundle-helper');
 const { readBackup } = require('./backup-helper');
 const { openBook, saveDetail } = require('./books-helper');
 const { readFileSync } = require('node:fs');
@@ -190,9 +190,7 @@ test('only the adopting reader remembers a published erasure and forecasts subse
   const archived = readBackup(await (await download).path());
   expect(JSON.parse(Buffer.from(archived['sessions.json'])).sessions.ordered).toEqual([]);
   await button(page, 'Session').click();
-  await page.locator('#session-position').fill('12');
-  await button(page, 'Add session').click();
-  await expect(page.locator('#session-position')).toHaveValue('');
+  await logPage(page, '12');
   const forecast = () => page.evaluate(() => window.forecastReadingSessions(readBundleData()));
   const fresh = await forecast();
   expect(fresh).toMatchObject([{ book_id: 'ordered', current_page: 12, pages_read: 12 }]);

@@ -574,7 +574,7 @@ test('adopting a published plan honors the reader’s deletion after reload with
   const cloud = service({ revision: randomUUID(), snapshot });
   await cloud.attach(context);
   await open(page);
-  await page.evaluate(() => window.rememberErasedReadingBooks({ paper: '2026-11-25' }));
+  await page.evaluate(() => window.rememberReadingErasures({ erased_books: { paper: '2026-11-25' } }));
   await signIn(page);
   await accept(page, 'Adopt published plan');
   await expect(page.locator('#sync-status')).toHaveText('Synced');
@@ -607,7 +607,7 @@ test('erasing retained reading sessions for a removed book preserves the origina
   replacePublishedFile(cloud, 'sessions.json', history);
   await cloud.attach(context);
   await open(page);
-  await page.evaluate(() => window.rememberErasedReadingBooks({ removed: '2026-11-25' }));
+  await page.evaluate(() => window.rememberReadingErasures({ erased_books: { removed: '2026-11-25' } }));
   await signIn(page);
   await accept(page, 'Adopt published plan');
   await expect(page.locator('#sync-status')).toHaveText('Synced');

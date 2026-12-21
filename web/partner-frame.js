@@ -17,7 +17,7 @@ const readerStorage = (() => {
     const current = input.current ? decode(input.current, 'sessions.json') : null;
     // This frame's isolated cache contains only the partner's markers.
     erased = window.readingErasures(sessions, current);
-    window.eraseReadingBooks(books, sessions, erased);
+    window.eraseReadingBooks(books, sessions, erased, decode(input.snapshot, 'plan.json'));
     const tombstones = new Set(input.retained.filter(row => row.deleted).map(row => row.id.trim()));
     for (const section of books.sections) for (const book of section.books || []) {
       const entries = sessions.sessions[book.id] || [];

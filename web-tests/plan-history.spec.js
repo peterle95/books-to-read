@@ -3,7 +3,7 @@ const { randomUUID } = require('node:crypto');
 const { fixtureSnapshot, sha256 } = require('./fixture-bundle');
 const { chooseDate } = require('./calendar-helper');
 const { openBook, saveDetail } = require('./books-helper');
-const { confirmBundleImport } = require('./bundle-helper');
+const { confirmBundleImport, logPage } = require('./bundle-helper');
 const { extractBackup } = require('./backup-helper');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
@@ -198,9 +198,7 @@ test('a queued quarter carries new progress after erasure through the next sync 
   const cloud = await setup({ page, context, existing });
   const published = name => JSON.parse(Buffer.from(cloud.published.snapshot[name], 'base64'));
   await button(page, 'Session').click();
-  await page.locator('#session-position').fill('12');
-  await button(page, 'Add session').click();
-  await expect(page.locator('#session-position')).toHaveValue('');
+  await logPage(page, '12');
   await button(page, 'Plan').click();
   await button(page, 'Plan next quarter').click();
   await button(page, 'Save plan').click();
@@ -537,7 +535,7 @@ for (const scenario of ['pending offline start', 'interrupted choice on another 
     }
     cloud.replacePublished('Published successor');
     const published = cloud.published;
-    await page.evaluate(() => window.rememberErasedReadingBooks({ paper: '2026-11-25' }));
+    await page.evaluate(() => window.rememberReadingErasures({ erased_books: { paper: '2026-11-25' } }));
     await button(page, 'Session').click();
     await button(page, 'Settings').click();
     await context.setOffline(false);
