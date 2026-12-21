@@ -2,7 +2,220 @@ const { test, expect } = require('@playwright/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { writeFixtureBundle, setFixtureTime } = require('./fixture-bundle');
+const { fixtureBundle, sha256, writeFixtureBundle, setFixtureTime } = require('./fixture-bundle');
+const { confirmBundleImport } = require('./bundle-helper');
+const { readBackup } = require('./backup-helper');
+
+function withSessions(bundle, file) {
+  const manifest = JSON.parse(bundle['manifest.json']);
+  bundle['sessions.json'] = Buffer.from(JSON.stringify(file));
+  manifest.files['sessions.json'] = sha256(bundle['sessions.json']);
+  bundle['manifest.json'] = Buffer.from(JSON.stringify(manifest));
+  return bundle;
+}
+
+function legacyBundle(variant) {
+  const bundle = fixtureBundle('reversed-history');
+  const file = JSON.parse(bundle['sessions.json']);
+  const [later, earlier] = file.sessions.ordered;
+  later.date = earlier.date;
+  const copy = { ...later, id: ` ${later.id}` };
+  const removed = { id: 'deleted', date: earlier.date, current_page: 20, pages_read: 10 };
+  const tombstone = { ...removed, id: 'deleted ', deleted: true };
+  file.sessions.ordered = {
+    combined: [later, removed, earlier, tombstone, copy],
+    duplicate: [later, earlier, copy],
+    deleted: [later, removed, earlier, tombstone],
+    clean: [later, earlier],
+    padded: [copy, earlier],
+    stale: [later, earlier, { ...earlier, id: `${earlier.id} `, deleted: true }],
+    conflict: [later, earlier, { ...copy, current_page: 31 }],
+  }[variant];
+  return withSessions(bundle, file);
+}
+
+const button = (page, name) => page.getByRole('button', { name, exact: true });
+async function chooseBundle(page, bundle) {
+  await page.getByLabel('Bundle files').setInputFiles(Object.entries(bundle).map(([name, bytes]) =>
+    ({ name, mimeType: 'application/json', buffer: Buffer.from(bytes) })));
+}
+
+async function importBundle(page, bundle) {
+  await setFixtureTime(page);
+  await page.goto('./');
+  await button(page, 'Settings').click();
+  await chooseBundle(page, bundle);
+  await confirmBundleImport(page);
+}
+
+async function openEntries(page) {
+  await button(page, 'Session').click();
+  await button(page, 'Entries').click();
+}
+
+async function expectHistory(page, lines, title = 'Ordered') {
+  await button(page, 'Plan').click();
+  await button(page, 'Historical data').click();
+  const card = page.locator('.b-book').filter({ hasText: title });
+  await card.getByRole('button', { name: /Show .* sessions/ }).click();
+  await expect(card.locator('.b-session-line .r')).toHaveText(lines);
+}
+
+async function changeEntry(page, action, position) {
+  await action.click();
+  if (position) await page.locator('#session-entry-position').fill(position);
+  await page.locator('#session-entry-save').click();
+  await expect(page.locator('#session-entry-dialog')).toBeHidden();
+}
+
+for (const variant of ['combined', 'duplicate', 'deleted', 'clean', 'padded']) {
+  test(`Entries agrees with Historical data for ${variant} legacy sessions after import and reload`, async ({ page }) => {
+    await importBundle(page, legacyBundle(variant));
+    for (const reload of [false, true]) {
+      if (reload) await page.reload();
+      await expectHistory(page, ['p. 10 · +10 pages', 'p. 30 · +20 pages']);
+      await openEntries(page);
+      await expect(page.locator('#entries-content > p')).toHaveText('Current page 30 | 30% | total recorded 30 | last read 2026-11-01');
+      const list = page.locator('#history-list');
+      await expect(list.locator('summary')).toHaveText(['2026-11-01 | pages read: 30 (2 sessions)']);
+      await list.locator('summary').click();
+      await expect(list.locator('details > div')).toContainText(['Started at page 11 | contribution 20', 'Started at page 1 | contribution 10']);
+      for (const action of ['Edit', 'Delete']) await expect(button(list, `${action} session Ordered 2026-11-01`)).toHaveCount(2);
+    }
+    if (variant === 'clean' || variant === 'padded') {
+      await changeEntry(page, button(page, 'Edit session Ordered 2026-11-01').first(), '25');
+      await expect(page.locator('#history-list summary')).toContainText('25 (2 sessions)');
+      await changeEntry(page, button(page, 'Delete session Ordered 2026-11-01').first());
+      await expect(page.locator('#history-list summary')).toHaveText('2026-11-01 | pages read: 10');
+    }
+  });
+}
+
+async function roundTrip(page) {
+  await page.locator('#close-entries').click();
+  await button(page, 'Settings').click();
+  const download = page.waitForEvent('download');
+  await button(page, 'Export bundle ZIP').click();
+  const backup = readBackup(await (await download).path());
+  await chooseBundle(page, backup);
+  await confirmBundleImport(page);
+  await page.reload();
+  return {
+    revision: JSON.parse(Buffer.from(backup['manifest.json'])).revision,
+    book: JSON.parse(Buffer.from(backup['books.json'])).sections[0].books[0],
+    sessions: JSON.parse(Buffer.from(backup['sessions.json'])).sessions.ordered,
+  };
+}
+
+test('one Entries edit corrects both legacy copies in a single revision', async ({ page }) => {
+  const bundle = legacyBundle('duplicate');
+  const [later, earlier, copy] = JSON.parse(bundle['sessions.json']).sessions.ordered;
+  await importBundle(page, bundle);
+  await openEntries(page);
+  await page.locator('#history-list summary').click();
+  await button(page, 'Edit session Ordered 2026-11-01').first().click();
+  await expect(page.locator('#session-entry-position')).toHaveValue('30');
+  await page.locator('#session-entry-position').fill('25');
+  await page.locator('#session-entry-save').click();
+  await expect(page.locator('#session-entry-dialog')).toBeHidden();
+  await expect(page.locator('#history-list summary')).toHaveText('2026-11-01 | pages read: 25 (2 sessions)');
+  const saved = await roundTrip(page);
+  expect(saved.revision).toBe(4);
+  expect(saved.book).toMatchObject({ current_page: 25, pages_read: 25 });
+  expect(saved.sessions).toEqual([earlier, ...[later, copy].map(row => ({ ...row, current_page: 25, pages_read: 15 }))]);
+  await expectHistory(page, ['p. 10 · +10 pages', 'p. 25 · +15 pages']);
+  await openEntries(page);
+  await expect(page.locator('#entries-content > p')).toContainText('Current page 25 | 25% | total recorded 25');
+});
+
+test('one Entries deletion tombstones both legacy copies in a single revision', async ({ page }) => {
+  const bundle = legacyBundle('duplicate');
+  const [later, earlier, copy] = JSON.parse(bundle['sessions.json']).sessions.ordered;
+  await importBundle(page, bundle);
+  await openEntries(page);
+  await page.locator('#history-list summary').click();
+  await changeEntry(page, button(page, 'Delete session Ordered 2026-11-01').first());
+  await expect(page.locator('#history-list summary')).toHaveText('2026-11-01 | pages read: 10');
+  const saved = await roundTrip(page);
+  expect(saved.revision).toBe(4);
+  expect(saved.book).toMatchObject({ current_page: 10, pages_read: 10 });
+  expect(saved.sessions).toEqual([earlier, { ...later, deleted: true }, { ...copy, deleted: true }]);
+  await expectHistory(page, ['p. 10 · +10 pages']);
+  await openEntries(page);
+  await expect(page.locator('#entries-content > p')).toContainText('Current page 10 | 10% | total recorded 10');
+  await expect(page.locator('#history-list button')).toHaveCount(2);
+});
+
+test('adding and correcting neighboring sessions keeps one contribution for a legacy pair', async ({ page }) => {
+  await importBundle(page, legacyBundle('duplicate'));
+  await button(page, 'Session').click();
+  await page.locator('#session-position').fill('40');
+  await button(page, 'Add session').click();
+  await expect(page.locator('#session-position')).toHaveValue('');
+  await button(page, 'Entries').click();
+  await page.locator('#history-list summary').last().click();
+  await changeEntry(page, button(page, 'Edit session Ordered 2026-11-01').last(), '5');
+  await expect(page.locator('#entries-content > p')).toContainText('total recorded 40 | last read 2026-11-25');
+  await expect(page.locator('#history-list summary')).toHaveText([
+    '2026-11-25 | pages read: 10', '2026-11-01 | pages read: 30 (2 sessions)',
+  ]);
+  const saved = await roundTrip(page);
+  expect(saved.sessions.map(row => row.pages_read)).toEqual([5, 25, 25, 10]);
+  await expectHistory(page, ['p. 5 · +5 pages', 'p. 30 · +25 pages', 'p. 40 · +10 pages']);
+});
+
+test('conflicting legacy copies still fail import without replacing the plan', async ({ page }) => {
+  await importBundle(page, legacyBundle('clean'));
+  await chooseBundle(page, legacyBundle('conflict'));
+  await button(page, 'Import bundle').click();
+  await expect(page.getByTestId('bundle-status')).toContainText('conflicting reading session UUID');
+  await page.reload();
+  await expectHistory(page, ['p. 10 · +10 pages', 'p. 30 · +20 pages']);
+});
+
+test('a tombstone on a new copy invalidates an already open edit', async ({ page, context }) => {
+  await importBundle(page, legacyBundle('clean'));
+  await openEntries(page);
+  await page.locator('#history-list summary').click();
+  await button(page, 'Edit session Ordered 2026-11-01').last().click();
+  await page.locator('#session-entry-position').fill('5');
+  const other = await context.newPage();
+  await importBundle(other, legacyBundle('stale'));
+  await page.locator('#session-entry-save').click();
+  await expect(page.locator('#session-entry-status')).toContainText('This session changed');
+  await page.reload();
+  await expectHistory(page, ['p. 30 · +30 pages']);
+});
+
+test('audiobook copies share time, edits and deletion without affecting another book', async ({ page }) => {
+  const bundle = fixtureBundle('history-transfer');
+  const file = JSON.parse(bundle['sessions.json']);
+  const [audio] = file.sessions.audio;
+  const [paper] = file.sessions.paper;
+  audio.id = ` ${paper.id}`;
+  const removed = { ...audio, id: 'deleted', date: '2026-11-02', current_time_seconds: 3600,
+    remaining_time_seconds: 0, time_listened_seconds: 600 };
+  file.sessions.audio = [audio, { ...audio, id: `${paper.id} ` }, removed, { ...removed, id: 'deleted ', deleted: true }];
+  await importBundle(page, withSessions(bundle, file));
+  const sheet = page.locator('#entries-dialog');
+  const openAudio = async () => {
+    await openEntries(page);
+    await sheet.getByRole('combobox', { name: 'Book' }).click();
+    await sheet.getByRole('option', { name: 'Audiobooks - 1. Audio history' }).click();
+  };
+  await openAudio();
+  await expect(page.locator('#entries-content > p')).toContainText('total recorded 0:50:00 | last read 2026-11-01');
+  await changeEntry(page, button(sheet, 'Edit session Audio history 2026-11-01'), '0:15:00');
+  await expect(page.locator('#history-list')).toContainText('Started at 0:00:00 | contribution 0:45:00');
+  await page.reload();
+  await expectHistory(page, ['0:45:00 · +45m'], 'Audio history');
+  await openAudio();
+  await changeEntry(page, button(sheet, 'Delete session Audio history 2026-11-01'));
+  await expect(page.locator('#entries-content > p').first()).toContainText('total recorded 0:00:00 | last read -');
+  await expect(page.locator('#history-list')).toBeEmpty();
+  await page.reload();
+  await expectHistory(page, ['p. 10 · +10 pages', 'p. 30 · +20 pages'], 'Paper history');
+});
 
 test('session choices and entries sheet group, edit and delete cross-format history', async ({ page }) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'reading-session-ui-'));
