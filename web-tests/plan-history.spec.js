@@ -3,7 +3,7 @@ const { randomUUID } = require('node:crypto');
 const { fixtureSnapshot, sha256 } = require('./fixture-bundle');
 const { chooseDate } = require('./calendar-helper');
 const { openBook, saveDetail } = require('./books-helper');
-const { confirmBundleImport } = require('./bundle-helper');
+const { confirmBundleImport, logPage } = require('./bundle-helper');
 const { extractBackup } = require('./backup-helper');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
@@ -188,6 +188,36 @@ test('activating a queued quarter keeps the same book and projects from its surv
   expect(files('books.json').sections[0].books[0]).toMatchObject({ id: book.id, current_page: 30, carry_position: 30 });
   await button(page, 'Historical data').click();
   await expect(page.locator('#saved-plan-detail')).toContainText('Archived paperback');
+});
+
+test('a queued quarter carries new progress after erasure through the next sync repair', async ({ page, context }) => {
+  await page.clock.setFixedTime(new Date('2026-11-25T12:00:00'));
+  const existing = changeFile(fixtureSnapshot('reversed-history'), 'sessions.json', file => {
+    file.erased_books = { ordered: '2026-11-25' };
+  });
+  const cloud = await setup({ page, context, existing });
+  const published = name => JSON.parse(Buffer.from(cloud.published.snapshot[name], 'base64'));
+  await button(page, 'Session').click();
+  await logPage(page, '12');
+  await button(page, 'Plan').click();
+  await button(page, 'Plan next quarter').click();
+  await button(page, 'Save plan').click();
+  await expect.poll(() => published('books.json').planned_quarter?.start_date).toBe('2027-01-01');
+  await page.clock.setFixedTime(new Date('2027-01-01T12:00:00'));
+  await page.reload();
+  await button(page, 'Plan').click();
+  await expect(page.locator('#sync-status')).toHaveText('Synced');
+  await button(page, 'Activate queued quarter').click();
+  await expect.poll(() => published('plan.json').start_date).toBe('2027-01-01');
+  await button(page, 'Session').click();
+  await page.locator('#session-position').fill('15');
+  await button(page, 'Add session').click();
+  await expect.poll(() => published('sessions.json').sessions.ordered[0]?.current_page).toBe(15);
+  expect(published('sessions.json').sessions.ordered[0].pages_read).toBe(3);
+  expect(published('books.json').sections[0].books[0]).toMatchObject({ current_page: 15, carry_position: 12 });
+  await button(page, 'Plan').click();
+  await button(page, 'Historical data').click();
+  await expect(page.locator('#saved-plan-detail .b-session-line')).toHaveCount(1);
 });
 
 test('removing a book before its latest session syncs preserves that session for upload', async ({ page, context }) => {
@@ -505,7 +535,7 @@ for (const scenario of ['pending offline start', 'interrupted choice on another 
     }
     cloud.replacePublished('Published successor');
     const published = cloud.published;
-    await page.evaluate(() => window.rememberErasedReadingBooks({ paper: '2026-11-25' }));
+    await page.evaluate(() => window.rememberReadingErasures({ erased_books: { paper: '2026-11-25' } }));
     await button(page, 'Session').click();
     await button(page, 'Settings').click();
     await context.setOffline(false);

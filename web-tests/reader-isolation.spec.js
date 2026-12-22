@@ -1,7 +1,7 @@
 const { test, expect } = require('@playwright/test');
 const { randomUUID } = require('node:crypto');
-const { fixtureBundle, sha256 } = require('./fixture-bundle');
-const { confirmBundleImport } = require('./bundle-helper');
+const { fixtureBundle, fixtureSnapshot, setFixtureTime, sha256 } = require('./fixture-bundle');
+const { confirmBundleImport, logPage } = require('./bundle-helper');
 const { readBackup } = require('./backup-helper');
 const { openBook, saveDetail } = require('./books-helper');
 const { readFileSync } = require('node:fs');
@@ -159,6 +159,55 @@ test('ambiguous legacy data is kept local-only, never assigned to either authent
   await login(page, 'a');
   await expect(page.locator('#source-status')).toContainText('JSON not loaded');
   expect(cloud.writes).toEqual([]);
+});
+
+test('only the adopting reader remembers a published erasure and forecasts subsequent reading', async ({ page, context }) => {
+  const cloud = await mock(context);
+  const snapshot = changeFile(fixtureSnapshot('reversed-history'), 'sessions.json', file => {
+    // Even later-dated rows in a legacy marked copy lack proof of new reading.
+    file.erased_books = { ordered: '2026-10-31', absent: '2026-11-25' };
+  });
+  cloud.rows.set('a', { revision: randomUUID(), snapshot });
+  await setFixtureTime(page);
+  await page.goto('./?test-plan-history=1');
+  await login(page, 'a');
+  await button(page, 'Sign out on this device').click();
+  await importPlan(page, 'reversed-history');
+  await importPlan(page, 'history-transfer', undefined, randomUUID());
+  await login(page, 'a');
+  const markers = () => page.evaluate(() => window.erasedReadingBooks());
+  await expect(button(page, 'Adopt published plan')).toBeVisible();
+  expect(await markers()).toEqual({});
+  page.once('dialog', dialog => dialog.accept());
+  await button(page, 'Adopt published plan').click();
+  await expect(page.locator('#sync-status')).toHaveText('Synced');
+  await page.reload();
+  expect(await markers()).toEqual({ ordered: '2026-10-31', absent: '2026-11-25' });
+  expect(await page.evaluate(() => readBundleFiles().sessions.sessions.ordered)).toEqual([]);
+  await settings(page);
+  const download = page.waitForEvent('download');
+  await button(page, 'Export archived plan ZIP').click();
+  const archived = readBackup(await (await download).path());
+  expect(JSON.parse(Buffer.from(archived['sessions.json'])).sessions.ordered).toEqual([]);
+  await button(page, 'Session').click();
+  await logPage(page, '12');
+  const forecast = () => page.evaluate(() => window.forecastReadingSessions(readBundleData()));
+  const fresh = await forecast();
+  expect(fresh).toMatchObject([{ book_id: 'ordered', current_page: 12, pages_read: 12 }]);
+  await button(page, 'Books').click();
+  await openBook(page, 'Ordered');
+  await page.locator('#delete-book').click();
+  await button(page, 'Remove from this plan').click();
+  await expect(page.locator('#book-detail')).toBeHidden();
+  await settings(page);
+  await expect(page.locator('#sync-status')).toHaveText('Synced');
+  await page.reload();
+  expect(await forecast()).toEqual(fresh);
+  await login(page, 'b');
+  expect(await markers()).toEqual({});
+  await button(page, 'Sign out on this device').click();
+  await importPlan(page, 'reversed-history');
+  expect(await page.evaluate(() => readBundleFiles().books.sections[0].books[0].current_page)).toBe(30);
 });
 
 test('two authenticated libraries keep offline edits and backups across switches and offline reload', async ({ page, context }) => {
@@ -717,12 +766,17 @@ test('both readers keep recovered edits separately and cannot activate a recover
   }
 });
 
-async function legacyPending(page, cloud, queue = false) {
+async function legacyPending(page, cloud, queue = false, marker = null) {
   const base = { revision: randomUUID(), snapshot: { lineage: '33333333-3333-4333-8333-333333333333',
     ...Object.fromEntries(Object.entries(fixtureBundle('history-transfer')).map(([name, bytes]) => [name, bytes.toString('base64')])) } };
   let pending = changeFile(base.snapshot, 'books.json', books => { books.sections[0].books[0].title = 'Original captured pending edits'; });
   pending = changeFile(pending, 'sessions.json', sessions => {
     sessions.erased_books = { retired: '2026-11-25' };
+    if (marker) {
+      sessions.erasure_versions = { retired: marker.version };
+      sessions.erasure_tokens = { retired: marker.token };
+      sessions.erasure_ancestors = { retired: marker.ancestors };
+    }
     sessions.retained = { tombstone: { id: 'tombstone', book_id: 'retired', format: 'Physical books',
       plan_id: base.snapshot.lineage, date: '2026-11-25', start_position: 0, position: 0, deleted: true } };
   });
@@ -736,7 +790,7 @@ async function legacyPending(page, cloud, queue = false) {
     'reading-plan-sync-v1': JSON.stringify({ scope, base, ...(!queue && {
       attempt: { expected: base.revision, captured: pending, candidate: pending, review: false },
     }) }, null, 2),
-    'reading-plan-erased-books-v1': queue ? '{}' : '{ "retired": "2026-11-25" }',
+    'reading-plan-erased-books-v1': queue && !marker ? '{}' : JSON.stringify({ retired: marker || '2026-11-25' }),
     'reading-plan-backup-archives-v1': 'ambiguous archives remain quarantined',
   };
   if (queue) records['reading-plan-offline-starts-v1'] = JSON.stringify({
@@ -783,6 +837,31 @@ for (const queue of [false, true]) {
     expect(await page.evaluate(records => Object.fromEntries(Object.keys(records).map(key => [key, localStorage.getItem(key)])), records)).toEqual(records);
   });
 }
+
+for (const queue of [false, true]) test(`legacy recovery requires an exact match for a captured versioned deletion in ${queue ? 'an interrupted queue' : 'a pending write'}`, async ({ page, context }) => {
+  const cloud = await mock(context);
+  await page.goto('./?test-plan-history=1');
+  const marker = { day: '2026-11-25', version: 2, token: randomUUID(), ancestors: [randomUUID()] };
+  await legacyPending(page, cloud, queue, marker);
+  const key = 'reading-plan-erased-books-v1';
+  const save = retired => page.evaluate(({ key, retired }) => localStorage.setItem(key, JSON.stringify({ retired })), { key, retired });
+  await login(page, 'a');
+  for (const mismatch of [{ ...marker, token: randomUUID() }, { ...marker, ancestors: [] }, marker.day]) {
+    await save(mismatch);
+    const recoverButton = button(page, 'Recover verified legacy pending work');
+    await recoverButton.click();
+    await expect(recoverButton).toBeEnabled();
+    await expect(page.locator('#legacy-recovery-status')).toContainText('quarantined');
+    expect(await page.evaluate(() => readerStorage.recoveryReceipt())).toBeNull();
+    expect(await firstTitle(page)).toBeUndefined();
+  }
+  await save(marker);
+  await recover(page);
+  await expect(button(page, 'Resume automatic sync')).toBeVisible();
+  expect(await firstTitle(page)).toBe('Original captured pending edits');
+  expect(await page.evaluate(key => JSON.parse(readerStorage.getItem(key)), key)).toEqual({ retired: marker });
+  expect(cloud.writes).toEqual([]);
+});
 
 test('legacy recovery denies second/unapproved readers and forged or unbound provenance without writes', async ({ page, context }) => {
   const cloud = await mock(context);

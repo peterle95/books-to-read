@@ -68,9 +68,17 @@ window.ReadingLegacyRecovery = (() => {
       }
       // Only deletion markers already in the captured operation are eligible.
       // An unrelated global marker cannot suppress this reader's sessions.
-      const markers = JSON.parse(source[erased] || '{}'), captured = JSON.parse(decodeFile(recovered, 'sessions.json')).erased_books || {};
+      const markers = JSON.parse(source[erased] || '{}'), captured = JSON.parse(decodeFile(recovered, 'sessions.json'));
       if (!markers || typeof markers !== 'object' || Array.isArray(markers)
-          || Object.entries(markers).some(([id, day]) => captured[id] !== day)) fail();
+          || Object.entries(markers).some(([id, value]) => {
+            const marker = window.readingErasureMarker(captured, id);
+            if (!marker) return true;
+            if (!marker.version) return marker.day !== value;
+            return !value || typeof value !== 'object' || Array.isArray(value)
+              || Object.keys(value).some(key => !Object.hasOwn(marker, key))
+              || value.day !== marker.day || value.version !== marker.version || value.token !== marker.token
+              || JSON.stringify(Object.hasOwn(value, 'ancestors') ? value.ancestors : []) !== JSON.stringify(marker.ancestors);
+          })) fail();
       if (source[erased] !== null) values[erased] = source[erased];
       values[journal] = JSON.stringify({ ...state, paused: true });
     } catch (error) {

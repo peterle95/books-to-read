@@ -189,6 +189,7 @@ const saveBook = (current, { label, bookId, beforeId, title: rawTitle, from: raw
   // Android replacement drops history on either endpoint change, but keeps
   // an in-range position and target_completed_date independently of history.
   if (rangeChanged) {
+    if (currentPosition != null) window.preserveReadingProgress(current.sessions, book);
     delete book.carry_position;
     current.sessions.sessions[book.id] = [];
   }
@@ -618,7 +619,7 @@ document.querySelector('#complete-book').addEventListener('click', async () => {
     if (!window.ReadingSchedule.units(book, audio).remaining) throw new Error('Book is already complete.');
     const end = Number(audio ? book.end_time_seconds : book.end_page);
     current.sessions.sessions[book.id] ||= [];
-    current.sessions.sessions[book.id].push({ id: crypto.randomUUID(), date: window.ReadingSchedule.today(), ...(audio
+    current.sessions.sessions[book.id].push({ id: window.newReadingSessionId(current.sessions, book.id), date: window.ReadingSchedule.today(), ...(audio
       ? { current_time_seconds: end, remaining_time_seconds: 0 } : { current_page: end }) });
     window.recalculateReadingHistory(book, current.sessions.sessions[book.id], section.label);
   }, detailStatus)) document.querySelector('#save-book').focus();
@@ -657,7 +658,7 @@ const removeBookWith = async (prepare) => {
   }, detailStatus)) {
     try {
       if (markers) {
-        window.rememberErasedReadingBooks(markers);
+        window.rememberReadingErasures(markers);
         await window.eraseArchivedReadingBooks();
       }
     } catch (error) {
@@ -814,7 +815,7 @@ const saveReadingSession = (current, bookId, dateValue, positionValue, sessionId
     : { date, current_page: position };
   if (existing) {
     for (const session of existing.copies) Object.assign(session, update);
-  } else sessions.push({ id: crypto.randomUUID(), ...update });
+  } else sessions.push({ id: window.newReadingSessionId(current.sessions, book.id), ...update });
   window.recalculateReadingHistory(book, sessions, section.label);
   if (reachesTarget) book.target_completed_date = today;
   if (existing) window.clearReadingTargetCompletion(current.plan, current.books, section.label, book, today, current.sessions.sessions);

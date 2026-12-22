@@ -574,7 +574,7 @@ test('adopting a published plan honors the reader’s deletion after reload with
   const cloud = service({ revision: randomUUID(), snapshot });
   await cloud.attach(context);
   await open(page);
-  await page.evaluate(() => window.rememberErasedReadingBooks({ paper: '2026-11-25' }));
+  await page.evaluate(() => window.rememberReadingErasures({ erased_books: { paper: '2026-11-25' } }));
   await signIn(page);
   await accept(page, 'Adopt published plan');
   await expect(page.locator('#sync-status')).toHaveText('Synced');
@@ -607,7 +607,7 @@ test('erasing retained reading sessions for a removed book preserves the origina
   replacePublishedFile(cloud, 'sessions.json', history);
   await cloud.attach(context);
   await open(page);
-  await page.evaluate(() => window.rememberErasedReadingBooks({ removed: '2026-11-25' }));
+  await page.evaluate(() => window.rememberReadingErasures({ erased_books: { removed: '2026-11-25' } }));
   await signIn(page);
   await accept(page, 'Adopt published plan');
   await expect(page.locator('#sync-status')).toHaveText('Synced');
@@ -618,4 +618,71 @@ test('erasing retained reading sessions for a removed book preserves the origina
   expect(repaired.retained.earlier).toMatchObject({ deleted: true, position: 0, start_position: 0 });
   expect(readFileSync(path.join(folder, 'books.json')).toString('base64')).toBe(snapshot['books.json']);
   expect(cloud.row.snapshot['books.json']).toBe(snapshot['books.json']);
+});
+
+test('a failed sync erasure write leaves the old plan and retries with both deletion records', async ({ page, context }) => {
+  const cloud = service({ revision: randomUUID(), snapshot: fixtureSnapshot('history-transfer') });
+  const previous = service({ revision: randomUUID(), snapshot: fixtureSnapshot('history-transfer') });
+  for (const [source, id] of [[previous, 'only-local'], [cloud, 'only-published']]) {
+    const history = JSON.parse(Buffer.from(source.row.snapshot['sessions.json'], 'base64'));
+    history.erased_books = { [id]: '2026-11-25' };
+    replacePublishedFile(source, 'sessions.json', history);
+  }
+  await cloud.attach(context);
+  await open(page);
+  const prior = JSON.stringify(previous.row.snapshot);
+  const records = () => page.evaluate(() => ({
+    bundle: readerStorage.getItem('reading-plan-bundle-v1'),
+    markers: readerStorage.getItem('reading-plan-erased-books-v1'),
+  }));
+  await page.evaluate(prior => {
+    readerStorage.setItem('reading-plan-bundle-v1', prior);
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key.endsWith(':reading-plan-erased-books-v1') && window.failErasureWrite) {
+        throw new DOMException('Simulated erasure write failure', 'QuotaExceededError');
+      }
+      return write.call(this, key, value);
+    };
+    window.failErasureWrite = true;
+  }, prior);
+  await signIn(page);
+  await accept(page, 'Adopt published plan');
+  await expect(page.locator('#sync-status')).toContainText('Simulated erasure write failure');
+  const failed = await records();
+  expect(failed.bundle === prior).toBe(true);
+  expect(failed.markers).toBeNull();
+  await page.evaluate(() => { window.failErasureWrite = false; });
+  await button(page, 'Retry now').click();
+  await expect(page.locator('#sync-status')).toHaveText('Synced');
+  expect(JSON.parse((await records()).markers)).toEqual({
+    'only-local': '2026-11-25', 'only-published': '2026-11-25',
+  });
+});
+
+for (const corrupt of [false, true]) test(`sync journal ${corrupt ? 'rejects unverified' : 'retains verified outgoing'} deletion records after reload`, async ({ page, context }) => {
+  const snapshot = fixtureSnapshot('history-transfer');
+  const cloud = service({ revision: randomUUID(), snapshot });
+  const previous = service({ revision: randomUUID(), snapshot: structuredClone(snapshot) });
+  const history = JSON.parse(Buffer.from(snapshot['sessions.json'], 'base64'));
+  history.erased_books = { retired: '2026-11-25' };
+  if (corrupt) previous.row.snapshot['sessions.json'] = Buffer.from(JSON.stringify(history)).toString('base64');
+  else replacePublishedFile(previous, 'sessions.json', history);
+  await cloud.attach(context);
+  await open(page);
+  await signIn(page);
+  await expect(button(page, 'Adopt published plan')).toBeVisible();
+  await page.evaluate(({ before, row }) => {
+    const to = JSON.stringify(row.snapshot);
+    readerStorage.setItem('reading-plan-bundle-v1', to);
+    const service = window.ReadingSyncService;
+    readerStorage.setItem('reading-plan-sync-v1', JSON.stringify({
+      scope: service.scope(service.load()), base: row, apply: { from: JSON.stringify(before), to },
+    }));
+  }, { before: previous.row.snapshot, row: cloud.row });
+  await page.reload();
+  await button(page, 'Settings').click();
+  await expect(page.locator('#sync-status')).toContainText(corrupt ? 'Checksum mismatch for sessions.json' : 'Synced');
+  const saved = await page.evaluate(() => JSON.parse(readerStorage.getItem('reading-plan-erased-books-v1')));
+  expect(saved).toEqual(corrupt ? null : { retired: '2026-11-25' });
 });

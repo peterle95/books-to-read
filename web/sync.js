@@ -50,13 +50,8 @@
   }
   async function validate(s, cloud = true, repair = false) {
     if (cloud && !uuid(s?.lineage)) throw Error('Snapshot is missing its plan identity.');
-    if (!s || Object.keys(s).some(name => name !== 'lineage' && !bundleNames.includes(name))) throw Error('Unexpected snapshot contents.');
-    const bytes = Object.fromEntries(bundleNames.map(name => {
-      if (typeof s?.[name] !== 'string') throw Error(`Missing ${name}.`);
-      return [name, Uint8Array.from(atob(s[name]), c => c.charCodeAt(0))];
-    }));
-    const data = await validateBundleBytes(bytes);
-    return repair ? repairBundleHistory(data, s) : data;
+    const data = await validateSnapshotBytes(s);
+    return repair ? repairBundleHistory(data, s, await verifiedSessions(raw())) : data;
   }
   function summary(data) {
     if (!data) return 'No plan';
@@ -132,33 +127,22 @@
     && ['Physical books', 'Digital books', 'Audiobooks'].includes(row.format)
     && Number.isSafeInteger(row.position) && Number.isSafeInteger(row.start_position)
     && Number.isFinite(window.ReadingSchedule.parseDate(row.date)));
-  function localSessionsFile() {
-    try {
-      const encoded = raw();
-      return encoded ? JSON.parse(decodeFile(JSON.parse(encoded), 'sessions.json')) : null;
-    } catch { return null; }
+  async function verifiedSessions(encoded) {
+    return encoded === null ? null : (await validateSnapshotBytes(JSON.parse(encoded)))['sessions.json'];
   }
   // Hide erased data even on a device that never saw the deletion: the
   // current plan's marker and the server's tombstones both apply.
   function hideErasedPastData(data, currentSessions, local, retained) {
     const sessionsFile = data['sessions.json'], booksFile = data['books.json'];
-    const erased = window.erasedReadingBooks(sessionsFile, currentSessions, local);
+    window.eraseReadingBooks(booksFile, sessionsFile, window.readingErasures(sessionsFile, currentSessions, local), data['plan.json']);
     const tombstones = new Set(retained.filter(row => row.deleted).map(row => row.id.trim()));
     for (const section of booksFile.sections) {
-      const audio = String(section.label ?? '').trim() === 'Audiobooks';
       for (const book of section.books || []) {
         const id = String(book.id ?? '').trim();
-        if (Object.hasOwn(erased, id)) {
-          if (audio) { book.current_time_seconds = null; book.time_listened_seconds = 0; book.remaining_time_seconds = null; }
-          else { book.current_page = null; book.pages_read = 0; }
-          delete book.carry_position;
-          if (book.target_completed_date) book.target_completed_date = null;
-        }
         for (const key of Object.keys(sessionsFile.sessions || {})) {
           if (String(key).trim() !== id) continue;
           const list = sessionsFile.sessions[key];
           if (!Array.isArray(list)) continue;
-          if (Object.hasOwn(erased, id)) { sessionsFile.sessions[key] = []; continue; }
           const deletedIds = new Set(list.filter(session => session?.deleted === true).map(session => String(session.id ?? '').trim()));
           sessionsFile.sessions[key] = list.filter(session => session && session.deleted !== true
             && !deletedIds.has(String(session.id ?? '').trim())
@@ -218,7 +202,7 @@
       if (!validRetained(retained)) throw Error('Deletion information is unavailable.');
       const currentSessions = published?.snapshot ? (await validate(published.snapshot))['sessions.json'] : null;
       if (!active()) return;
-      const local = localSessionsFile();
+      const source = raw(), local = await verifiedSessions(source);
       const loaded = await Promise.all(plans.map(async plan => {
         if (plan.recovery) {
           const offer = await service.rpc('read_offline_reading_plan', { offer_id: plan.id }, scope);
@@ -236,6 +220,7 @@
         return makePastSource(plan, data, snapshot, null);
       }));
       if (!active()) return;
+      if (raw() !== source) throw Error('The saved plan changed. Reopen Past reading plans.');
       pastSources = loaded;
       serverRetainedRows = retained;
       let revision = null;
@@ -293,32 +278,50 @@
       showPlanActions();
     }
   }
-  // Journal a local installation together with its new comparison base. A
-  // crash between the two localStorage writes must never imply an upload.
-  function installBundle({ from, to }, message) {
+  // Journal a local installation together with its new comparison base.
+  let scrubArchivesPending = false;
+  async function installBundle({ from, to }, message, inWriter, before) {
     const source = raw();
-    if (source === from) readerStorage.setItem(bundleKey, to);
-    else if (source !== to) throw Error(message);
+    if (source !== from && source !== to) throw Error(message);
+    const epoch = generation, syncJournal = readerStorage.getItem(key), offlineJournal = offlineRaw();
+    const [previous, installed] = await Promise.all([verifiedSessions(from), verifiedSessions(to)]);
+    if (raw() !== source || epoch !== generation || (bundleWritePending && !inWriter)
+        || readerStorage.getItem(key) !== syncJournal || offlineRaw() !== offlineJournal) throw Error(message);
+    before?.();
+    // On replay use the journal's exact previous plan, even when the new
+    // bundle is already visible. It may be the only source of a deletion.
+    const replace = source === from && from !== to;
+    if (replace) readerStorage.setItem(bundleKey, to);
+    try {
+      window.rememberReadingErasures(previous, installed);
+    } catch (error) {
+      if (replace && raw() === to) {
+        if (from === null) readerStorage.removeItem(bundleKey);
+        else readerStorage.setItem(bundleKey, from);
+      }
+      throw error;
+    }
+    if (previous?.erased_books || installed?.erased_books) scrubArchivesPending = true;
   }
-  function finish(state) {
+  async function finish(state, inWriter = false, before) {
     if (!state.apply) return state;
-    installBundle(state.apply, 'Interrupted installation: back up this plan and choose a copy again.');
+    await installBundle(state.apply, 'Interrupted installation: back up this plan and choose a copy again.', inWriter, before);
     const next = { ...state }; delete next.apply;
     store(next);
     scheduleState = null;
     showExports(); renderSchedule(); renderQuarter();
     return next;
   }
-  function stage(from, candidate, next, { rollover = false, inWriter = false } = {}) {
+  async function stage(from, candidate, next, { rollover = false, inWriter = false } = {}) {
     if (raw() !== from || (bundleWritePending && !inWriter)) throw Error('Local plan changed. Checking again.');
     if (same(JSON.parse(from), candidate)) { store(next); return; }
     const state = { ...next, apply: { from, to: JSON.stringify(candidate), ...(rollover && { verifyCurrent: true }) } };
-    store(state); finish(state);
+    await finish(state, inWriter, () => store(state));
   }
-  function finishOffline(batch) {
+  async function finishOffline(batch, inWriter = false) {
     if (!batch?.install) return batch;
     const { base } = batch.install;
-    installBundle(batch.install, "Interrupted plan switch. Reopen this device's saved plan before syncing.");
+    await installBundle(batch.install, "Interrupted plan switch. Reopen this device's saved plan before syncing.", inWriter);
     const next = { ...batch }; delete next.install;
     if (base) {
       store({ scope: batch.scope, base });
@@ -328,6 +331,7 @@
     showExports(); renderSchedule(); renderQuarter();
     return base ? null : next;
   }
+  let offlineStartup;
   if (loopback) {
     window.checkOfflinePlanWrite = replacement => {
       const batch = JSON.parse(offlineRaw());
@@ -339,7 +343,9 @@
     if (historyEnabled) {
       try {
         const batch = JSON.parse(offlineRaw()), c = service.load();
-        if (batch && c && batch.scope === service.scope(c) && !batch.install?.base) finishOffline(batch);
+        if (batch?.install && c && batch.scope === service.scope(c) && !batch.install.base) {
+          offlineStartup = finishOffline(batch).catch(error => text(error.message));
+        }
       }
       catch (error) { text(error.message); }
     }
@@ -350,7 +356,7 @@
     if (!uuid(latest?.revision)) throw Error('Could not confirm the current reading plan.');
     const candidate = await validate(latest.snapshot, true, true);
     current();
-    complete(latest, candidate);
+    await complete(latest, candidate);
     if (!same(candidate, latest.snapshot)) queued = true;
   }
   async function reviewOffer(offer, { source, row, remote, command, current, scope, complete }) {
@@ -403,9 +409,9 @@
       if (receipt !== null && receipt !== snapshot.lineage) throw Error('Could not confirm the saved reading plan.');
       return receipt !== null;
     }
-    const complete = (latest, candidate) => {
+    const complete = async (latest, candidate) => {
       update({ ...batch, install: { from: source, to: JSON.stringify(candidate), base: latest } });
-      finishOffline(batch);
+      await finishOffline(batch);
     };
     async function offerLatest(recovery) {
       let offer;
@@ -426,6 +432,12 @@
     check();
     if (batch.install?.base) {
       if (!row || (source !== batch.install.from && source !== batch.install.to)) throw Error('Could not resume the plan switch.');
+      // The replacement may already be visible after a crash. Retain the
+      // original evidence before staging the verified latest server copy.
+      if (source === batch.install.to) {
+        await installBundle(batch.install, 'Could not resume the plan switch.');
+        check();
+      }
       await installPublished(row, check, complete);
       clear(); text('Synced'); queued = true; return;
     }
@@ -522,7 +534,7 @@
     active();
     if (revision === null) return 'stale';
     if (row?.revision !== revision || !same(row.snapshot, candidate) || !unchanged()) return 'changed';
-    stage(source, candidate, { scope: state.scope, base: row }, { rollover: true, inWriter });
+    await stage(source, candidate, { scope: state.scope, base: row }, { rollover: true, inWriter });
     clearHistory();
     clear(); text('Synced');
   }
@@ -552,7 +564,7 @@
         const next = { scope, expected: batch ? batch.expected : base.revision, lineage: candidate.lineage,
           older: batch ? [...batch.older, previous] : [], install: { from: source, to: JSON.stringify(candidate) } };
         saveOffline(next);
-        finishOffline(next);
+        await finishOffline(next, true);
         clear(); text('New reading plan saved on this device. Waiting to sync.');
         queued = true;
         return;
@@ -645,7 +657,7 @@
     if (batch) {
       if (!historyEnabled || batch.scope !== bound) throw Error('Reopen the plan history test page with the original connection to sync pending plans.');
       if (bundleWritePending) throw Error('Waiting for this device to finish saving.');
-      if (!batch.install?.base) batch = finishOffline(batch);
+      if (batch.install && !batch.install.base) batch = await finishOffline(batch);
     }
     const journal = offlineRaw();
     const active = () => {
@@ -665,7 +677,7 @@
         }
       } catch { trustworthy = false; }
       active();
-      if (trustworthy) state = finish(state);
+      if (trustworthy) state = await finish(state);
       else { state = scoped(bound); store(state); }
     }
     if (readerStorage.getItem(scheduleKey)) throw Error('Export a bundle ZIP to include your locally saved schedule before syncing.');
@@ -703,12 +715,15 @@
         // against the server row or its repair, then stage the fresh copy.
         const changed = !same(row.snapshot, repaired);
         if (same(row.snapshot, candidate) || (changed && sameData(repaired, candidate))) {
-          if (changed) {
-            stage(source, repaired, { scope: bound, base: row }, { rollover: true });
-            queued = true;
-          } else finish(state);
+          if (changed && source !== state.apply.to) {
+            await stage(source, repaired, { scope: bound, base: row }, { rollover: true });
+          } else await finish(state);
+          if (changed) queued = true;
           clear(); text('Synced'); return;
         }
+      }
+      if (candidate && source === state.apply.to) {
+        await installBundle(state.apply, 'Could not resume the verified plan switch.');
       }
       state = scoped(bound); store(state);
     }
@@ -773,7 +788,7 @@
       const confirmed = { revision, snapshot: candidate };
       store({ scope: bound, base: confirmed, rebase: { captured: localSnapshot } });
       if (source === raw() && !bundleWritePending) {
-        stage(source, candidate, { scope: bound, base: confirmed });
+        await stage(source, candidate, { scope: bound, base: confirmed });
         text('Synced');
       } else { text('Saved on this device. More changes pending.'); queued = true; }
     }
@@ -806,7 +821,7 @@
     }
     if (command?.kind === 'adopt' && row) {
       const candidate = await validate(row.snapshot,true,true);
-      current(); stage(source, candidate, { scope: bound, base: row });
+      current(); await stage(source, candidate, { scope: bound, base: row });
       clear(); if (same(candidate,row.snapshot)) text('Synced'); else { text('Saved on this device. History repaired.'); queued = true; } return;
     }
     if (command?.kind === 'publish' && local && !row) {
@@ -814,7 +829,7 @@
         // Start tracking replacements only after explicit first link. The
         // packaged backup still contains exactly the original four files.
         const marked = { ...localSnapshot, lineage: crypto.randomUUID() };
-        stage(source,marked,{ scope: bound, base, recovery: state.recovery });
+        await stage(source,marked,{ scope: bound, base, recovery: state.recovery });
         return cycle({ ...command, token: JSON.stringify([raw(),null]) },epoch);
       }
       return send(localSnapshot, null, true);
@@ -830,6 +845,9 @@
       if (base.revision !== row.revision || state.rebase) store({ scope: bound, base: row });
       clear(); text('Synced'); return;
     }
+    // Check deletion ancestry before merging individual fields; a merge
+    // choice must not discard one of two independent deletion records.
+    window.readingErasures(local['sessions.json'], remote['sessions.json']);
     let candidate, conflicts = [];
     // After an acknowledgement only edits since capture are outstanding.
     // Compare those to the latest published plan, not to an older preview.
@@ -857,7 +875,7 @@
     candidate = await validate(candidate,true,true);
     current();
     if (same(candidate, row.snapshot)) {
-      stage(source, candidate, { scope: bound, base: row }); clear(); text('Synced'); return;
+      await stage(source, candidate, { scope: bound, base: row }); clear(); text('Synced'); return;
     }
     return send(candidate, row.revision, !!command);
   }
@@ -867,7 +885,17 @@
     nextCommand = null;
     busy = true;
     const epoch = generation;
-    try { await cycle(command, epoch); await refreshRetainedSessions(epoch); failures = 0; }
+    try {
+      if (offlineStartup) await offlineStartup;
+      if (epoch !== generation) return;
+      await cycle(command, epoch);
+      if (scrubArchivesPending) {
+        await window.eraseArchivedReadingBooks();
+        scrubArchivesPending = false;
+      }
+      await refreshRetainedSessions(epoch);
+      failures = 0;
+    }
     catch (error) {
       if (epoch === generation) {
         failures++;

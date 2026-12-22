@@ -15,9 +15,9 @@ const readerStorage = (() => {
     if (encoded) return;
     const books = decode(input.snapshot, 'books.json'), sessions = decode(input.snapshot, 'sessions.json');
     const current = input.current ? decode(input.current, 'sessions.json') : null;
-    erased = { ...sessions.erased_books, ...current?.erased_books };
-    // Explicit partner markers, never the own-reader erased-books cache.
-    window.eraseReadingBooks(books, sessions, erased);
+    // This frame's isolated cache contains only the partner's markers.
+    erased = window.readingErasures(sessions, current);
+    window.eraseReadingBooks(books, sessions, erased, decode(input.snapshot, 'plan.json'));
     const tombstones = new Set(input.retained.filter(row => row.deleted).map(row => row.id.trim()));
     for (const section of books.sections) for (const book of section.books || []) {
       const entries = sessions.sessions[book.id] || [];
@@ -92,9 +92,9 @@ const readerStorage = (() => {
   return {
     scope: null, connection: () => null, assertCurrent() {},
     getItem: key => {
+      if (key === 'reading-plan-erased-books-v1') return erased ? JSON.stringify(erased) : null;
       prepare();
-      return key === 'reading-plan-bundle-v1' ? encoded
-        : key === 'reading-plan-erased-books-v1' ? JSON.stringify(erased) : null;
+      return key === 'reading-plan-bundle-v1' ? encoded : null;
     },
     setItem: deny, removeItem: deny,
   };
