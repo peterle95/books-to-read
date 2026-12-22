@@ -64,6 +64,27 @@
   const projectionToggle = document.querySelector('#chart-projection-toggle');
   const planToggle = document.querySelector('#chart-plan-toggle');
   const lineControls = document.querySelector('#chart-lines');
+  const linePicker = document.querySelector('.chart-line-picker');
+  const linePickerToggle = linePicker.querySelector('summary');
+  const compactToolbar = matchMedia('(700px <= width < 960px)');
+  const wideToolbar = matchMedia('(min-width: 1280px)');
+  const headerActions = document.querySelector('.header-actions');
+  const placeLineControls = () => {
+    const focused = document.activeElement;
+    const focusInLines = lineControls.contains(focused);
+    if (compactToolbar.matches) {
+      linePicker.append(lineControls);
+      if (focusInLines) linePickerToggle.focus({ preventScroll: true });
+    } else {
+      (wideToolbar.matches ? headerActions : chartContainer).before(lineControls);
+      linePicker.open = false;
+      const target = focusInLines ? focused : focused === linePickerToggle ? lineControls.querySelector('button') : null;
+      target?.focus({ preventScroll: true });
+    }
+  };
+  placeLineControls();
+  compactToolbar.addEventListener('change', placeLineControls);
+  wideToolbar.addEventListener('change', placeLineControls);
   const lineHint = text('span', '');
   lineHint.className = 'chart-line-hint';
   lineHint.setAttribute('role', 'status');
@@ -94,12 +115,14 @@
   };
   window.closeChartMenu = () => {
     closeBookMenu();
+    linePicker.open = false;
     menu.hidden = true;
     menuToggle.setAttribute('aria-expanded', 'false');
     showMenuView(null, false);
   };
   menuToggle.addEventListener('click', () => {
     closeBookMenu();
+    linePicker.open = false;
     if (!menu.hidden) { window.closeChartMenu(); menuToggle.focus(); return; }
     menu.hidden = false;
     menuToggle.setAttribute('aria-expanded', 'true');
@@ -114,13 +137,23 @@
   });
   menu.querySelectorAll('[data-chart-view]').forEach((row) => row.addEventListener('click', () => showMenuView(row.dataset.chartView)));
   menuBack.addEventListener('click', () => showMenuView(null));
+  linePickerToggle.addEventListener('click', () => {
+    if (!linePicker.open) window.closeChartMenu();
+  });
   document.addEventListener('pointerdown', (event) => {
     if (event.target.closest('#android-select-options')) return;
     if (!menu.hidden && !menu.contains(event.target) && !menuToggle.contains(event.target)) window.closeChartMenu();
     if (!bookMenu.hidden && !bookMenu.contains(event.target) && !bookToggle.contains(event.target)) closeBookMenu();
+    if (linePicker.open && !linePicker.contains(event.target)) linePicker.open = false;
   });
   document.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape' || dialog.open || !document.querySelector('#android-select-options').hidden) return;
+    if (linePicker.open) {
+      event.preventDefault();
+      linePicker.open = false;
+      linePickerToggle.focus({ preventScroll: true });
+      return;
+    }
     if (!bookMenu.hidden) {
       event.preventDefault();
       closeBookMenu(true);
@@ -665,6 +698,7 @@
       bookSummary.textContent = bookSummary.title = selected.book.title;
     } else {
       lineControls.hidden = true;
+      linePicker.open = false;
       lineHint.textContent = '';
       chartContainer.replaceChildren(text('p', bundle ? 'No currently reading books. Tap Reading Now in the chart menu\'s Book section to switch to All.' : 'Import a bundle to see charts.'));
       bookControl.replaceChildren(text('p', 'No books available in this view.'));
