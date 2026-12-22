@@ -179,7 +179,15 @@ test('Date ledger compares start and finish dates and drives a separate What-if 
   for (const width of [1440, 1024, 820, 700]) {
     await page.setViewportSize({ width, height: 900 });
     expect(await panel.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    const lines = page.locator('.chart-line-picker summary');
+    if (width <= 820) {
+      await expect(lines).toBeVisible();
+      await expect(whatIf).toBeHidden();
+      await lines.click();
+    }
     await expect(whatIf).toBeVisible();
+    await expect(whatIf).toHaveAttribute('aria-pressed', 'true');
+    if (width <= 820) await lines.click();
   }
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.screenshot({ path: testInfo.outputPath('date-ledger-desktop.png') });
