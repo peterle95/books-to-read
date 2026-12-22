@@ -610,6 +610,71 @@ test('unscheduled books keep their daybreak windows after reading either book to
   await checkChartToday(page, 44, 50, 10);
 });
 
+test('wide Charts shares the header row with the legend and frees space for the plot', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await importFixture(page);
+  await page.getByRole('button', { name: 'Charts', exact: true }).click();
+  const legend = page.getByRole('group', { name: 'Chart lines' });
+  const actual = legend.getByRole('button', { name: 'Actual', exact: true });
+  const book = page.locator('#chart-book-toggle');
+  const explore = page.locator('#chart-explore');
+  const plot = page.locator('#charts svg');
+  await expect(actual).toBeVisible();
+  const [lines, picker, actions, chart] = await Promise.all([legend, book, explore, plot].map(item => item.boundingBox()));
+  expect(lines.y + lines.height / 2).toBeCloseTo(picker.y + picker.height / 2, 0);
+  expect(lines.x).toBeGreaterThan(picker.x + picker.width);
+  expect(lines.x + lines.width).toBeLessThan(actions.x);
+  expect(chart.y - picker.y - picker.height).toBeLessThanOrEqual(10);
+
+  await actual.click();
+  await page.setViewportSize({ width: 390, height: 800 });
+  await expect(page.locator('#screen-charts #chart-lines')).toBeVisible();
+  await expect(actual).toBeFocused();
+  await expect(actual).toHaveAttribute('aria-pressed', 'false');
+  expect((await legend.boundingBox()).y).toBeGreaterThan((await book.boundingBox()).y);
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(page.locator('.app-header #chart-lines')).toBeVisible();
+  await page.getByRole('button', { name: 'Session', exact: true }).click();
+  await expect(legend).toBeHidden();
+});
+
+test('compact split view puts all six chart lines behind one header control', async ({ page }) => {
+  await page.setViewportSize({ width: 720, height: 780 });
+  await importFixture(page);
+  await page.getByRole('button', { name: 'Charts', exact: true }).click();
+  const toggle = page.locator('.chart-line-picker summary');
+  const legend = page.locator('#chart-lines');
+  const book = page.locator('#chart-book-toggle');
+  const explore = page.locator('#chart-explore');
+  const plot = page.locator('#charts svg');
+  await expect(page.locator('#metrics-panel')).toBeVisible();
+  await expect(toggle).toHaveText('Lines');
+  await expect(legend).toBeHidden();
+  const [lines, picker, actions, chart] = await Promise.all([toggle, book, explore, plot].map(item => item.boundingBox()));
+  expect(lines.y + lines.height / 2).toBeCloseTo(picker.y + picker.height / 2, 0);
+  expect(lines.x).toBeGreaterThan(picker.x + picker.width);
+  expect(lines.x + lines.width).toBeLessThan(actions.x);
+  expect(chart.y - picker.y - picker.height).toBeLessThanOrEqual(10);
+
+  await toggle.focus();
+  await toggle.press('Enter');
+  await expect(legend.getByRole('button')).toHaveText(['Actual', 'Target', 'Read / required', 'Projection', 'What if', 'Original plan']);
+  const actual = legend.getByRole('button', { name: 'Actual', exact: true });
+  await page.keyboard.press('Tab');
+  await expect(actual).toBeFocused();
+  await actual.press('Space');
+  await expect(actual).toHaveAttribute('aria-pressed', 'false');
+  expect((await plot.boundingBox()).y).toBe(chart.y);
+  await page.keyboard.press('Escape');
+  await expect(legend).toBeHidden();
+  await expect(toggle).toBeFocused();
+  await toggle.click();
+  await expect(actual).toHaveAttribute('aria-pressed', 'false');
+  await page.getByRole('heading', { name: 'Metrics', exact: true }).click();
+  await expect(legend).toBeHidden();
+});
+
 test('Metrics tabs show every format without rewriting imported false options', async ({ page }) => {
   const original = await importFixture(page);
   await page.getByRole('button', { name: 'Charts', exact: true }).click();

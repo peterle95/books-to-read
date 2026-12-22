@@ -87,6 +87,7 @@ button:disabled { opacity: .55; cursor: wait; }
    Settings have no header; Charts keeps one for its menu button only. */
 body:not(:has(#screen-session:not([hidden]))) .app-header h1,
 body:not(:has(#screen-session:not([hidden]))) #open-settings { display: none; }
+body:not(:has(#screen-charts:not([hidden]))) .app-header > .chart-lines { display: none; }
 body:has(#screen-plan:not([hidden])) .app-header,
 body:has(#screen-books:not([hidden])) .app-header,
 body:has(#screen-settings:not([hidden])) .app-header { display: none; }
@@ -157,6 +158,22 @@ body:has(#screen-charts:not([hidden])) main { padding-top: 0; }
 .chart-lines svg { flex: none; width: 18px; height: 8px; min-width: 0; }
 .chart-line-hint { flex-basis: 100%; color: #6f4e37; font-size: .75rem; text-align: right; }
 .chart-line-hint:empty { position: absolute; }
+.chart-line-picker { display: none; }
+body:has(#screen-charts:not([hidden])) .chart-line-picker:has(.chart-lines:not([hidden])) {
+  display: block; position: relative; flex-shrink: 0; margin-inline-start: auto;
+}
+.chart-line-picker summary {
+  box-sizing: border-box; min-height: 3rem; padding: .75rem; cursor: pointer; white-space: nowrap;
+  background: #fff8f0; border: 1px solid #d6baa1; border-radius: .875rem;
+}
+.chart-line-picker summary:focus-visible { outline: 3px solid #7c3aed; outline-offset: 2px; }
+.chart-line-picker .chart-lines:not([hidden]) {
+  position: absolute; inset-block-start: calc(100% + 8px); inset-inline-start: 0; z-index: 30;
+  box-sizing: border-box; inline-size: 11rem; max-block-size: 65dvh; overflow-y: auto;
+  flex-direction: column; flex-wrap: nowrap; padding: .375rem;
+  background: #fff8f0; border: 1px solid #d6baa1; border-radius: .875rem; box-shadow: 0 12px 32px rgb(0 0 0 / 22%);
+}
+.chart-line-picker .chart-line-hint { flex-basis: auto; text-align: start; }
 #chart-forecast { color: #7c3aed; font-size: .875rem; margin-top: 12px; }
 #chart-schedule { font-size: .75rem; color: #59616b; }
 @media (prefers-reduced-motion: reduce) {
@@ -628,6 +645,9 @@ dialog:not(#entries-dialog):not(#metrics-dialog) h2 { font-size: 1.25rem; font-w
   #metrics-panel > .metrics-heading { margin: 0 0 .75rem; }
   .chart-menu-actions { display: none; }
 }
+.app-header > .chart-lines { flex: 1; justify-content: center; padding: 0; }
+.app-header:has(.chart-lines) .chart-book-bar { max-width: 16rem; }
+.app-header:has(.chart-lines) .header-actions { flex-shrink: 0; }
 @media (max-width: 36rem) { .tab-bar { gap: .25rem; } .tab-bar button { font-size: .875rem; } }
 
 /* Historical data board (prototype option B). */
