@@ -112,7 +112,11 @@ test('only a confirmed deletion backup protects a second browser from an older r
   } finally { await a.close(); await b.close(); }
 });
 
-test('independent deletions on the same day cannot silently replace each otherâ€™s new reading', async ({ browser, baseURL }) => {
+for (const [label, day, repeat] of [
+  ['the same day', '2026-11-25', false],
+  ['different days', '2026-11-26', false],
+  ['different generations', '2026-11-25', true],
+]) test(`independent deletions on ${label} cannot silently replace each otherâ€™s new reading`, async ({ browser, baseURL }) => {
   const options = { baseURL, serviceWorkers: 'block' };
   const a = await browser.newPage(options), b = await browser.newPage(options);
   try {
@@ -121,12 +125,17 @@ test('independent deletions on the same day cannot silently replace each otherâ€
     await restore(a, before);
     const fresh = await logOrdered(a, '2026-11-25');
     await setFixtureTime(b);
+    await b.clock.setFixedTime(new Date(`${day}T12:00:00`));
     await b.goto('./');
     await button(b, 'Settings').click();
     await restore(b, before);
     await eraseOrdered(b);
     await restore(b, before);
-    const local = await logOrdered(b, '2026-11-25', '15');
+    if (repeat) {
+      await eraseOrdered(b);
+      await restore(b, before);
+    }
+    const local = await logOrdered(b, day, '15');
     const markers = () => b.evaluate(() => readerStorage.getItem('reading-plan-erased-books-v1'));
     const prior = await markers();
     // Neither generation is known to follow the other. Keep both backups
@@ -142,6 +151,23 @@ test('independent deletions on the same day cannot silently replace each otherâ€
     await restore(a, fresh);
     expect(await backup(a)).toEqual(fresh);
   } finally { await a.close(); await b.close(); }
+});
+
+test('a later deletion supersedes observed deletions across days and skipped backups', async ({ page }) => {
+  const before = await orderedBackup(page);
+  await eraseOrdered(page);
+  await restore(page, before);
+  const first = await logOrdered(page, '2026-11-25');
+  for (const day of ['2026-11-26', '2026-11-27']) {
+    await page.clock.setFixedTime(new Date(`${day}T12:00:00`));
+    await eraseOrdered(page);
+    await restore(page, before);
+  }
+  const fresh = await logOrdered(page, '2026-11-25', '15');
+  await restore(page, first);
+  expect(json(await backup(page), 'sessions.json').sessions.ordered).toEqual([]);
+  await restore(page, fresh);
+  expect(await backup(page)).toEqual(fresh);
 });
 
 for (const [when, day, date] of [

@@ -166,11 +166,20 @@ window.validateBundleContents = (values, nonIntegers) => {
         || nonIntegers.get(sessionsFile.erasure_versions)?.has(id)) fail('sessions.json', 'invalid erasure version');
     }
   }
+  const erasureToken = token => typeof token === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(token);
   if (sessionsFile.erasure_tokens !== undefined) {
     if (!object(sessionsFile.erasure_tokens)) fail('sessions.json', 'erasure tokens must be an object');
     for (const [id, token] of Object.entries(sessionsFile.erasure_tokens)) {
-      if (!Object.hasOwn(sessionsFile.erasure_versions || {}, id) || typeof token !== 'string'
-        || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(token)) fail('sessions.json', 'invalid erasure token');
+      if (!Object.hasOwn(sessionsFile.erasure_versions || {}, id) || !erasureToken(token)) fail('sessions.json', 'invalid erasure token');
+    }
+  }
+  if (sessionsFile.erasure_ancestors !== undefined) {
+    if (!object(sessionsFile.erasure_ancestors)) fail('sessions.json', 'erasure ancestors must be an object');
+    for (const [id, tokens] of Object.entries(sessionsFile.erasure_ancestors)) {
+      if (!Object.hasOwn(sessionsFile.erasure_tokens || {}, id) || !Array.isArray(tokens) || !tokens.every(erasureToken)
+        || new Set(tokens).size !== tokens.length || tokens.includes(sessionsFile.erasure_tokens[id])) {
+        fail('sessions.json', 'invalid erasure ancestors');
+      }
     }
   }
   if (!object(sessionsFile.sessions)) fail('sessions.json', 'sessions must be an object');

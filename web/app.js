@@ -473,6 +473,7 @@ const readBundleData = () => {
       erased_books: sessionFile.erased_books,
       erasure_versions: sessionFile.erasure_versions,
       erasure_tokens: sessionFile.erasure_tokens,
+      erasure_ancestors: sessionFile.erasure_ancestors,
       lineage: encoded.lineage?.toLowerCase(),
       sections: window.ReadingSchedule.sectionsFromBooksFile(booksFile),
     };
@@ -927,11 +928,11 @@ activateQueuedQuarter.addEventListener('click', async () => {
     for (const section of next.sections) for (const book of section.books) {
       if (book.carry_position != null) window.preserveReadingProgress(current.sessions, book);
     }
-    const { erased_books, erasure_versions, erasure_tokens } = current.sessions;
+    const { erased_books, erasure_versions, erasure_tokens, erasure_ancestors } = current.sessions;
     await writeBundleFiles({
       'plan.json': plan,
       'books.json': withPlanBaselines({ schema_version: 2, sections: next.sections }, plan, undefined, true),
-      'sessions.json': { schema_version: 2, sessions: next.sessions, erased_books, erasure_versions, erasure_tokens },
+      'sessions.json': { schema_version: 2, sessions: next.sessions, erased_books, erasure_versions, erasure_tokens, erasure_ancestors },
     }, true, window.ReadingPlanHistory.start);
     scheduleState = null;
     renderSchedule();
