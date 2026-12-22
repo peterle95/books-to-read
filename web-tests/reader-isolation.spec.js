@@ -852,7 +852,7 @@ for (const queue of [false, true]) test(`legacy recovery requires an exact match
     await recoverButton.click();
     await expect(recoverButton).toBeEnabled();
     await expect(page.locator('#legacy-recovery-status')).toContainText('quarantined');
-    expect(await page.evaluate(() => readerStorage.getItem('reading-plan-recovered-library-v1'))).toBeNull();
+    expect(await page.evaluate(() => readerStorage.recoveryReceipt())).toBeNull();
     expect(await firstTitle(page)).toBeUndefined();
   }
   await save(marker);
