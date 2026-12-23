@@ -49,12 +49,13 @@ future reading day, each path samples one observed category daily amount with
 probability proportional to its recency weight. This includes zero amounts.
 Identical inputs produce identical results; rerendering does not reroll dates.
 
-Each category reads books sequentially in plan order. Active simultaneous groups
-are one shared stream; each member receives capacity in proportion to its
-remaining work. A completed book consumes no capacity. Capacity left after one
-stream finishes that day goes to the next stream. Do not assign the full category
-pace independently to every book. Deadline/start overrides detach members from
-active groups in the existing scheduling model.
+Each category reads books sequentially in plan order. When a path reaches an
+active simultaneous group, the unfinished members split its capacity equally,
+even if they haven't started yet. As each book finishes, the freed capacity goes
+to the remaining members immediately, so members can finish on different days.
+After the last member finishes, any capacity left that day goes to the next
+stream. Deadline/start overrides detach members from active groups in the
+existing scheduling model. The group's baseline schedule is unchanged.
 
 Start future work **tomorrow**, or the plan start if later. Future rest days
 contribute no work. The baseline's planned finish is not a cap: the forecast may
@@ -98,10 +99,13 @@ Forecast's Date ledger compares book start and finish dates at two
 **constant paces**: the observed format pace and the hypothetical pace entered
 for that format (whole pages or minutes per reading day). These dates can differ
 from the sampled Projection. With insufficient history the observed comparison
-is unknown, but a hypothetical pace can still be tried. The ledger uses the same
-plan-order streams and rest days as the natural model. Leftover capacity can
-start the next stream on the same day; zero pace pauses unfinished work.
-Recorded starts and finishes stay fixed when available.
+is unknown, but a hypothetical pace can still be tried. Both use the same
+plan-order streams and rest days as the sampled model. At the observed pace,
+unfinished group members split capacity equally and share any freed capacity
+when a member finishes. At a hypothetical pace, members split capacity by
+remaining work and finish together. Leftover capacity can start the next stream
+on the same day; zero trial pace pauses unfinished work. Recorded starts and
+finishes stay fixed when available.
 
 The first hypothetical edit shows **What if** on charts for unfinished books
 in that format. The line uses the same flat queue as the ledger, without

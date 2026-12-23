@@ -237,7 +237,7 @@
     }
     return baselines;
   };
-  const chart = ({ book, label, sessions, state, baselines, forecast }, trial, planSessions) => {
+  const chart = ({ book, label, sessions, state, baselines, forecast }, trial, trialEnd, planSessions) => {
     const today = window.ReadingSchedule.today(), day = parseDate(today);
     const showProjection = visible.has('projection');
     const shown = [...series.slice(-1), ...series.slice(0, -1)].filter(({ key }) =>
@@ -258,9 +258,8 @@
     const firstSession = ordered.length ? ordered[0].date : scheduledStart;
     // Reserve one supported day for the chart's nonzero-width x axis.
     const start = Math.max(day - 3660, Math.min(scheduledStart, firstSession, horizon - 1));
-    const end = Math.max(start + 1, Math.min(horizon, Math.max(deadline, day, trial?.finish ?? day,
-      forecast.projectedDeadline ? parseDate(forecast.projectedDeadline) : forecast.rangeAvailable ? horizon : day,
-      forecast.latestDeadline ? parseDate(forecast.latestDeadline) : day)));
+    const projectionEnd = forecast.fin.late ?? (forecast.rangeAvailable ? horizon : day);
+    const end = Math.max(start + 1, Math.min(horizon, Math.max(deadline, day, trialEnd ?? day, projectionEnd)));
     const rest = window.ReadingSchedule.normalizeRestDays(state.restDays);
     const isReadingDay = (day) => !rest.some((range) => range.start <= day && day <= range.end);
     const from = Number(audio ? book.start_time_seconds || 0 : book.start_page ?? 1);
@@ -689,11 +688,23 @@
         lineHint.textContent = '';
       }
       chartTrial = selected.forecast.remaining > 0 ? trials.get(selected.label.trim()) : null;
-      const trial = chartTrial && window.ReadingProjection.flatPace(natural.formats.find(({ label }) => label === selected.label.trim()),
+      const format = chartTrial && natural.formats.find(({ label }) => label === selected.label.trim());
+      const trial = format && window.ReadingProjection.flatPace(format,
         selected.state, window.ReadingSchedule.today(), natural.horizon, chartTrial.pace).get(selected.forecast.id);
+      let trialEnd = trial?.finish;
+      if (trial && trialEnd == null && chartTrial.shown && chartTrial.pace > 0 && format.available) {
+        const stream = format.streams.find(({ split, members }) => split && members.some(({ id }) => id === selected.forecast.id));
+        if (stream) {
+          // A trial still uses the shared stream. Preserve its natural chart window
+          // even if the selected book's own sampled projection finishes sooner.
+          const last = stream.members.reduce((a, b) => a.remaining >= b.remaining ? a : b);
+          const { fin } = format.books.find(({ id }) => id === last.id);
+          trialEnd = fin.late ?? fin.likely ?? parseDate(natural.horizon);
+        }
+      }
       if (trial) lineHint.textContent = '';
       lineControls.hidden = false;
-      chartContainer.replaceChildren(chart(selected, trial, bundle.sessions[selected.book.id.trim()]));
+      chartContainer.replaceChildren(chart(selected, trial, trialEnd, bundle.sessions[selected.book.id.trim()]));
       if (restoreFocus) chartContainer.querySelector('svg').focus({ preventScroll: true });
       bookSummary.textContent = bookSummary.title = selected.book.title;
     } else {
@@ -912,8 +923,8 @@
       const finish = sessions.find((row) => (audio ? row.current_time_seconds ?? end - row.remaining_time_seconds : row.current_page) >= end);
       return [id, { start: start ? parseDate(start.date) : null, finish: finish ? parseDate(finish.date) : null }];
     })));
-    const scenario = (format, pace) => window.ReadingProjection.flatPace(format, state, today, model.horizon, pace);
-    const baseline = new Map(formats.map((format) => [format.label, scenario(format, format.available ? format.pace : null)]));
+    const { flatPace, flatObservedPace } = window.ReadingProjection;
+    const observedDates = new Map(formats.map((format) => [format.label, flatObservedPace(format, state, today, model.horizon)]));
     const ledger = node('div', 'forecast-ledger');
     const chips = node('div', 'forecast-chips');
     chips.setAttribute('role', 'group');
@@ -979,7 +990,8 @@
       const refill = () => {
         const results = formats.map((item) => {
           const trial = trials.get(item.label);
-          const before = baseline.get(item.label), after = trial ? scenario(item, trial.pace) : before;
+          const before = observedDates.get(item.label);
+          const after = trial ? flatPace(item, state, today, model.horizon, trial.pace) : before;
           return item.books.map((book) => {
             const record = logged.get(book.id);
             const due = parseDate(baselines[book.id]?.deadline || state.endDate);
@@ -1037,7 +1049,7 @@
     }
     show(formats.find(({ label }) => label === forecastFormat) || formats[0]);
     const details = node('details', 'forecast-how', node('summary', '', 'Forecast details'),
-      node('p', '', 'Both sets of dates use a steady pace, skip rest days and follow plan order. Books in a simultaneous group share the pace. What if applies to charts in this format; Projection still samples reading history. No changes are saved.'));
+      node('p', '', 'Both sets of dates use a steady pace, skip rest days and follow plan order. My pace splits reading equally among unfinished books in a simultaneous group. When one finishes, the others share the freed pace. What if splits the pace by remaining work, so group members finish together. What if also appears on charts for this format; Projection still samples reading history. No changes are saved.'));
     return [chips, ledger, details];
   };
   const timelineTab = (data, groups) => {
