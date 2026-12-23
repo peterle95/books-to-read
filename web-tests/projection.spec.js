@@ -150,6 +150,41 @@ test('flat observed pace and every constant sampled path agree on group cascades
   expect(result.midDay).toEqual([expected(1, 3), expected(2, 11)]);
 });
 
+test('sampled audiobook groups finish at exact capacity crossings with fractional durations', async ({ page }) => {
+  await page.goto('./');
+  const cases = await page.evaluate(() => {
+    const { model, flatObservedPace } = window.ReadingProjection, { parseDate, iso } = window.ReadingSchedule;
+    const today = '2026-10-01', day = parseDate(today), state = { startDate: today, restDays: [] }, label = 'Audiobooks';
+    const run = (amounts, groupSize, pace, expectedDay) => {
+      const books = amounts.map((total, i) => ({ id: `${i}`, number: i + 1, total, completed: 0, remaining: total }));
+      const sections = [{ label, audio: true, books, groups: [books.slice(0, groupSize).map((book) => book.number)] }];
+      const sessions = Array.from({ length: 8 }, (_, i) => ({
+        format: label, date: iso(day - 8 + i), time_listened_seconds: pace,
+      }));
+      const forecast = model({ sections, sessions, today });
+      const observed = flatObservedPace(forecast.formats[0], state, today, forecast.horizon);
+      return forecast.books.map((book) => ({
+        flat: observed.get(book.id).finish - day,
+        sampled: Object.values(book.fin).map((finish) => finish === null ? null : finish - day),
+        progress: book.atDay(day + expectedDay),
+      }));
+    };
+    return {
+      last: run([100.1, 1699.9], 2, 600, 3)[1],
+      queued: run([100.1, 1699.9, 600], 2, 600, 3).slice(1),
+      tied: run([0.4, 299.8, 299.8], 3, 600, 1).slice(1),
+      intermediate: run([0.4, 299.8, 1800], 3, 600, 1)[1],
+      above: run([1, 3.0000000000000004, 10], 3, 7, 2)[1],
+    };
+  });
+  const expected = (day, progress) => ({ flat: day, sampled: [day, day, day], progress });
+  expect(cases.last).toEqual(expected(3, 1699.9));
+  expect(cases.queued).toEqual([expected(3, 1699.9), expected(4, 0)]);
+  expect(cases.tied).toEqual([expected(1, 299.8), expected(1, 299.8)]);
+  expect(cases.intermediate).toEqual(expected(1, 299.8));
+  expect(cases.above.sampled).toEqual([2, 2, 2]);
+});
+
 test('ungrouped and independently scheduled books follow plan order even when already started', async ({ page }) => {
   await page.goto('./');
   const result = await page.evaluate(() => {
@@ -316,9 +351,9 @@ test('unfinished paths keep a censored late bound and finished books consume no 
 
 test('historical group estimates stay independent of the shared What-if finish and never change imported data', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-10-01T12:00:00'));
-  const baseline_schedule = { start_date: '2026-09-01', deadline: '2026-10-02', daily_target: 2 };
+  const baseline_schedule = { start_date: '2026-09-01', deadline: '2026-10-15', daily_target: 2 };
   const data = {
-    'plan.json': { schema_version: 2, start_date: '2026-09-01', end_date: '2026-10-02', end_label: 'Quarter end' },
+    'plan.json': { schema_version: 2, start_date: '2026-09-01', end_date: '2026-10-15', end_label: 'Quarter end' },
     'books.json': { schema_version: 2, sections: [
       { label: 'Physical books', books: [], simultaneous_groups: [] },
       { label: 'Digital books', books: [
@@ -354,7 +389,8 @@ test('historical group estimates stay independent of the shared What-if finish a
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
   const panel = page.locator('#metrics-panel');
-  await expect(panel.locator('.metrics-callout')).toContainText('Forecast deadline risk: Projection example');
+  const callout = panel.locator('.metrics-callout > div');
+  await expect(callout).toHaveText('Forecast deadline risk: Group partner.');
   await panel.getByRole('tab', { name: 'Forecast' }).click();
   const finish = (title) => panel.locator('.forecast-row').filter({ has: page.getByRole('heading', { name: title }) })
     .locator('.forecast-dates > div').filter({ has: page.getByText('Finish', { exact: true }) }).locator('strong time');
@@ -370,11 +406,11 @@ test('historical group estimates stay independent of the shared What-if finish a
   await expect(page.locator('[data-series="trial"]')).toHaveCount(1);
   await panel.getByRole('tab', { name: 'Timeline' }).click();
   await expect(panel.locator('.metrics-deadlines dd')).toHaveText([
-    /^Baseline Oct 2 · predicted Oct 9 · P10–P90 Oct 9 ·/, /^Baseline Oct 2 · predicted Oct 21 · P10–P90 Oct 21 ·/,
+    /^Baseline Oct 15 · predicted Oct 9 · P10–P90 Oct 9 ·/, /^Baseline Oct 15 · predicted Oct 21 · P10–P90 Oct 21 ·/,
   ]);
   await expect(panel.locator('.metrics-predicted-finish').first()).toHaveAttribute('title', 'Predicted finish Oct 9');
   await panel.getByRole('tab', { name: 'Overview' }).click();
-  await expect(panel.locator('.metrics-callout')).toContainText('Forecast deadline risk');
+  await expect(callout).toHaveText('Forecast deadline risk: Group partner.');
   await page.getByRole('button', { name: 'Plan', exact: true }).click();
   await page.getByRole('button', { name: 'Historical data', exact: true }).click();
   await expect(page.locator('#current-schedule-revisions')).toBeVisible();

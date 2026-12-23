@@ -20,16 +20,18 @@
   };
   const sum = (values) => values.reduce((total, value) => total + value, 0);
   const positive = (value) => Number.isFinite(Number(value)) ? Math.max(0, Number(value)) : 0;
-  const splitAtFinishes = (members) => {
+  const splitAtFinishes = (members, total) => {
     const remaining = members.map((book) => book.remaining).filter((work) => work > 0).sort((a, b) => a - b);
     if (remaining.length < 2) return null;
     // Each breakpoint maps a shared per-book progress level to the group capacity it costs.
-    let level = 0, capacity = 0;
-    return remaining.map((next, index) => {
-      const count = remaining.length - index;
-      capacity += (next - level) * count;
-      level = next;
-      return { level, capacity, count };
+    let finishedWork = 0;
+    return remaining.map((level, index) => {
+      const activeCount = remaining.length - index;
+      // Shares spent on finished books plus equal shares for those still reading.
+      // Tied last finishes all use the same endpoint as the sequential queue.
+      const capacity = level === remaining.at(-1) ? total : finishedWork + level * activeCount;
+      finishedWork += level;
+      return { level, capacity, activeCount };
     });
   };
   const allocation = (book, stream, split) => {
@@ -39,7 +41,7 @@
       if (spent <= 0) return book.completed;
       if (capacity >= finishCapacity) return book.total;
       const band = split?.find((band) => spent <= band.capacity);
-      const work = band ? band.level - (band.capacity - spent) / band.count : spent / stream.remaining * book.remaining;
+      const work = band ? band.level - (band.capacity - spent) / band.activeCount : spent / stream.remaining * book.remaining;
       // Do not display completion before capacity reaches it.
       return Math.max(book.completed, Math.min(book.total - 1, Math.floor(book.completed + work + 1e-9)));
     };
@@ -87,7 +89,7 @@
         seen.add(group);
         const members = group.map((number) => section.books.find((item) => item.number === number));
         const remaining = sum(members.map((member) => Math.max(0, member.remaining)));
-        streams.push({ members, remaining, offset: queued, split: splitAtFinishes(members) });
+        streams.push({ members, remaining, offset: queued, split: splitAtFinishes(members, remaining) });
         queued += remaining;
       }
       // Each path spends one category's capacity, never one full pace per book.

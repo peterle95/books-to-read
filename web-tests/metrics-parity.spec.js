@@ -198,6 +198,70 @@ test('Date ledger compares start and finish dates and drives a separate What-if 
   expect(await currentDates(next)).toEqual(['Jan 1, 2027', 'Jan 6, 2027', 'Jan 5, 2027']);
 });
 
+async function openGroupedForecast(page, { today, deadline, remaining, observations }) {
+  const date = (offset) => new Date(Date.parse(today) + offset * 86400000).toISOString().slice(0, 10);
+  const start = date(-observations.length);
+  let completed = 0;
+  const sessions = observations.flatMap((amount, index) => {
+    if (!amount) return [];
+    completed += amount;
+    return [{ id: `session-${index}`, date: date(index - observations.length), pages_read: amount, current_page: completed }];
+  });
+  const baseline_schedule = { start_date: start, deadline, daily_target: 10 };
+  await page.clock.setFixedTime(new Date(`${today}T12:00:00`));
+  await importBundle(page, {
+    'plan.json': { schema_version: 2, start_date: start, end_date: deadline, end_label: 'Quarter end' },
+    'books.json': { schema_version: 2, sections: [
+      { label: 'Physical books', books: [
+        { id: 'paper', title: 'Paper', start_page: 1, end_page: completed + remaining[0], current_page: completed, baseline_schedule },
+        { id: 'partner', title: 'Partner', start_page: 1, end_page: remaining[1], baseline_schedule },
+      ], simultaneous_groups: [['paper', 'partner']] },
+      { label: 'Digital books', books: [], simultaneous_groups: [] },
+      { label: 'Audiobooks', books: [], simultaneous_groups: [] },
+    ] },
+    'sessions.json': { schema_version: 2, sessions: { paper: sessions, partner: [] } },
+  }, today);
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await page.getByRole('button', { name: 'Charts', exact: true }).click();
+  return page.getByRole('group', { name: 'Reading chart for Paper' });
+}
+
+const chartDay = (date) => String(Date.parse(date) / 86400000);
+
+test('a visible What-if line retains the group extent when its finish is beyond the horizon', async ({ page }) => {
+  const chart = await openGroupedForecast(page, {
+    today: '2026-10-01', deadline: '2026-10-31', remaining: [10, 3990], observations: Array(9).fill(10),
+  });
+  const panel = page.locator('#metrics-panel');
+  await panel.getByRole('tab', { name: 'Forecast' }).click();
+  const pace = panel.getByRole('spinbutton');
+  await expect(chart).toHaveAttribute('data-last-day', chartDay('2026-10-31'));
+  await pace.fill('0');
+  await expect(chart).toHaveAttribute('data-last-day', chartDay('2026-10-31'));
+  await pace.fill('1');
+  await expect(chart).toHaveAttribute('data-last-day', chartDay('2027-11-05'));
+  const curve = chart.locator('[data-series="trial"]');
+  expect(await curve.evaluate(({ points }) => points.getItem(points.length - 1).y < points.getItem(0).y)).toBe(true);
+  await page.getByRole('button', { name: 'What if', exact: true }).click();
+  await expect(curve).toHaveCount(0);
+  await expect(chart).toHaveAttribute('data-last-day', chartDay('2026-10-31'));
+});
+
+test('a censored projection band can keep rising after the median finish', async ({ page }) => {
+  const chart = await openGroupedForecast(page, {
+    today: '9999-12-22', deadline: '9999-12-28', remaining: [35, 160], observations: [0, 20, 20, 0, 20, 0, 20, 0, 20],
+  });
+  const plot = chart.getByRole('img', { name: 'Reading chart for Paper' });
+  await expect(plot).toContainText('Projection · est. end date: 28/12');
+  await expect(plot).toContainText('unknown (beyond supported date range)');
+  await expect(chart).toHaveAttribute('data-last-day', chartDay('9999-12-31'));
+  const lower = await chart.locator('.chart-projection-range').evaluate((band) => {
+    const lowerStart = band.points.length / 2; // The lower edge runs backward from Dec 31.
+    return { dec28: band.points.getItem(lowerStart + 3).y, dec30: band.points.getItem(lowerStart + 1).y };
+  });
+  expect(lower.dec30).toBeLessThan(lower.dec28);
+});
+
 test('current daily pace uses remaining work and saved windows without changing baselines or bundle bytes', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-11-06T12:00:00'));
   const baseline = (start_date = '2026-10-27', deadline = '2026-11-18') => ({ start_date, deadline, daily_target: 218 });
