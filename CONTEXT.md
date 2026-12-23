@@ -117,7 +117,7 @@ A set of books whose reading history provides a shared estimate of future readin
 _Avoid_: Shared pace across all books
 
 **Reading projection**:
-An estimate of a book's future progress based on its forecast category's recorded reading history and shared reading capacity, separate from its baseline schedule and current required pace.
+An estimate of a book's future progress based on its forecast category's recorded reading history and shared reading capacity, separate from its baseline schedule and current required pace. Within an active simultaneous group, unfinished books split that capacity equally; as books finish, the remaining members share the freed capacity.
 _Avoid_: Reading commitment, guaranteed progress
 
 **Projection range**:

@@ -912,8 +912,8 @@
       const finish = sessions.find((row) => (audio ? row.current_time_seconds ?? end - row.remaining_time_seconds : row.current_page) >= end);
       return [id, { start: start ? parseDate(start.date) : null, finish: finish ? parseDate(finish.date) : null }];
     })));
-    const scenario = (format, pace) => window.ReadingProjection.flatPace(format, state, today, model.horizon, pace);
-    const baseline = new Map(formats.map((format) => [format.label, scenario(format, format.available ? format.pace : null)]));
+    const { flatPace, flatObservedPace } = window.ReadingProjection;
+    const observedDates = new Map(formats.map((format) => [format.label, flatObservedPace(format, state, today, model.horizon)]));
     const ledger = node('div', 'forecast-ledger');
     const chips = node('div', 'forecast-chips');
     chips.setAttribute('role', 'group');
@@ -979,7 +979,8 @@
       const refill = () => {
         const results = formats.map((item) => {
           const trial = trials.get(item.label);
-          const before = baseline.get(item.label), after = trial ? scenario(item, trial.pace) : before;
+          const before = observedDates.get(item.label);
+          const after = trial ? flatPace(item, state, today, model.horizon, trial.pace) : before;
           return item.books.map((book) => {
             const record = logged.get(book.id);
             const due = parseDate(baselines[book.id]?.deadline || state.endDate);
@@ -1037,7 +1038,7 @@
     }
     show(formats.find(({ label }) => label === forecastFormat) || formats[0]);
     const details = node('details', 'forecast-how', node('summary', '', 'Forecast details'),
-      node('p', '', 'Both sets of dates use a steady pace, skip rest days and follow plan order. Books in a simultaneous group share the pace. What if applies to charts in this format; Projection still samples reading history. No changes are saved.'));
+      node('p', '', 'Both sets of dates use a steady pace, skip rest days and follow plan order. My pace splits reading equally among unfinished books in a simultaneous group. When one finishes, the others share the freed pace. What if splits the pace by remaining work, so group members finish together. What if also appears on charts for this format; Projection still samples reading history. No changes are saved.'));
     return [chips, ledger, details];
   };
   const timelineTab = (data, groups) => {
