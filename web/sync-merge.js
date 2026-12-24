@@ -183,6 +183,45 @@ window.mergeReadingSnapshots = async (base, device, published, choices) => {
     Object.assign(plan,choose('Reading plan / incompatible dates',period(plans[1]),period(plans[2])));
   }
   const densityOf = record => record?.fields.page_density ?? 'standard';
+  const schedule = window.ReadingSchedule;
+  const today = schedule.today(), day = schedule.parseDate(today);
+  const completedToday = (book, history, label) => {
+    const { total, throughToday } = schedule.progressToday(book, history, label, day);
+    return throughToday >= total;
+  };
+  const completedBaseline = (book, rows, label) => {
+    const overrideDay = value => value ? schedule.parseDate(value) : null;
+    const start = overrideDay(book.start_date_override), deadline = overrideDay(book.deadline_override);
+    const matches = (wanted, original, saved) => wanted === overrideDay(original)
+      && (wanted === null || wanted === schedule.parseDate(saved));
+    const candidates = rows.slice(1).filter(row => row?.baseline);
+    if (!candidates.length && rows[0]?.baseline) candidates.push(rows[0]);
+    if (!candidates.length) return undefined;
+    const ranked = candidates.map(row => {
+      const { baseline } = row;
+      const { book: original, sessions } = originals.get(row);
+      return { baseline, completed: completedToday(original, sessions, label),
+        sameDeadline: matches(deadline, original.deadline_override, baseline.deadline),
+        sameStart: matches(start, original.start_date_override, baseline.start_date),
+        key: JSON.stringify(ordered(baseline)) };
+    }).sort((a, b) => b.sameDeadline - a.sameDeadline || b.sameStart - a.sameStart
+      || b.completed - a.completed || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+    const { baseline, sameDeadline, sameStart } = ranked[0];
+    if (sameDeadline && sameStart) return baseline;
+    // Independent edits can combine a manual start and deadline that no one
+    // snapshot contains. Reapply them for this completed book only.
+    const [section] = schedule.sectionsFromBooksFile({ sections: [{ label, books: [book] }] });
+    const id = book.id.trim();
+    const baselines = { [id]: { startDate: baseline.start_date, deadline: baseline.deadline,
+      dailyTarget: baseline.daily_target, openingPages: baseline.opening_pages } };
+    try {
+      if (!sameDeadline && deadline === null) schedule.applyDeadlineOverride(section, baselines, section.books[0], null, plan.end_date, today, plan.rest_days);
+      schedule.applyPersistedOverrides([section], baselines, plan.end_date, today, plan.rest_days);
+      if (!sameStart && start === null) schedule.applyStartOverride(section.books[0], baselines, null, plan.start_date, today, plan.rest_days);
+    }
+    catch (error) { throw invalid(`${label} / ${book.title} baseline schedule`, error); }
+    return schedule.serializeBaseline(baselines[id]);
+  };
   const scheduleInputsFor = (p, ids, groups, map) => [
     p.start_date, p.end_date, p.rest_days || [], groups, ids.map(id => {
       const record = map.get(id), { fields, range } = record;
@@ -238,8 +277,11 @@ window.mergeReadingSnapshots = async (base, device, published, choices) => {
 
     const inputs = scheduleInputsFor(plan,order,combinedKeys,kept);
     const fits = [2,1].filter(i => eq(inputs,scheduleInputsFor(plans[i],lists[i],groupKeys[i],maps[i])));
-    const replan = !fits.length && label === 'Physical books' &&
+    const densityReplan = label === 'Physical books' &&
       order.some(id => !maps[0].has(id) || densityOf(kept.get(id)) !== densityOf(maps[0].get(id)));
+    const replan = !fits.length && densityReplan;
+    const preserveCompleted = densityReplan && fits.length < 2
+      && schedule.parseDate(plan.start_date) <= day && day <= schedule.parseDate(plan.end_date);
     const flag = 'baseline_needs_recalculation';
     const needs = fits.length === 1 ? sec[fits[0]][flag] : merge(`${label} / schedule status`,...sec.map(s => s[flag]));
     if (needs !== undefined) section[flag] = needs;
@@ -263,12 +305,16 @@ window.mergeReadingSnapshots = async (base, device, published, choices) => {
         sessions[id] = structuredClone(Object.values(v.events));
         Object.assign(book,recalculate(book,sessions[id],label));
       }
+      if (preserveCompleted && completedToday(book, sessions[id], label)) {
+        const preserved = completedBaseline(book, rows.map(row => row && eq(row.range, v.range) ? row : null), label);
+        if (preserved) book.baseline_schedule = preserved;
+      }
       return book;
     });
     if (books.length || sec[groupsFrom ?? 2].books) section.books = books;
     if (fits.length || !books.length) mergedSections.push(section);
     else {
-      try { mergedSections.push(withPlanBaselines({ sections: [section] },plan,undefined,{ replan }).sections[0]); }
+      try { mergedSections.push(withPlanBaselines({ sections: [section] },plan,undefined,{ replan, sessionsByBook: sessions }).sections[0]); }
       catch (error) { throw invalid(`${label} / combined baseline schedule`,error); }
     }
   }

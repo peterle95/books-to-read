@@ -77,7 +77,7 @@ const editorAction = async (change, status = editorStatus, { replan = false } = 
           const id = String(book.id).trim(), baseline = state.baselines[id];
           return { ...book, deadline_override: state.overrides[id] || null,
             start_date_override: state.startOverrides?.[id] || null,
-            baseline_schedule: baseline ? { start_date: baseline.startDate, deadline: baseline.deadline, daily_target: baseline.dailyTarget } : null };
+            baseline_schedule: window.ReadingSchedule.serializeBaseline(baseline) };
         }),
       }));
     }
@@ -86,7 +86,7 @@ const editorAction = async (change, status = editorStatus, { replan = false } = 
     const changedLabels = current.books.sections
       .filter((section) => scheduleInputs(section) !== previousScheduleInputs.get(section.label))
       .map((section) => section.label);
-    if (changedLabels.length) current.books = withPlanBaselines(current.books, current.plan, changedLabels, { replan });
+    if (changedLabels.length) current.books = withPlanBaselines(current.books, current.plan, changedLabels, { replan, sessionsByBook: current.sessions.sessions });
     await writeBundleFiles({ ...(legacy ? { 'plan.json': current.plan } : {}), 'books.json': current.books,
       ...(JSON.stringify(current.sessions) !== originalSessions ? { 'sessions.json': current.sessions } : {}) },
       false, undefined, changedLabels.length ? 'baseline' : null);

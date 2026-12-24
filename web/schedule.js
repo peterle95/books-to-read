@@ -212,6 +212,10 @@
     return baselines;
   };
 
+  // An override's opening progress and new pace must use the same remaining work.
+  const updatedOpening = (book, baseline) => !book.audio && baseline?.openingPages != null
+    ? { openingPages: book.total - book.remaining } : {};
+
   // A deadline override replaces one book's baseline without recalculating unrelated books.
   const applyDeadlineOverride = (section, baselines, book, override, planEndIso, todayIso, restDays, { persisted = false } = {}) => {
     const baseline = baselines[book.id];
@@ -238,7 +242,8 @@
     const remaining = book.remaining;
     const paceStart = effectiveRemainingStart(parse(baseline.startDate), deadline, today, rest);
     const days = countDays(paceStart, deadline, rest);
-    baselines[book.id] = { startDate: iso(paceStart), deadline: iso(deadline), dailyTarget: remaining && days ? remaining / days : 0 };
+    baselines[book.id] = { startDate: iso(paceStart), deadline: iso(deadline), dailyTarget: remaining && days ? remaining / days : 0,
+      ...updatedOpening(book, baseline) };
     if (containingGroup) {
       const active = containingGroup.filter((number) => {
         const member = section.books.find((item) => item.number === number);
@@ -257,6 +262,7 @@
             startDate: iso(groupStart),
             deadline: iso(sharedDeadline),
             dailyTarget: groupRemaining && member.remaining ? groupPace * member.remaining / groupRemaining : 0,
+            ...updatedOpening(member, baselines[member.id]),
           };
         }
       }
@@ -273,7 +279,7 @@
     const rest = normalizeRestDays(restDays);
     const effective = effectiveRemainingStart(parse(start), parse(baseline.deadline), parse(today), rest);
     const days = countDays(effective, parse(baseline.deadline), rest);
-    baselines[book.id] = { ...baseline, startDate: start, dailyTarget: days ? book.remaining / days : 0 };
+    baselines[book.id] = { ...baseline, startDate: start, dailyTarget: days ? book.remaining / days : 0, ...updatedOpening(book, baseline) };
   };
   const applyPersistedOverrides = (sections, baselines, planEndIso, todayIso, restDays) => {
     for (const section of sections) {
@@ -284,9 +290,9 @@
         if (!book.startDateOverride) continue;
         const baseline = baselines[book.id];
         // A redistributed automatic window must not end before a pinned start.
-        if (section.label === PHYSICAL_BOOKS && !book.deadlineOverride &&
-            parse(baseline.deadline) < parse(book.startDateOverride) && parse(book.startDateOverride) <= parse(planEndIso)) {
-          baseline.deadline = book.startDateOverride;
+        const pinned = parse(book.startDateOverride), planEnd = parse(planEndIso);
+        if (section.label === PHYSICAL_BOOKS && !book.deadlineOverride && parse(baseline.deadline) < pinned && pinned <= planEnd) {
+          baseline.deadline = iso(firstDay(pinned, planEnd, normalizeRestDays(restDays)) ?? pinned);
         }
         applyStartOverride(book, baselines, book.startDateOverride, baseline.startDate, todayIso, restDays);
       }
@@ -341,11 +347,16 @@
     return pace;
   };
 
-  const readSavedBaseline = ({ baseline: saved }) => (
+  const readSavedBaseline = ({ baseline: saved, total }) => (
     saved?.start_date && saved.deadline && Number.isFinite(Number(saved.daily_target))
-      ? { startDate: saved.start_date, deadline: saved.deadline, dailyTarget: Number(saved.daily_target) }
+      ? { startDate: saved.start_date, deadline: saved.deadline, dailyTarget: Number(saved.daily_target),
+        ...(saved.opening_pages != null && { openingPages: Math.min(total, saved.opening_pages) }) }
       : null
   );
+  const serializeBaseline = (baseline) => baseline ? {
+    start_date: baseline.startDate, deadline: baseline.deadline, daily_target: baseline.dailyTarget,
+    ...(baseline.openingPages != null && { opening_pages: baseline.openingPages }),
+  } : null;
   const savedSectionBaselines = (booksFile, section) => {
     if (booksFile.sections.find((item) => item.label.trim() === section.label).baseline_needs_recalculation) return null;
     const entries = section.books.map((book) => [book.id, readSavedBaseline(book)]);
@@ -543,6 +554,7 @@
     availableReadingDays,
     activeGroups,
     calculateBaselines,
+    serializeBaseline,
     applyDeadlineOverride,
     applyPersistedOverrides,
     validateGroups,
@@ -550,6 +562,8 @@
     requiredPace,
     stateFromBundle,
     targetBaselines,
+    progressToday,
+    setRemainingWork,
     bookTarget,
     sessionTarget,
     iso,

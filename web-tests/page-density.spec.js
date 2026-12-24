@@ -1,5 +1,8 @@
 const { test, expect } = require('@playwright/test');
-const { fillBook, openBook, saveDetail, startAdding } = require('./books-helper');
+const { addBook, fillBook, openBook, saveDetail, startAdding } = require('./books-helper');
+const { logPage } = require('./bundle-helper');
+const { chooseDate } = require('./calendar-helper');
+const { toggleChartAll } = require('./chart-menu-helpers');
 const densityPicker = (form) => form.getByRole('combobox', { name: 'Page density', exact: true });
 const pickDensity = async (choice, density) => {
   await choice.click();
@@ -145,4 +148,263 @@ test('sync combines independent density changes and recalculates a matching base
   expect(result.conflicts).toEqual([]);
   expect(result.books[0]).toMatchObject({ page_density: 'light', baseline_schedule: { start_date: '2026-01-03', deadline: '2026-01-05' } });
   expect(result.books[1]).toMatchObject({ page_density: 'dense', baseline_schedule: { start_date: '2026-01-06', deadline: '2026-01-10', daily_target: 20 } });
+});
+
+async function installPaperPlan(page, { from = 1, to = 100, position, positionDate = '2026-01-20', future, end = '2026-01-30', rest = [] }) {
+  await page.clock.setFixedTime(new Date('2026-01-21T12:00:00'));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('./');
+  await page.evaluate(async ({ from, to, position, positionDate, future, end, rest }) => {
+    const plan = { schema_version: 2, start_date: '2026-01-01', end_date: end, end_label: 'Target finish date', rest_days: rest };
+    const sections = ReadingQuarter.blankSections();
+    const book = { ...ReadingQuarter.newBook(sections[0].label, 'Paper', from, to), id: 'paper' };
+    sections[0].books = [book];
+    const history = [{ id: 'before', date: positionDate, current_page: position }];
+    if (future) history.push({ id: 'future', date: '2026-01-22', current_page: future });
+    recalculateReadingHistory(book, history, sections[0].label);
+    await writeBundleFiles({
+      'plan.json': plan,
+      'books.json': withPlanBaselines({ schema_version: 2, sections }, plan),
+      'sessions.json': { schema_version: 2, sessions: { paper: history } },
+    });
+  }, { from, to, position, positionDate, future, end, rest });
+  await page.reload();
+}
+
+test('adding a physical book replans unread pages without counting future sessions', async ({ page }) => {
+  await installPaperPlan(page, { position: 30, positionDate: '2026-01-21', future: 100 });
+  const snapshot = () => page.evaluate(() => readBundleFiles());
+  const before = await snapshot();
+  await page.getByRole('button', { name: 'Books', exact: true }).click();
+  await addBook(page, 'Physical books', { title: 'Added', to: '70' });
+  const after = await snapshot();
+  expect(after.books.sections[0].books.map(book => book.baseline_schedule)).toMatchObject([
+    { start_date: '2026-01-21', deadline: '2026-01-25', daily_target: 14 },
+    { start_date: '2026-01-26', deadline: '2026-01-30', daily_target: 14 },
+  ]);
+  expect(after.books.sections[0].books[0]).toMatchObject({ current_page: 100, pages_read: 100 });
+  expect(after.sessions.sessions.paper).toEqual(before.sessions.sessions.paper);
+});
+
+test('combined density replans keep the completed book baseline in either sync direction', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-01-21T12:00:00'));
+  await page.goto('./');
+  const result = await page.evaluate(async () => {
+    const plan = { schema_version: 2, start_date: '2026-01-01', end_date: '2026-01-30', end_label: 'Target finish date' };
+    const sections = ReadingQuarter.blankSections();
+    sections[0].books = ['A', 'B', 'C'].map((id, index) => ({
+      ...ReadingQuarter.newBook(sections[0].label, id, 1, 100), id, number: index + 1,
+    }));
+    const history = { schema_version: 2, sessions: {
+      A: [{ id: 'A-first', date: '2026-01-20', current_page: 30 }],
+      B: [{ id: 'B-first', date: '2026-01-21', current_page: 20 }], C: [],
+    } };
+    for (const book of sections[0].books) recalculateReadingHistory(book, history.sessions[book.id], sections[0].label);
+    await writeBundleFiles({ 'plan.json': plan,
+      'books.json': withPlanBaselines({ schema_version: 2, sections }, plan), 'sessions.json': history });
+    const base = readBundleFiles();
+    const branch = async (changed, density, finished, date, { deadline, start, source = base } = {}) => {
+      const { books, sessions } = structuredClone(source);
+      const section = books.sections[0];
+      if (changed) section.books.find(book => book.id === changed).page_density = density;
+      if (deadline) section.books[0].deadline_override = deadline;
+      const rows = sessions.sessions[finished];
+      rows.push({ id: `${finished}-last`, date, current_page: 100 });
+      recalculateReadingHistory(section.books.find(book => book.id === finished), rows, section.label);
+      const updated = changed ? withPlanBaselines(books, plan, ['Physical books'], { replan: true, sessionsByBook: sessions.sessions }) : books;
+      if (start) {
+        const a = updated.sections[0].books[0];
+        a.start_date_override = start;
+        Object.assign(a.baseline_schedule, { start_date: start, daily_target: 0 });
+      }
+      if (deadline === null) {
+        const api = window.ReadingSchedule;
+        const [physical] = api.sectionsFromBooksFile(updated);
+        const baselines = api.stateFromBundle(plan, updated).baselines;
+        const a = updated.sections[0].books[0];
+        api.applyDeadlineOverride(physical, baselines, physical.books[0], null, plan.end_date, api.today(), []);
+        a.deadline_override = null;
+        a.baseline_schedule = api.serializeBaseline(baselines.A);
+      }
+      return { lineage: source.encoded.lineage, ...await encodeBundleChanges(source, { 'books.json': updated, 'sessions.json': sessions }) };
+    };
+    const completed = await branch('B', 'light', 'A', '2026-01-21');
+    const unfinished = await branch('C', 'dense', 'B', '2026-01-22');
+    const overridden = await branch('C', 'dense', 'B', '2026-01-22', { deadline: '2026-01-26' });
+    const pinned = await branch('B', 'light', 'A', '2026-01-21', { start: '2026-01-06' });
+    const densityOnly = await branch('B', 'light', 'B', '2026-01-22');
+    const completionOnly = await branch(null, null, 'A', '2026-01-21');
+    const manualBooks = structuredClone(base.books);
+    manualBooks.sections[0].books[0].deadline_override = '2026-01-25';
+    const manualBase = readBundleFiles({ lineage: base.encoded.lineage, ...await encodeBundleChanges(base, {
+      'books.json': withPlanBaselines(manualBooks, plan),
+    }) });
+    const completedWithManual = await branch('B', 'light', 'A', '2026-01-21', { source: manualBase });
+    const cleared = await branch('C', 'dense', 'B', '2026-01-22', { deadline: null, source: manualBase });
+    const results = { ordinary: [], manual: [], combined: [], matching: [], cleared: [] };
+    for (const [key, left, right, origin = base.encoded] of [
+      ['ordinary', completed, unfinished], ['manual', completed, overridden], ['combined', pinned, overridden],
+      ['matching', completionOnly, densityOnly], ['cleared', completedWithManual, cleared, manualBase.encoded],
+    ]) {
+      for (const branches of [[left, right], [right, left]]) {
+        const { conflicts, snapshot } = await mergeReadingSnapshots(origin, ...branches, new Map());
+        const merged = readBundleFiles(snapshot);
+        results[key].push({ conflicts, books: merged.books.sections[0].books, sessions: merged.sessions.sessions });
+      }
+    }
+    return results;
+  });
+  for (const { books, sessions, conflicts } of result.ordinary) {
+    expect(conflicts).toEqual([]);
+    expect.soft(books[0]).toMatchObject({ current_page: 100, baseline_schedule: { start_date: '2026-01-01', deadline: '2026-01-10', daily_target: 10 } });
+    expect.soft(books[1]).toMatchObject({ current_page: 100, page_density: 'light',
+      baseline_schedule: { start_date: '2026-01-21', deadline: '2026-01-24', daily_target: 20 } });
+    expect.soft(books[2]).toMatchObject({ page_density: 'dense', baseline_schedule: { start_date: '2026-01-25', deadline: '2026-01-30' } });
+    expect(sessions.B.at(-1)).toMatchObject({ date: '2026-01-22', current_page: 100, pages_read: 80 });
+  }
+  for (const { books, conflicts } of result.manual) {
+    expect(conflicts).toEqual([]);
+    expect(books[0]).toMatchObject({ current_page: 100, deadline_override: '2026-01-26',
+      baseline_schedule: { deadline: '2026-01-26' } });
+  }
+  for (const { books, conflicts } of result.combined) {
+    expect(conflicts).toEqual([]);
+    expect(books[0]).toMatchObject({ current_page: 100, start_date_override: '2026-01-06', deadline_override: '2026-01-26',
+      baseline_schedule: { start_date: '2026-01-06', deadline: '2026-01-26' } });
+  }
+  for (const { books, conflicts } of result.matching) {
+    expect(conflicts).toEqual([]);
+    expect.soft(books[0]).toMatchObject({ current_page: 100, baseline_schedule: { start_date: '2026-01-01', deadline: '2026-01-10', daily_target: 10 } });
+    expect(books[1].baseline_schedule).toMatchObject({ start_date: '2026-01-25', deadline: '2026-01-26', daily_target: 40 });
+    expect(books[2].baseline_schedule).toMatchObject({ start_date: '2026-01-27', deadline: '2026-01-30', daily_target: 25 });
+  }
+  for (const { books, conflicts } of result.cleared) {
+    expect(conflicts).toEqual([]);
+    expect.soft(books[0]).toMatchObject({ current_page: 100, deadline_override: null, baseline_schedule: { deadline: '2026-01-30' } });
+  }
+});
+
+test('a pinned rest-day start extends an earlier automatic deadline to a reading day only within the plan', async ({ page }) => {
+  await page.goto('./');
+  const result = await page.evaluate(() => {
+    const api = window.ReadingSchedule, today = '2026-01-21', pinned = '2026-01-26';
+    const run = (restEnd, manual) => {
+      const [section] = api.sectionsFromBooksFile({ sections: [{ label: 'Physical books', books: [
+        { id: 'pinned', start_page: 1, end_page: 20, page_density: 'light', start_date_override: pinned, deadline_override: manual },
+        { id: 'next', start_page: 1, end_page: 200, page_density: 'dense' },
+      ] }] });
+      const end = '2026-01-30', rest = [{ start: pinned, end: restEnd }];
+      const baselines = api.calculateBaselines([section], today, end, rest, true);
+      return api.applyPersistedOverrides([section], baselines, end, today, rest).pinned;
+    };
+    return [run(pinned), run('2026-01-30'), run(pinned, pinned)];
+  });
+  expect(result).toEqual([
+    { startDate: '2026-01-26', deadline: '2026-01-27', dailyTarget: 20 },
+    { startDate: '2026-01-26', deadline: '2026-01-26', dailyTarget: 0 },
+    { startDate: '2026-01-26', deadline: '2026-01-26', dailyTarget: 0 },
+  ]);
+});
+
+test('Original plan starts at the frozen replan position and holds it across rest and later reading', async ({ page }) => {
+  await installPaperPlan(page, { from: 8, to: 107, position: 67, end: '2026-01-31',
+    rest: [{ start_date: '2026-01-22', end_date: '2026-01-22' }] });
+  const nav = page.getByRole('navigation', { name: 'Main navigation' });
+  await nav.getByRole('button', { name: 'Books', exact: true }).click();
+  await openBook(page, 'Paper');
+  await pickDensity(densityPicker(page.locator('#book-detail')), 'dense');
+  await saveDetail(page);
+  const baseline = () => page.evaluate(() => readBundleFiles().books.sections[0].books[0].baseline_schedule);
+  const saved = await baseline();
+  expect(saved).toMatchObject({ start_date: '2026-01-21', deadline: '2026-01-31', daily_target: 4 });
+
+  const svg = page.locator('#charts svg'), readout = svg.locator('.chart-day-readout');
+  const inspect = async (day) => {
+    const x = await svg.locator('[data-series="actual"]').evaluate((line, index) => line.points[index].x, day - 20);
+    await svg.click({ position: { x, y: 100 } });
+  };
+  const showOriginal = async () => {
+    await nav.getByRole('button', { name: 'Charts', exact: true }).click();
+    await page.getByRole('button', { name: 'Original plan', exact: true }).click();
+  };
+  await showOriginal();
+  await inspect(21);
+  await expect(readout).toContainText('Plan 71');
+  await inspect(22);
+  await expect(readout).toContainText('Plan 71');
+  await inspect(20);
+  await expect(readout).toContainText('Jan 20');
+  await expect(readout).not.toContainText('Plan');
+  expect(saved.opening_pages).toBe(60);
+
+  await page.clock.setFixedTime(new Date('2026-01-23T12:00:00'));
+  await nav.getByRole('button', { name: 'Session', exact: true }).click();
+  await page.locator('#session-date').fill('2026-01-23');
+  await logPage(page, '75');
+  await nav.getByRole('button', { name: 'Books', exact: true }).click();
+  await openBook(page, 'Paper');
+  await fillBook(page, { title: 'Renamed' });
+  await saveDetail(page);
+  expect(await baseline()).toEqual(saved);
+  await page.reload();
+  await showOriginal();
+  await inspect(21);
+  await expect(readout).toContainText('Plan 71');
+  await inspect(23);
+  await expect(readout).toContainText('Plan 75');
+});
+
+for (const kind of ['Deadline', 'Start date']) {
+  test(`${kind} override refreshes the Original plan opening after a density replan`, async ({ page }) => {
+    await installPaperPlan(page, { from: 8, to: 107, position: 67, end: '2026-01-31' });
+    const nav = page.getByRole('navigation', { name: 'Main navigation' });
+    await nav.getByRole('button', { name: 'Books', exact: true }).click();
+    await openBook(page, 'Paper');
+    await pickDensity(densityPicker(page.locator('#book-detail')), 'dense');
+    await saveDetail(page);
+    if (kind === 'Start date') {
+      await page.clock.setFixedTime(new Date('2026-01-22T12:00:00'));
+      await nav.getByRole('button', { name: 'Session', exact: true }).click();
+      await page.locator('#session-date').fill('2026-01-22');
+      await logPage(page, '75');
+      await nav.getByRole('button', { name: 'Books', exact: true }).click();
+    }
+    await openBook(page, 'Paper');
+    await chooseDate(page, page.getByLabel(`${kind} override`, { exact: true }), kind === 'Deadline' ? '2026-01-25' : '2026-01-23');
+    await saveDetail(page);
+    await nav.getByRole('button', { name: 'Charts', exact: true }).click();
+    if (kind === 'Start date') {
+      await toggleChartAll(page);
+      await page.keyboard.press('Escape');
+    }
+    await page.getByRole('button', { name: 'Original plan', exact: true }).click();
+    const svg = page.locator('#charts svg');
+    const x = await svg.locator('[data-series="actual"]').evaluate((line, index) => line.points[index].x, kind === 'Deadline' ? 1 : 3);
+    await svg.click({ position: { x, y: 100 } });
+    await expect(svg.locator('.chart-day-readout')).toContainText(kind === 'Deadline' ? 'Plan 75' : 'Plan 79');
+    const opening = await page.evaluate(() => readBundleFiles().books.sections[0].books[0].baseline_schedule.opening_pages);
+    expect(opening).toBe(kind === 'Deadline' ? 60 : 68);
+  });
+}
+
+test('a deadline override refreshes only the anchored baselines it recalculates in a group', async ({ page }) => {
+  await page.goto('./');
+  const baselines = await page.evaluate(() => {
+    const schedule = window.ReadingSchedule;
+    const baseline = { start_date: '2026-01-16', deadline: '2026-01-31', daily_target: 4 };
+    const file = { sections: [{ label: 'Physical books', simultaneous_groups: [['a', 'b', 'c']], books: [
+      { id: 'a', pages: 100, current_page: 40, baseline_schedule: { ...baseline, opening_pages: 20 } },
+      { id: 'b', pages: 100, current_page: 50, baseline_schedule: { ...baseline, opening_pages: 30 } },
+      { id: 'c', pages: 100, current_page: 25, baseline_schedule: baseline },
+      { id: 'd', pages: 100, current_page: 60, baseline_schedule: { ...baseline, opening_pages: 45 } },
+    ] }] };
+    const [section] = schedule.sectionsFromBooksFile(file);
+    const state = schedule.stateFromBundle({ start_date: '2026-01-16', end_date: '2026-01-31' }, file);
+    schedule.applyDeadlineOverride(section, state.baselines, section.books[0], '2026-01-25', state.endDate, '2026-01-21', []);
+    return state.baselines;
+  });
+  expect(baselines.a).toMatchObject({ deadline: '2026-01-25', dailyTarget: 12, openingPages: 40 });
+  expect(baselines.b).toMatchObject({ startDate: '2026-01-21', deadline: '2026-01-31', openingPages: 50 });
+  expect(baselines.c).not.toHaveProperty('openingPages');
+  expect(baselines.d).toMatchObject({ startDate: '2026-01-16', dailyTarget: 4, openingPages: 45 });
 });

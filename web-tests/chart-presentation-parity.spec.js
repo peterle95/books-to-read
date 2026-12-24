@@ -125,7 +125,7 @@ test('charts fill available height with labelled axes while controls stay in the
     const legend = page.locator('#chart-forecast');
     await expect(legend).toContainText('Estimated finish range:');
     await expect(legend).toHaveCSS('color', 'rgb(124, 58, 237)');
-    const left = svg.locator('text').filter({ hasText: /^Pages$/ });
+    const left = svg.locator('text').filter({ hasText: /^Page$/ });
     const daily = svg.locator('.chart-daily-label');
     await expect(daily).toHaveText('Pages/day');
     await expect(left).toHaveAttribute('transform', /^rotate\(-90 /);
@@ -429,8 +429,96 @@ async function checkChartToday(page, target, read, need) {
   ]);
 }
 
+async function inspectChartToday(svg) {
+  const x = await svg.locator('line[stroke="#9f3a2b"]').first().getAttribute('x1');
+  await svg.click({ position: { x: Number(x), y: 100 } });
+}
+
 test.describe('reading dates', () => {
   test.use({ timezoneId: 'UTC', viewport: { width: 390, height: 844 } });
+
+  test('a non-1 paperback chart shows Session page numbers without changing daily pace', async ({ page }) => {
+    const baseline_schedule = { start_date: '2026-12-08', deadline: '2026-12-27', daily_target: 6 };
+    await importPaperPlan(page, [{ id: 'paper', number: 1, title: 'Paper', start_page: 8, end_page: 127,
+      current_page: 68, baseline_schedule }], { paper: [
+      { id: 'first', date: '2026-12-09', current_page: 12, pages_read: 5 },
+      ...Array.from({ length: 8 }, (_, index) => ({ id: `page-${index}`, date: `2026-12-${10 + index}`,
+        current_page: 19 + 7 * index, pages_read: 7 })),
+    ] });
+    await page.getByRole('button', { name: 'Session', exact: true }).click();
+    await expect(page.locator('.session-metrics strong')).toHaveText(['74', '6']);
+
+    await page.getByRole('button', { name: 'Charts', exact: true }).click();
+    const svg = page.locator('#charts svg');
+    const readout = svg.locator('.chart-day-readout text');
+    await inspectChartToday(svg);
+    await expect(readout).toHaveText(['Dec 18', 'Target 74 · Read 68', 'Need 6/day']);
+    await expect(svg.locator('.chart-left-tick')).toHaveText(['7', '37', '67', '97', '127']);
+    await expect(svg.getByRole('img')).toHaveAccessibleDescription(/Page number \(top\); pages\/day \(bottom strip\)/);
+
+    await page.getByRole('button', { name: 'Original plan', exact: true }).click();
+    await openChartPanel(page, 'view');
+    await page.getByRole('button', { name: 'Metrics', exact: true }).click();
+    await page.getByRole('tab', { name: 'Forecast' }).click();
+    await page.getByRole('spinbutton', { name: 'Physical books pace in pages per reading day' }).fill('4');
+    await page.locator('#metrics-close').click();
+
+    // The lines, including both ends of the band, use the same page scale as the readout.
+    const plotted = await svg.evaluate(element => {
+      const points = key => element.querySelector(`[data-series="${key}"]`).points;
+      const tomorrow = points('target')[1];
+      const ticks = [...element.querySelectorAll('.chart-left-tick')];
+      const bottom = Number(ticks[0].getAttribute('y')) - 4, top = Number(ticks.at(-1).getAttribute('y')) - 4;
+      const pageAt = ({ y }) => Math.round(7 + 120 * (bottom - y) / (bottom - top));
+      const at = (line) => [...line].find(({ x }) => x === tomorrow.x);
+      const band = [...element.querySelector('.chart-projection-range').points].filter(({ x }) => x === tomorrow.x);
+      return { x: tomorrow.x, pages: ['actual', 'target', 'projection', 'trial', 'planned'].map(key => pageAt(at(points(key)))),
+        band: band.map(pageAt) };
+    });
+    expect(plotted.pages).toEqual([68, 80, 75, 72, 79]);
+    expect(plotted.band).toEqual([75, 75]);
+    await svg.click({ position: { x: plotted.x, y: 100 } });
+    await expect(readout).toHaveText(['Dec 19', 'Target 80 · Projected 75', 'What if 72', 'Plan 79', 'Need 7/day']);
+  });
+
+  test('saved charts distinguish an untouched book from page zero and preserve listening amounts', async ({ page }) => {
+    const baseline_schedule = { start_date: '2026-12-08', deadline: '2026-12-27', daily_target: 1 };
+    await page.clock.setFixedTime(new Date('2026-12-18T12:00:00Z'));
+    await importFixture(page, {
+      'plan.json': { schema_version: 2, start_date: '2026-12-08', end_date: '2026-12-27', end_label: 'Quarter end' },
+      'books.json': { schema_version: 2, sections: [
+        { label: 'Physical books', simultaneous_groups: [], books: [] },
+        { label: 'Digital books', simultaneous_groups: [], books: [{ id: 'digital', number: 1, title: 'Digital',
+          start_page: 0, end_page: 9, current_page: 0, baseline_schedule }] },
+        { label: 'Audiobooks', simultaneous_groups: [], books: [{ id: 'audio', number: 1, title: 'Audio',
+          start_time_seconds: 600, end_time_seconds: 1800, current_time_seconds: 1200, baseline_schedule }] },
+      ] },
+      'sessions.json': { schema_version: 2, sessions: {
+        digital: [{ id: 'page-zero', date: '2026-12-18', current_page: 0, pages_read: 1 }],
+        audio: [{ id: 'listen', date: '2026-12-17', current_time_seconds: 1200, time_listened_seconds: 600 }],
+      } },
+    });
+    await page.reload();
+    await page.getByRole('button', { name: 'Session', exact: true }).click();
+    await page.getByRole('button', { name: 'Choose Digital books' }).click();
+    await expect(page.locator('.session-metrics strong')).toHaveText(['9', '1']);
+
+    await page.getByRole('button', { name: 'Charts', exact: true }).click();
+    const svg = page.locator('#charts svg');
+    const readout = svg.locator('.chart-day-readout text');
+    await inspectChartToday(svg);
+    await expect(readout).toHaveText(['Dec 18', 'Target 9 · Read 0', 'Need 1/day']);
+    await expect(svg.locator('.chart-left-tick').first()).toHaveText('-1');
+    await expect(svg.locator('.chart-left-tick').last()).toHaveText('9');
+    const startX = await svg.locator('[data-series="actual"]').evaluate(line => line.points[0].x);
+    await svg.click({ position: { x: startX, y: 100 } });
+    await expect(readout).toHaveText(['Dec 8', 'Read: no pages', 'Pages/day 0']);
+
+    await chooseChartBook(page, 'Audiobooks', '1. Audio');
+    await inspectChartToday(svg);
+    await expect(readout).toHaveText(['Dec 18', 'Target 0:11:00 · Read 0:10:00', 'Need 0:01:00/day']);
+    await expect(svg.locator('.chart-left-tick')).toHaveText(['0:00:00', '0:05:00', '0:10:00', '0:15:00', '0:20:00']);
+  });
 
   test('a future finish keeps Paper in both default pickers until its reading day', async ({ page }) => {
     // Schema 2 also accepts an unpadded day, which sorts after "18" as text.

@@ -122,6 +122,10 @@ window.validateBundleContents = (values, nonIntegers) => {
           date(baseline.start_date, `${path}.baseline_schedule.start_date`);
           date(baseline.deadline, `${path}.baseline_schedule.deadline`);
           if (typeof baseline.daily_target !== 'number' || !Number.isFinite(baseline.daily_target) || baseline.daily_target < 0) fail(path, 'invalid baseline daily target');
+          if (baseline.opening_pages != null) {
+            if (audio) fail(path, 'opening pages require a page range');
+            progress(baseline, 'opening_pages', 0, total, `${path}.baseline_schedule.opening_pages`);
+          }
         }
         for (const key of ['deadline_override', 'start_date_override', 'target_completed_date']) {
           if (raw[key] != null && raw[key] !== '') date(raw[key], `${path}.${key}`);
