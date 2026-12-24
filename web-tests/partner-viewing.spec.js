@@ -1,5 +1,6 @@
 const { test, expect } = require('@playwright/test');
-const { fixtureBundle, sha256 } = require('./fixture-bundle');
+const { fixtureBundle, sha256, setFixtureTime } = require('./fixture-bundle');
+const { chooseChartBook } = require('./chart-menu-helpers');
 const root = 'https://partner-viewing.supabase.co';
 const owner = '10000000-0000-4000-8000-000000000001';
 const partner = '10000000-0000-4000-8000-000000000002';
@@ -239,6 +240,33 @@ test('desktop browsing includes queued quarters, all formats, preferences and re
   await page.getByRole('button', { name: 'Done', exact: true }).click();
   await expect(page.locator('#session-position')).toHaveValue('42');
   expect(await ownRecords(page)).toEqual(before);
+});
+
+test('a saved partner-plan chart shows actual page numbers without writes', async ({ page }) => {
+  await setFixtureTime(page);
+  const { library, requests } = await setup(page);
+  const archived = changed(library.saved[0].snapshot, 'books.json', books => {
+    Object.assign(books.sections[1].books[0], { start_page: 41, end_page: 160, current_page: 60 });
+  });
+  library.saved[0].snapshot = changed(archived, 'sessions.json', file => {
+    file.sessions.digital[0].current_page = 60;
+  });
+  const before = await ownRecords(page);
+  await open(page);
+  await choosePlan(page, 'saved:0');
+  const frame = page.frameLocator('#partner-library-frame');
+  await frame.getByRole('button', { name: 'Charts', exact: true }).click();
+  await chooseChartBook(frame, 'Digital books', '1. Digital history');
+  const chart = frame.locator('#charts svg');
+  const ticks = chart.locator('.chart-left-tick');
+  await expect(ticks.first()).toHaveText('40');
+  await expect(ticks.last()).toHaveText('160');
+  const todayX = await chart.locator('line[stroke="#9f3a2b"]').first().getAttribute('x1');
+  await chart.click({ position: { x: Number(todayX), y: 100 } });
+  await expect(chart.locator('.chart-day-readout text').filter({ hasText: /\bRead 60$/ })).toBeVisible();
+  await page.getByRole('button', { name: 'Return to my library', exact: true }).click();
+  expect(await ownRecords(page)).toEqual(before);
+  expect(requests.filter(name => /save|start|archive|offer|resolve/.test(name))).toEqual([]);
 });
 
 test('partner deletion markers and retained tombstones apply to saved plans, not viewer-local deletion state', async ({ page }) => {
