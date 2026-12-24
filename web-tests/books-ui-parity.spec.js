@@ -233,7 +233,7 @@ test('Books overrides apply on Save, keep fresh saved data and leave storage alo
   // A title edit saves even when a date is rejected, and the message says so.
   await page.locator('#book-title').fill('Renamed');
   await detail(page).getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(page.locator('#book-detail-status')).toHaveText(/^Title and pages saved\. .*after the deadline/);
+  await expect(page.locator('#book-detail-status')).toHaveText(/^Book details saved\. .*after the deadline/);
   await settle(page);
   expect((await snapshot()).books.sections[0].books[0]).toMatchObject({ title: 'Renamed', start_date_override: '2030-01-03', deadline_override: '2030-02-01' });
 

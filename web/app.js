@@ -544,13 +544,20 @@ const calculatePlanBaselines = (sections, start, end, restDays, remaining = fals
   return baselines;
 };
 
-const withPlanBaselines = (books, plan, changedLabels = books.sections.map((section) => section.label), remaining = false) => {
-  const sections = books.sections.filter((section) => changedLabels.includes(section.label));
-  const baselines = calculatePlanBaselines(window.ReadingSchedule.sectionsFromBooksFile({ ...books, sections }), plan.start_date, plan.end_date, plan.rest_days, remaining);
+const withPlanBaselines = (books, plan, changedLabels = books.sections.map((section) => section.label), { remaining = false, replan = false } = {}) => {
+  const { today, parseDate, sectionsFromBooksFile } = window.ReadingSchedule;
+  const currentDay = today();
+  const inProgress = replan && parseDate(plan.start_date) <= parseDate(currentDay) && parseDate(currentDay) <= parseDate(plan.end_date);
+  const sections = sectionsFromBooksFile({ sections: books.sections.filter(section => changedLabels.includes(section.label)) });
+  if (inProgress) {
+    for (const section of sections) section.books = section.books.filter(book => book.remaining > 0);
+  }
+  const baselines = calculatePlanBaselines(sections, inProgress ? currentDay : plan.start_date, plan.end_date, plan.rest_days, remaining || inProgress);
   return { ...books, sections: books.sections.map((section) => changedLabels.includes(section.label) ? ({
     ...section, baseline_needs_recalculation: false,
     books: section.books.map((book) => {
       const baseline = baselines[String(book.id).trim()];
+      if (inProgress && !baseline) return book;
       return { ...book, baseline_schedule: baseline
         ? { start_date: baseline.startDate, deadline: baseline.deadline, daily_target: baseline.dailyTarget } : null };
     }),
@@ -773,8 +780,16 @@ document.querySelector('#close-rest-days').addEventListener('click', () => restD
 const quarterDialog = document.querySelector('#quarter-dialog');
 const quarterDraftStatus = document.querySelector('#quarter-draft-status');
 const quarterBookForm = document.querySelector('#quarter-book-form');
+const mountPageDensity = (form) => {
+  const field = form.querySelector('[data-page-density]');
+  field.append(document.querySelector('#page-density-options').content.cloneNode(true));
+  return field.querySelector('select');
+};
+const quarterDensity = mountPageDensity(quarterBookForm);
 const quarterSection = document.querySelector('#quarter-section');
 window.AndroidControls.select(quarterSection);
+const showQuarterDensity = () => { quarterDensity.parentElement.hidden = quarterSection.value !== 'Physical books'; };
+quarterSection.addEventListener('change', showQuarterDensity);
 const quarterTitle = document.querySelector('#quarter-title');
 const quarterFrom = document.querySelector('#quarter-from');
 const quarterTo = document.querySelector('#quarter-to');
@@ -931,7 +946,7 @@ activateQueuedQuarter.addEventListener('click', async () => {
     const { erased_books, erasure_versions, erasure_tokens, erasure_ancestors } = current.sessions;
     await writeBundleFiles({
       'plan.json': plan,
-      'books.json': withPlanBaselines({ schema_version: 2, sections: next.sections }, plan, undefined, true),
+      'books.json': withPlanBaselines({ schema_version: 2, sections: next.sections }, plan, undefined, { remaining: true }),
       'sessions.json': { schema_version: 2, sessions: next.sessions, erased_books, erasure_versions, erasure_tokens, erasure_ancestors },
     }, true, window.ReadingPlanHistory.start);
     scheduleState = null;
@@ -970,10 +985,13 @@ newPlanAddBook.addEventListener('click', () => {
     <label>Book name <input name="title" required></label>
     <label><span>Start page</span><input name="from" value="1" inputmode="numeric" required></label>
     <label><span>End page</span><input name="to" inputmode="numeric" required></label>
+    <label data-page-density>Page density</label>
     <button type="button">Remove book</button>`;
-  const type = row.querySelector('select');
+  const type = row.querySelector('[name="type"]');
+  const density = mountPageDensity(row);
   const from = row.querySelector('[name="from"]'), to = row.querySelector('[name="to"]');
   type.addEventListener('change', () => {
+    density.parentElement.hidden = type.value !== 'Physical books';
     const audio = type.value === 'Audiobooks';
     const unit = audio ? 'time' : 'page';
     from.previousElementSibling.textContent = `Start ${unit}`;
@@ -1025,14 +1043,15 @@ newPlanForm.addEventListener('submit', async (event) => {
     try { if (finish === window.ReadingQuarter.periodEnd(start)) endLabel = 'Quarter end'; } catch { /* an out-of-range start keeps the target label */ }
     const sections = window.ReadingQuarter.blankSections();
     for (const row of newPlanBooks.children) {
-      const section = sections.find((item) => item.label === row.querySelector('select').value);
+      const section = sections.find((item) => item.label === row.querySelector('[name="type"]').value);
       const audio = section.label === 'Audiobooks';
       const title = row.querySelector('[name="title"]').value.trim();
       if (!title) throw new Error('Enter a book name for each book, or remove the empty row.');
       const from = window.parseBookField(row.querySelector('[name="from"]').value, audio);
       const to = window.parseBookField(row.querySelector('[name="to"]').value, audio);
       if (from < 0 || to < from) throw new Error(`${title}: the end ${audio ? 'time' : 'page'} must be at or after the start, and neither can be negative.`);
-      section.books.push({ ...window.ReadingQuarter.newBook(section.label, title, from, to), number: section.books.length + 1 });
+      const density = row.querySelector('[name="page-density"]').value;
+      section.books.push({ ...window.ReadingQuarter.newBook(section.label, title, from, to, density), number: section.books.length + 1 });
     }
     const plan = {
       schema_version: 2, start_date: start, end_date: end, end_label: endLabel, rest_days: [],
@@ -1127,6 +1146,7 @@ const renderQuarterDraft = () => {
   }));
   if (chosen) quarterSection.value = chosen;
   window.AndroidControls.syncSelect(quarterSection);
+  showQuarterDensity();
   const items = [];
   for (const section of quarterDraft.sections) {
     const audio = section.label === 'Audiobooks';
@@ -1144,6 +1164,7 @@ const renderQuarterDraft = () => {
         quarterTitle.value = book.title;
         quarterFrom.value = audio ? window.formatReadingTime(from) : from;
         quarterTo.value = audio ? window.formatReadingTime(to) : to;
+        quarterDensity.value = book.page_density ?? 'standard';
         renderQuarterDraft();
         quarterTitle.focus();
       });
@@ -1193,7 +1214,7 @@ const storePlannedBook = (replace) => {
     const source = quarterDraft.sections.find((item) => item.books.some((book) => book.id === editingPlannedBook));
     if (replace && !source) throw new Error('Select a planned book first.');
     resolvePlannedGroups();
-    const book = window.ReadingQuarter.newBook(section.label, title, from, to);
+    const book = window.ReadingQuarter.newBook(section.label, title, from, to, quarterDensity.value);
     if (replace) {
       book.id = editingPlannedBook;
       const index = source.books.findIndex((item) => item.id === book.id);

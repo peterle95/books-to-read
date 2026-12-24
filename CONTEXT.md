@@ -56,6 +56,10 @@ _Avoid_: Custom pace, reschedule
 
 ## Book relationships
 
+**Page density**:
+A reader's estimate of how long a page in a physical book takes to read: Light, Standard, or Dense. Density changes how books share reading days, not how their pages are counted.
+_Avoid_: Page count, font size, observed reading pace
+
 **Simultaneous group**:
 A consecutive set of books planned as one shared reading stream, normally sharing a start date and deadline while their daily targets are split by their remaining work.
 _Avoid_: Bundle, series

@@ -83,10 +83,14 @@ test('one validated Save preserves other file bytes, stable IDs, positions and g
   await open(page);
   await page.getByRole('button', { name: 'Physical books — Second', exact: true }).click();
   await fields(page, 'Renamed', 'Physical books', '2', '22');
+  const density = page.locator('#quarter-dialog').getByLabel('Page density');
+  await expect(density).toHaveValue('standard');
+  await density.selectOption('dense');
   await page.getByRole('button', { name: 'Update selected', exact: true }).click();
   await expect(page.locator('#quarter-list button')).toHaveText(['Physical books — First', 'Physical books — Renamed', 'Physical books — Third']);
   await page.getByRole('button', { name: 'Physical books — First', exact: true }).click();
   await fields(page, 'Moved audio', 'Audiobooks', '00:00', '01:30:00');
+  await expect(density).toBeHidden();
   await page.getByRole('button', { name: 'Update selected', exact: true }).click();
   await page.getByRole('button', { name: 'Physical books — Third', exact: true }).click();
   await fields(page, 'Also audio', 'Audiobooks', '0:01:00', '0:02:00');
@@ -104,11 +108,16 @@ test('one validated Save preserves other file bytes, stable IDs, positions and g
   const planned = saved.books.planned_quarter;
   expect(planned.start_date).toBe('2030-04-01');
   expect(planned.sections[0].books.map((book) => [book.id, book.title, book.number])).toEqual([['Second', 'Renamed', 1]]);
+  expect(planned.sections[0].books[0].page_density).toBe('dense');
   expect(planned.sections[0].simultaneous_groups).toEqual([]);
   expect(planned.sections[2].books.map((book) => [book.id, book.number])).toEqual([['First', 1], ['Third', 2]]);
   expect(planned.sections[2].books[0]).toMatchObject({ start_time_seconds: 0, end_time_seconds: 5400, current_time_seconds: null, time_listened_seconds: 0 });
   expect(planned.sections[2].books[0]).not.toHaveProperty('start_page');
   expect(await exportPlannedQuarter(page)).toEqual(planned);
+  expect(await page.evaluate(() => {
+    const { books } = readBundleFiles();
+    return ReadingQuarter.activate(books, books.planned_quarter.start_date).sections[0].books[0].page_density;
+  })).toBe('dense');
 });
 
 test('removing a grouped book retains consecutive survivors and renumbers them', async ({ page }) => {

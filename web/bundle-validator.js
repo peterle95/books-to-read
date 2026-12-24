@@ -89,6 +89,9 @@ window.validateBundleContents = (values, nonIntegers) => {
         ids.add(id);
         if ('reading_sessions' in raw) fail(path, 'reading history belongs in sessions.json');
         if (raw.title === undefined || (typeof raw.title === 'string' && !raw.title.trim())) fail(path, 'title is required');
+        if ('page_density' in raw && (label !== 'Physical books' || !['light', 'standard', 'dense'].includes(raw.page_density))) {
+          fail(path, 'page_density must be light, standard, or dense and is only for physical books');
+        }
         let start, end;
         if (audio) {
           if ('start_time_seconds' in raw && 'end_time_seconds' in raw) {

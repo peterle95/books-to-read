@@ -2,6 +2,8 @@
 (() => {
   const DAY_MS = 86400000;
   const AUDIOBOOKS = 'Audiobooks';
+  const PHYSICAL_BOOKS = 'Physical books';
+  const densityEffect = { light: -1, standard: 0, dense: 1 };
 
   const parse = (value) => {
     // The desktop bundle accepts non-padded month and day numbers.
@@ -110,6 +112,7 @@
       title: typeof book.title === 'string' ? book.title : String(book.title ?? ''),
       audio,
       baseline: book.baseline_schedule,
+      ...(label === PHYSICAL_BOOKS ? { density: book.page_density ?? 'standard' } : {}),
       deadlineOverride: book.deadline_override == null ? null : String(book.deadline_override),
       startDateOverride: book.start_date_override == null ? null : String(book.start_date_override),
       ...units(book, audio),
@@ -154,18 +157,13 @@
       const allocated = cumulativeDays - previousDays;
       const deadline = readingDayCount ? dayAt(start, end, restDays, Math.max(0, Math.min(cumulativeDays, readingDayCount) - 1)) : end;
       const groupStart = readingDayCount ? (allocated === 0 ? deadline : dayAt(start, end, restDays, previousDays) ?? end) : end;
-      for (const member of groupBooks) {
-        const work = workOf(member);
-        let dailyPages = 0;
-        if (work > 0 && groupWork > 0) dailyPages = groupBooks.length === 1 ? dailyPace : dailyPace * work / groupWork;
-        deadlines.push({ book: member, start: groupStart, deadline, dailyPages, status: deadline < end ? 'before end' : deadline === end ? 'on end date' : 'after end' });
-      }
+      for (const member of groupBooks) deadlines.push({ book: member, start: groupStart, deadline });
       previousDays = cumulativeDays;
     }
     return deadlines;
   };
 
-  // Baseline dates ignore rest days; rest days only reduce the days available for each target.
+  // Dates can be allocated by effort, but daily targets always use actual work.
   const restAdjustedTargets = (section, deadlines, restDays, workOf) => {
     const groupOf = new Map();
     for (const group of activeGroups(section)) for (const number of group) groupOf.set(number, group);
@@ -191,10 +189,17 @@
     for (const section of sections) {
       if (!section.books.length) continue;
       const workOf = remaining ? (book) => book.remaining : (book) => book.total;
-      const periodDays = countDays(start, end, remaining ? rest : []);
       const work = total(section.books.map(workOf));
-      const dailyPace = periodDays ? work / periodDays : 0;
-      const deadlines = calculateDeadlines(section, start, end, dailyPace, activeGroups(section), workOf, remaining ? rest : []);
+      const mixed = section.label === PHYSICAL_BOOKS &&
+        new Set(section.books.filter(book => workOf(book) > 0).map(book => book.density)).size > 1;
+      const allocationRest = remaining || mixed ? rest : [];
+      const periodDays = countDays(start, end, allocationRest);
+      // Half of the maximum tilt at 10 pages per reading day; never above 40%.
+      const tilt = mixed && periodDays ? 0.4 * work / (work + 10 * periodDays) : 0;
+      const effortOf = tilt ? book => workOf(book) * (1 + tilt * (densityEffect[book.density] ?? 0)) : workOf;
+      const effort = tilt ? total(section.books.map(effortOf)) : work;
+      const dailyPace = periodDays ? effort / periodDays : 0;
+      const deadlines = calculateDeadlines(section, start, end, dailyPace, activeGroups(section), effortOf, allocationRest);
       const targets = restAdjustedTargets(section, deadlines, rest, workOf);
       for (const deadline of deadlines) {
         baselines[deadline.book.id] = {
@@ -276,7 +281,14 @@
         if (book.deadlineOverride) applyDeadlineOverride(section, baselines, book, book.deadlineOverride, planEndIso, todayIso, restDays, { persisted: true });
       }
       for (const book of section.books) {
-        if (book.startDateOverride) applyStartOverride(book, baselines, book.startDateOverride, baselines[book.id].startDate, todayIso, restDays);
+        if (!book.startDateOverride) continue;
+        const baseline = baselines[book.id];
+        // A redistributed automatic window must not end before a pinned start.
+        if (section.label === PHYSICAL_BOOKS && !book.deadlineOverride &&
+            parse(baseline.deadline) < parse(book.startDateOverride) && parse(book.startDateOverride) <= parse(planEndIso)) {
+          baseline.deadline = book.startDateOverride;
+        }
+        applyStartOverride(book, baselines, book.startDateOverride, baseline.startDate, todayIso, restDays);
       }
     }
     return baselines;

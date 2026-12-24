@@ -182,10 +182,11 @@ window.mergeReadingSnapshots = async (base, device, published, choices) => {
     const period = p => subset(p,['start_date','end_date']);
     Object.assign(plan,choose('Reading plan / incompatible dates',period(plans[1]),period(plans[2])));
   }
+  const densityOf = record => record?.fields.page_density ?? 'standard';
   const scheduleInputsFor = (p, ids, groups, map) => [
     p.start_date, p.end_date, p.rest_days || [], groups, ids.map(id => {
-      const { fields, range } = map.get(id);
-      return [id,range,fields.deadline_override || null,fields.start_date_override || null];
+      const record = map.get(id), { fields, range } = record;
+      return [id,range,fields.deadline_override || null,fields.start_date_override || null,densityOf(record)];
     }),
   ];
   for (const label of sections[2].keys()) {
@@ -237,6 +238,8 @@ window.mergeReadingSnapshots = async (base, device, published, choices) => {
 
     const inputs = scheduleInputsFor(plan,order,combinedKeys,kept);
     const fits = [2,1].filter(i => eq(inputs,scheduleInputsFor(plans[i],lists[i],groupKeys[i],maps[i])));
+    const replan = !fits.length && label === 'Physical books' &&
+      order.some(id => !maps[0].has(id) || densityOf(kept.get(id)) !== densityOf(maps[0].get(id)));
     const flag = 'baseline_needs_recalculation';
     const needs = fits.length === 1 ? sec[fits[0]][flag] : merge(`${label} / schedule status`,...sec.map(s => s[flag]));
     if (needs !== undefined) section[flag] = needs;
@@ -247,7 +250,8 @@ window.mergeReadingSnapshots = async (base, device, published, choices) => {
       const atIndex = existing.map(row => originals.get(row)).find(src => src.index === index);
       if (!atIndex || 'number' in atIndex.book) book.number = atIndex ? atIndex.book.number : index+1;
       const baseline = fits.length === 1 ? rows[fits[0]].baseline : fits.length === 2 ?
-        merge(`${label} / ${book.title} (${id}) / baseline schedule`,...rows.map(row => row?.baseline)) : undefined;
+        merge(`${label} / ${book.title} (${id}) / baseline schedule`,...rows.map(row => row?.baseline)) :
+        replan ? existing.find(row => row.baseline)?.baseline : undefined;
       if (baseline !== undefined) book.baseline_schedule = baseline;
 
       const historyFrom = existing.find(row => eq(row.range,v.range) && eq(row.events,v.events));
@@ -264,7 +268,7 @@ window.mergeReadingSnapshots = async (base, device, published, choices) => {
     if (books.length || sec[groupsFrom ?? 2].books) section.books = books;
     if (fits.length || !books.length) mergedSections.push(section);
     else {
-      try { mergedSections.push(withPlanBaselines({ sections: [section] },plan).sections[0]); }
+      try { mergedSections.push(withPlanBaselines({ sections: [section] },plan,undefined,{ replan }).sections[0]); }
       catch (error) { throw invalid(`${label} / combined baseline schedule`,error); }
     }
   }

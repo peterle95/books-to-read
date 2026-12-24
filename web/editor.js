@@ -7,6 +7,7 @@ const bookForm = document.querySelector('#book-form');
 const bookTitle = document.querySelector('#book-title');
 const bookFrom = document.querySelector('#book-from');
 const bookTo = document.querySelector('#book-to');
+const bookDensity = mountPageDensity(bookForm);
 const bookDates = {
   start: { input: document.querySelector('#book-start-override'), calendar: {}, field: 'start_date_override', auto: 'startDate' },
   deadline: { input: document.querySelector('#book-deadline-override'), calendar: {}, field: 'deadline_override', auto: 'deadline' },
@@ -51,10 +52,10 @@ const bookProgress = (book, label) => window.readingBookProgress(book, isAudioFo
 // Progress and title-only edits do not change what was originally scheduled.
 const scheduleInputs = (section) => JSON.stringify([
   section.simultaneous_groups,
-  section.books.map((book) => [book.id, book.start_page, book.end_page, book.start_time_seconds, book.end_time_seconds]),
+  section.books.map((book) => [book.id, book.start_page, book.end_page, book.start_time_seconds, book.end_time_seconds, book.page_density ?? 'standard']),
 ]);
 
-const editorAction = async (change, status = editorStatus) => {
+const editorAction = async (change, status = editorStatus, { replan = false } = {}) => {
   status.textContent = '';
   editorStatus.textContent = '';
   try {
@@ -85,7 +86,7 @@ const editorAction = async (change, status = editorStatus) => {
     const changedLabels = current.books.sections
       .filter((section) => scheduleInputs(section) !== previousScheduleInputs.get(section.label))
       .map((section) => section.label);
-    if (changedLabels.length) current.books = withPlanBaselines(current.books, current.plan, changedLabels);
+    if (changedLabels.length) current.books = withPlanBaselines(current.books, current.plan, changedLabels, { replan });
     await writeBundleFiles({ ...(legacy ? { 'plan.json': current.plan } : {}), 'books.json': current.books,
       ...(JSON.stringify(current.sessions) !== originalSessions ? { 'sessions.json': current.sessions } : {}) },
       false, undefined, changedLabels.length ? 'baseline' : null);
@@ -145,7 +146,7 @@ const parseBookField = (raw, audio) => {
 window.parseBookField = parseBookField;
 
 // Adds (at the end or before another book) or replaces one book; returns its ID.
-const saveBook = (current, { label, bookId, beforeId, title: rawTitle, from: rawFrom, to: rawTo }) => {
+const saveBook = (current, { label, bookId, beforeId, title: rawTitle, from: rawFrom, to: rawTo, density }) => {
   const section = findSection(current, label);
   if (!section) throw new Error('Import a bundle first.');
   groupIds(section);
@@ -160,11 +161,19 @@ const saveBook = (current, { label, bookId, beforeId, title: rawTitle, from: raw
   const from = rawFrom.trim() ? parseBookField(rawFrom, audio) : existing ? Number(audio ? existing.start_time_seconds : existing.start_page) : audio ? 0 : 1;
   const to = !rawTo.trim() && existing ? Number(audio ? existing.end_time_seconds : existing.end_page) : parseBookField(rawTo, audio);
   if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 0 || to < from) throw new Error('Set a valid whole-number range.');
-  const book = existing || window.ReadingQuarter.newBook(section.label, title, from, to);
+  const book = existing || window.ReadingQuarter.newBook(section.label, title, from, to, density);
+  const units = window.ReadingSchedule.units(book, audio);
   const originalFrom = Number(audio ? book.start_time_seconds ?? 0 : book.start_page ?? 1);
-  const originalTo = Number(audio ? book.end_time_seconds : book.end_page);
+  const originalTo = originalFrom + units.total - (audio ? 0 : 1);
   const rangeChanged = existing && (from !== originalFrom || to !== originalTo);
-  const completed = window.ReadingSchedule.units(book, audio).completed;
+  if (label === BOOK_FORMATS[0] && density !== (book.page_density ?? 'standard')) {
+    book.page_density = density;
+    if (existing && !rangeChanged) {
+      book.title = title;
+      return book.id;
+    }
+  }
+  const completed = units.completed;
   let currentPosition = completed > 0 ? originalFrom + completed - (audio ? 0 : 1)
     : (audio ? book.current_time_seconds : book.current_page) ?? null;
   const position = existing ? indexOf(existing.id) + 1 : insertAt != null ? insertAt + 1 : section.books.length + 1;
@@ -524,6 +533,8 @@ const openBookDetail = ({ label, bookId = null, beforeId = null }, trigger) => {
   detailStatus.textContent = '';
   showDeleteConfirm(false);
   const audio = isAudioFormat(label);
+  bookDensity.parentElement.hidden = detail.label !== BOOK_FORMATS[0];
+  bookDensity.value = book?.page_density ?? 'standard';
   if (book) {
     const from = Number(audio ? book.start_time_seconds ?? 0 : book.start_page ?? 1);
     const to = from + window.ReadingSchedule.units(book, audio).total - (audio ? 0 : 1);
@@ -536,7 +547,7 @@ const openBookDetail = ({ label, bookId = null, beforeId = null }, trigger) => {
     bookTo.value = '';
   }
   for (const date of Object.values(bookDates)) window.AndroidControls.sync(date.input, book?.[date.field] || '');
-  detail.initial = { title: bookTitle.value, from: String(bookFrom.value), to: String(bookTo.value) };
+  detail.initial = { title: bookTitle.value, from: String(bookFrom.value), to: String(bookTo.value), density: bookDensity.value };
   updateBookDetail(current);
   bookDetail.showModal();
   if (!book) bookTitle.focus();
@@ -579,13 +590,16 @@ bookForm.addEventListener('submit', async (event) => {
     for (const value of Object.values(values)) if (value) window.AndroidControls.parseDate(value);
   } catch (error) { detailStatus.textContent = error.message; return; }
   let savedId = detail.bookId;
-  const fields = { label: detail.label, bookId: detail.bookId, beforeId: detail.beforeId, title: bookTitle.value, from: bookFrom.value, to: bookTo.value };
+  const { label, bookId, beforeId } = detail;
+  const editable = { title: bookTitle.value, from: bookFrom.value, to: bookTo.value, density: bookDensity.value };
+  const fields = { label, bookId, beforeId, ...editable };
   // Only the dates changed: leave books.json alone so a rejected date writes nothing.
-  const bookChanged = !detail.bookId || ['title', 'from', 'to'].some((key) => fields[key] !== detail.initial[key]);
+  const bookChanged = !bookId || Object.keys(editable).some((key) => editable[key] !== detail.initial[key]);
+  const replan = label === BOOK_FORMATS[0] && (!bookId || editable.density !== detail.initial.density);
   if (bookChanged) {
-    if (!await editorAction((current) => { savedId = saveBook(current, fields); }, detailStatus)) return;
+    if (!await editorAction((current) => { savedId = saveBook(current, fields); }, detailStatus, { replan })) return;
     // A new book now exists; a second Save after a date error must not add it again.
-    Object.assign(detail, { bookId: savedId, beforeId: null, initial: { title: fields.title, from: fields.from, to: fields.to } });
+    Object.assign(detail, { bookId: savedId, beforeId: null, initial: editable });
   } else if (!detailBook(readBundleFiles()).book) { detailStatus.textContent = 'This book changed. Close it and choose it again.'; return; }
   const saved = () => readBundleFiles()?.books.sections.flatMap((section) => section.books).find((book) => book.id === savedId);
   let pending = Object.keys(bookDates).filter((kind) => (saved()?.[bookDates[kind].field] || '') !== values[kind]);
@@ -604,7 +618,7 @@ bookForm.addEventListener('submit', async (event) => {
   if (pending.length) {
     const message = detailStatus.textContent;
     updateBookDetail(readBundleFiles());
-    detailStatus.textContent = bookChanged ? `Title and pages saved. ${message}` : message;
+    detailStatus.textContent = bookChanged ? `Book details saved. ${message}` : message;
     return;
   }
   bookDetail.close();

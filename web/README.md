@@ -18,7 +18,7 @@ Record a reading session using a date and page reached, or audiobook time left. 
 
 ## CSV compatibility
 
-Import a CSV plan or export the current plan to CSV, including ranges, progress, rest days and simultaneous groups. Import validates before confirmation and replaces current books and history; an existing next-quarter plan is retained. CSV does not contain history, stable IDs, overrides or planned books, so it is not a complete backup. Use bundle ZIPs for complete transfers. Only open trusted CSVs in spreadsheet software, which may interpret titles as formulas.
+Import a CSV plan or export the current plan to CSV, including ranges, progress, rest days and simultaneous groups. Import validates before confirmation and replaces current books and history; an existing next-quarter plan is retained. CSV does not contain page density, history, stable IDs, overrides or planned books, so it is not a complete backup. Use bundle ZIPs for complete transfers. Only open trusted CSVs in spreadsheet software, which may interpret titles as formulas.
 
 ## Back up
 
@@ -31,6 +31,8 @@ The **Plan** screen opens on its **Plan** section each time you return. Use the 
 In **Plan → New plan**, choose the start and finish dates and optionally add books. Replacing an existing plan clears its books, reading history, rest days, and queued quarter only after the new plan saves. **Reading schedule** shows the saved baseline in pages for physical and digital books and seconds for audiobooks.
 
 The **original pace** updates automatically when a plan is created or books, book ranges, book order, groups, or rest days change. Book and group edits update only the affected format. **Required now** is what you need to read each reading day to reach the baseline finish; reading history updates this pace and projections without changing the baseline. Saved dates, rest days, groups, overrides and baselines are included in bundle exports.
+
+Choose **Light**, **Standard**, or **Dense** for a physical book based on how long a page usually takes you to read. Mixed densities give dense books more time and light books less, with a larger adjustment when there are more pages per reading day. The plan still shows actual pages. Adding a physical book or editing its density during the plan reschedules only unfinished work from today. Page density carries into the next quarter and is kept in sync and bundle backups.
 
 Simultaneous groups stored in a bundle are scheduled together. To plan one, choose two or more adjacent books in **Books**. The members share a start date and finish, and the schedule updates as soon as you save or remove the group.
 

@@ -172,6 +172,7 @@
             <div><label for="book-from" id="book-from-label">Start page</label><input id="book-from" value="1" inputmode="numeric"></div>
             <div><label for="book-to" id="book-to-label">End page</label><input id="book-to" inputmode="numeric"></div>
           </div>
+          <label data-page-density hidden>Page density</label>
           <div class="book-field-pair">
             <div><label for="book-start-override">Start date</label><input id="book-start-override" type="text" readonly aria-label="Start date override">
               <small id="book-start-hint" class="book-date-hint"></small><button id="clear-book-start" class="book-link" type="button" hidden>Use automatic date</button></div>
@@ -280,6 +281,7 @@
         <input id="quarter-from">
         <label for="quarter-to">End page/time</label>
         <input id="quarter-to">
+        <label data-page-density hidden>Page density</label>
         <button type="submit">Add</button>
         <button id="update-planned-book" type="button">Update selected</button>
         <div class="quarter-remove"><span class="quarter-shadow-cast" aria-hidden="true"></span><button id="remove-planned-book" type="button">Remove selected</button></div>
@@ -289,6 +291,13 @@
       </div>
       <div class="quarter-actions"><button id="cancel-quarter" type="button">Cancel</button><button id="save-quarter" type="button">Save plan</button></div>
     </dialog>
+    <template id="page-density-options">
+      <select name="page-density">
+        <option value="light">Light</option>
+        <option value="standard" selected>Standard</option>
+        <option value="dense">Dense</option>
+      </select>
+    </template>
     </div>
     <div id="screen-charts" class="screen" aria-label="Charts" hidden>
     <section aria-label="Reading charts">

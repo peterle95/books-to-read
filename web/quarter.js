@@ -53,7 +53,7 @@
   }));
 
   // New planned books carry no progress, so their history stays empty until the quarter starts.
-  const newBook = (label, title, start, end) => {
+  const newBook = (label, title, start, end, density = 'standard') => {
     const audio = label === AUDIOBOOKS;
     return {
       id: crypto.randomUUID(),
@@ -63,6 +63,7 @@
       deadline_override: null,
       start_date_override: null,
       target_completed_date: null,
+      ...(label.trim() === LABELS[0] ? { page_density: density } : {}),
       ...(audio ? {
         start_time_seconds: start,
         end_time_seconds: end,

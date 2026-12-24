@@ -23,6 +23,8 @@ build_plan
 
 The same model is used for physical, digital, and audiobook sections; the section label determines whether the unit is pages or duration.
 
+The web planner can adjust the work used to allocate reading days for physical books with mixed page densities. Daily targets still use actual pages. Adding a physical book or editing its density during an active plan explicitly recalculates the unfinished work from today, without replacing completed books' baselines.
+
 ### `build_plan` and `calculate_deadlines`
 
 `build_plan` calculates the total work, available reading days, required pace, and overall status. It delegates the ordered schedule to `calculate_deadlines`.
