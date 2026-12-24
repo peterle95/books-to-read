@@ -48,6 +48,34 @@ test('density changes the share of reading days, not the pages or simultaneous g
   expect(result.overrides.dense.deadline).toBe('2026-01-08');
 });
 
+test('physical baselines allocate only reading days, with or without mixed densities', async ({ page }) => {
+  await page.goto('./');
+  const result = await page.evaluate(() => {
+    const api = window.ReadingSchedule;
+    const standard = { id: 'first', pages: 100, page_density: 'standard' };
+    const second = { id: 'second', pages: 100, page_density: 'standard' };
+    const run = (books) => {
+      const sections = api.sectionsFromBooksFile({ sections: [{ label: 'Physical books', books }] });
+      return api.calculateBaselines(sections, '2026-01-01', '2026-01-10', [{ start: '2026-01-07', end: '2026-01-10' }]);
+    };
+    return {
+      standard: run([standard, second]),
+      missing: run([{ id: 'first', pages: 100 }, second]),
+      mixed: run([{ ...standard, page_density: 'dense' }, second]),
+    };
+  });
+  const uniform = {
+    first: { startDate: '2026-01-01', deadline: '2026-01-03', dailyTarget: 100 / 3 },
+    second: { startDate: '2026-01-04', deadline: '2026-01-06', dailyTarget: 100 / 3 },
+  };
+  expect(result.standard).toEqual(uniform);
+  expect(result.missing).toEqual(uniform);
+  expect(result.mixed).toEqual({
+    first: { startDate: '2026-01-01', deadline: '2026-01-04', dailyTarget: 25 },
+    second: { startDate: '2026-01-05', deadline: '2026-01-06', dailyTarget: 50 },
+  });
+});
+
 test('adding or editing physical books replans unread pages without changing sessions or completed schedules', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-01-01T12:00:00'));
   await page.setViewportSize({ width: 390, height: 800 });
@@ -159,7 +187,7 @@ async function installPaperPlan(page, { from = 1, to = 100, position, positionDa
     const sections = ReadingQuarter.blankSections();
     const book = { ...ReadingQuarter.newBook(sections[0].label, 'Paper', from, to), id: 'paper' };
     sections[0].books = [book];
-    const history = [{ id: 'before', date: positionDate, current_page: position }];
+    const history = position == null ? [] : [{ id: 'before', date: positionDate, current_page: position }];
     if (future) history.push({ id: 'future', date: '2026-01-22', current_page: future });
     recalculateReadingHistory(book, history, sections[0].label);
     await writeBundleFiles({
@@ -208,9 +236,11 @@ test('combined density replans keep the completed book baseline in either sync d
       const section = books.sections[0];
       if (changed) section.books.find(book => book.id === changed).page_density = density;
       if (deadline) section.books[0].deadline_override = deadline;
-      const rows = sessions.sessions[finished];
-      rows.push({ id: `${finished}-last`, date, current_page: 100 });
-      recalculateReadingHistory(section.books.find(book => book.id === finished), rows, section.label);
+      if (finished) {
+        const rows = sessions.sessions[finished];
+        rows.push({ id: `${finished}-last`, date, current_page: 100 });
+        recalculateReadingHistory(section.books.find(book => book.id === finished), rows, section.label);
+      }
       const updated = changed ? withPlanBaselines(books, plan, ['Physical books'], { replan: true, sessionsByBook: sessions.sessions }) : books;
       if (start) {
         const a = updated.sections[0].books[0];
@@ -234,6 +264,11 @@ test('combined density replans keep the completed book baseline in either sync d
     const pinned = await branch('B', 'light', 'A', '2026-01-21', { start: '2026-01-06' });
     const densityOnly = await branch('B', 'light', 'B', '2026-01-22');
     const completionOnly = await branch(null, null, 'A', '2026-01-21');
+    const completedBase = readBundleFiles(completionOnly);
+    const densityAfterCompletion = await branch('B', 'light', null, null, { source: completedBase });
+    const recalculatedBooks = structuredClone(completedBase.books);
+    recalculatedBooks.sections[0].books[0].baseline_schedule = { start_date: '2026-01-21', deadline: '2026-01-30', daily_target: 10 };
+    const recalculated = { lineage: completionOnly.lineage, ...await encodeBundleChanges(completedBase, { 'books.json': recalculatedBooks }) };
     const manualBooks = structuredClone(base.books);
     manualBooks.sections[0].books[0].deadline_override = '2026-01-25';
     const manualBase = readBundleFiles({ lineage: base.encoded.lineage, ...await encodeBundleChanges(base, {
@@ -241,10 +276,11 @@ test('combined density replans keep the completed book baseline in either sync d
     }) });
     const completedWithManual = await branch('B', 'light', 'A', '2026-01-21', { source: manualBase });
     const cleared = await branch('C', 'dense', 'B', '2026-01-22', { deadline: null, source: manualBase });
-    const results = { ordinary: [], manual: [], combined: [], matching: [], cleared: [] };
+    const results = { ordinary: [], manual: [], combined: [], matching: [], cleared: [], recalculated: [] };
     for (const [key, left, right, origin = base.encoded] of [
       ['ordinary', completed, unfinished], ['manual', completed, overridden], ['combined', pinned, overridden],
       ['matching', completionOnly, densityOnly], ['cleared', completedWithManual, cleared, manualBase.encoded],
+      ['recalculated', densityAfterCompletion, recalculated, completionOnly],
     ]) {
       for (const branches of [[left, right], [right, left]]) {
         const { conflicts, snapshot } = await mergeReadingSnapshots(origin, ...branches, new Map());
@@ -281,6 +317,10 @@ test('combined density replans keep the completed book baseline in either sync d
   for (const { books, conflicts } of result.cleared) {
     expect(conflicts).toEqual([]);
     expect.soft(books[0]).toMatchObject({ current_page: 100, deadline_override: null, baseline_schedule: { deadline: '2026-01-30' } });
+  }
+  for (const { books, conflicts } of result.recalculated) {
+    expect(conflicts).toEqual([]);
+    expect(books[0].baseline_schedule).toEqual({ start_date: '2026-01-21', deadline: '2026-01-30', daily_target: 10 });
   }
 });
 
@@ -386,6 +426,37 @@ for (const kind of ['Deadline', 'Start date']) {
     expect(opening).toBe(kind === 'Deadline' ? 60 : 68);
   });
 }
+
+test('a deadline override refreshes a zero opening from an unread density replan', async ({ page }) => {
+  await installPaperPlan(page, {});
+  const nav = page.getByRole('navigation', { name: 'Main navigation' });
+  const baseline = () => page.evaluate(() => readBundleFiles().books.sections[0].books[0].baseline_schedule);
+  expect(await baseline()).not.toHaveProperty('opening_pages');
+  await nav.getByRole('button', { name: 'Books', exact: true }).click();
+  await openBook(page, 'Paper');
+  await pickDensity(densityPicker(page.locator('#book-detail')), 'dense');
+  await saveDetail(page);
+  expect.soft(await baseline()).toHaveProperty('opening_pages', 0);
+
+  await page.clock.setFixedTime(new Date('2026-01-22T12:00:00'));
+  await nav.getByRole('button', { name: 'Session', exact: true }).click();
+  await page.locator('#session-date').fill('2026-01-22');
+  await logPage(page, '20');
+  await nav.getByRole('button', { name: 'Books', exact: true }).click();
+  await openBook(page, 'Paper');
+  await chooseDate(page, page.getByLabel('Deadline override', { exact: true }), '2026-01-25');
+  await saveDetail(page);
+  expect.soft(await baseline()).toMatchObject({
+    start_date: '2026-01-22', deadline: '2026-01-25', daily_target: 20, opening_pages: 20,
+  });
+
+  await nav.getByRole('button', { name: 'Charts', exact: true }).click();
+  await page.getByRole('button', { name: 'Original plan', exact: true }).click();
+  const svg = page.locator('#charts svg');
+  const x = await svg.locator('[data-series="actual"]').evaluate(line => line.points[3].x);
+  await svg.click({ position: { x, y: 100 } });
+  await expect(svg.locator('.chart-day-readout')).toContainText('Plan 100', { timeout: 2000 });
+});
 
 test('a deadline override refreshes only the anchored baselines it recalculates in a group', async ({ page }) => {
   await page.goto('./');

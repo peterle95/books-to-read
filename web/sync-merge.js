@@ -201,11 +201,12 @@ window.mergeReadingSnapshots = async (base, device, published, choices) => {
       const { baseline } = row;
       const { book: original, sessions } = originals.get(row);
       return { baseline, completed: completedToday(original, sessions, label),
+        changed: !eq(baseline, rows[0]?.baseline),
         sameDeadline: matches(deadline, original.deadline_override, baseline.deadline),
         sameStart: matches(start, original.start_date_override, baseline.start_date),
         key: JSON.stringify(ordered(baseline)) };
     }).sort((a, b) => b.sameDeadline - a.sameDeadline || b.sameStart - a.sameStart
-      || b.completed - a.completed || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+      || b.completed - a.completed || b.changed - a.changed || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
     const { baseline, sameDeadline, sameStart } = ranked[0];
     if (sameDeadline && sameStart) return baseline;
     // Independent edits can combine a manual start and deadline that no one

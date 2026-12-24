@@ -223,7 +223,8 @@ for (const audio of [false, true]) {
       await expect(page.locator('#rest-days-list li')).toHaveCount(0);
       await page.locator('#close-rest-days').click();
       await session.click();
-      await expect(metrics.locator('strong').first()).toHaveText(audio ? '0:00:04' : '4');
+      // Replanning starts today, but removing the rest day does not backfill target credit.
+      await expect(metrics.locator('strong').first()).toHaveText(audio ? '0:00:06' : '2');
       await expect(metrics).toHaveAttribute('data-completed', 'false');
     });
   }

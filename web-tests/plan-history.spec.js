@@ -826,7 +826,7 @@ test('explicit schedule revisions retain the targets before progress, rest days 
   await expect(initial).toContainText('10.00 pages/day');
   const recalculation = revDetails.filter({ has: page.locator('summary', { hasText: 'Baseline recalculation' }) });
   await recalculation.locator('summary').click();
-  await expect(recalculation).toContainText('11.11 pages/day');
+  await expect(recalculation).toContainText(`${(88 / 9).toFixed(2)} pages/day`);
   await expect(recalculation).toContainText('26 Nov 2026');
   const override = revDetails.filter({ has: page.locator('summary', { hasText: 'Deadline override' }) });
   await override.locator('summary').click();

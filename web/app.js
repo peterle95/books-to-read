@@ -514,10 +514,11 @@ function scheduleUpdates(current, state, updateSectionSettings) {
             baseline_needs_recalculation: state.needsRecalculation,
             simultaneous_groups: sections[index].groups.map((group) => group.map((number) => section.books[number - 1].id)),
           } : {}),
-          books: section.books.map((book) => {
-            const baseline = state.baselines[String(book.id).trim()];
-            return { ...book, deadline_override: state.overrides[String(book.id).trim()] || null,
-              start_date_override: state.startOverrides?.[String(book.id).trim()] || null,
+          books: section.books.map((book, bookIndex) => {
+            const settings = sections[index].books[bookIndex];
+            const baseline = state.baselines[settings.id];
+            return { ...book, deadline_override: settings.deadlineOverride || null,
+              start_date_override: settings.startDateOverride || null,
               baseline_schedule: window.ReadingSchedule.serializeBaseline(baseline) };
           }),
         })),
@@ -527,9 +528,20 @@ function scheduleUpdates(current, state, updateSectionSettings) {
 
 const saveSchedule = async (recalculated = false, revisionKind = recalculated ? 'baseline' : null) => {
   try {
-    const updates = scheduleUpdates(readBundleFiles(), scheduleState, recalculated || readerStorage.getItem(scheduleKey));
+    const current = readBundleFiles();
+    const updates = scheduleUpdates(current, scheduleState, recalculated || readerStorage.getItem(scheduleKey));
+    if (recalculated) {
+      updates['books.json'] = withPlanBaselines(updates['books.json'], updates['plan.json'], undefined, {
+        replan: true, sessionsByBook: current.sessions.sessions || {},
+      });
+    }
     await writeBundleFiles(updates, false, undefined, revisionKind);
     readerStorage.removeItem(scheduleKey);
+    if (recalculated) {
+      const { baselines } = window.ReadingSchedule.stateFromBundle(updates['plan.json'], updates['books.json']);
+      scheduleState.baselines = baselines;
+      scheduleState.needsRecalculation = false;
+    }
   } catch (error) {
     scheduleState = loadSchedule(readBundleData());
     throw new Error(`Unable to save the schedule on this device: ${error.message}`);
@@ -538,14 +550,8 @@ const saveSchedule = async (recalculated = false, revisionKind = recalculated ? 
 
 const sectionsForState = (bundle, state) => window.ReadingSchedule.withLocalSettings(bundle.sections, state.groups, state.overrides, state.startOverrides);
 
-const calculatePlanBaselines = (sections, start, end, restDays, remaining = false) => {
-  const baselines = window.ReadingSchedule.calculateBaselines(sections, start, end, restDays, remaining);
-  window.ReadingSchedule.applyPersistedOverrides(sections, baselines, end, window.ReadingSchedule.today(), restDays);
-  return baselines;
-};
-
 const withPlanBaselines = (books, plan, changedLabels = books.sections.map((section) => section.label), { remaining = false, replan = false, sessionsByBook = {} } = {}) => {
-  const { today, parseDate, sectionsFromBooksFile, setRemainingWork, serializeBaseline, units } = window.ReadingSchedule;
+  const { today, parseDate, sectionsFromBooksFile, setRemainingWork, calculateBaselines, applyPersistedOverrides, serializeBaseline, units } = window.ReadingSchedule;
   const currentDay = today();
   const day = parseDate(currentDay);
   const inProgress = replan && parseDate(plan.start_date) <= day && day <= parseDate(plan.end_date);
@@ -557,11 +563,11 @@ const withPlanBaselines = (books, plan, changedLabels = books.sections.map((sect
       section.books = section.books.filter(book => book.remaining > 0);
     });
   }
-  const baselines = calculatePlanBaselines(sections, inProgress ? currentDay : plan.start_date, plan.end_date, plan.rest_days, remaining || inProgress);
+  const baselines = calculateBaselines(sections, inProgress ? currentDay : plan.start_date, plan.end_date, plan.rest_days, remaining || inProgress);
+  applyPersistedOverrides(sections, baselines, plan.end_date, currentDay, plan.rest_days, { replan: inProgress });
   if (inProgress) for (const section of sections) {
     if (!section.audio) for (const book of section.books) {
-      const opening = book.total - book.remaining;
-      if (opening > 0 || book.baseline?.opening_pages != null) baselines[book.id].openingPages = opening;
+      baselines[book.id].openingPages = book.total - book.remaining;
     }
   }
   return { ...books, sections: books.sections.map((section) => changedLabels.includes(section.label) ? ({
@@ -753,15 +759,7 @@ const renderSchedule = () => {
 };
 
 const scheduleChanged = async () => {
-  try {
-    const sections = sectionsForState(readBundleData(), scheduleState);
-    scheduleState.baselines = calculatePlanBaselines(sections, scheduleState.startDate, scheduleState.endDate, scheduleState.restDays);
-    scheduleState.needsRecalculation = false;
-    await saveSchedule(true);
-  } catch (error) {
-    scheduleState = loadSchedule(readBundleData());
-    throw error;
-  }
+  await saveSchedule(true);
   renderSchedule();
 };
 
