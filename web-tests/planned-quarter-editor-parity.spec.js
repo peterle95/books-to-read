@@ -83,9 +83,10 @@ test('one validated Save preserves other file bytes, stable IDs, positions and g
   await open(page);
   await page.getByRole('button', { name: 'Physical books — Second', exact: true }).click();
   await fields(page, 'Renamed', 'Physical books', '2', '22');
-  const density = page.locator('#quarter-dialog').getByLabel('Page density');
-  await expect(density).toHaveValue('standard');
-  await density.selectOption('dense');
+  const density = page.locator('#quarter-dialog').getByRole('combobox', { name: 'Page density', exact: true });
+  await expect(density).toHaveText('Standard');
+  await density.click();
+  await page.getByRole('option', { name: 'Dense', exact: true }).click();
   await page.getByRole('button', { name: 'Update selected', exact: true }).click();
   await expect(page.locator('#quarter-list button')).toHaveText(['Physical books — First', 'Physical books — Renamed', 'Physical books — Third']);
   await page.getByRole('button', { name: 'Physical books — First', exact: true }).click();

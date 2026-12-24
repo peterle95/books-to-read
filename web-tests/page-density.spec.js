@@ -1,5 +1,11 @@
 const { test, expect } = require('@playwright/test');
 const { fillBook, openBook, saveDetail, startAdding } = require('./books-helper');
+const densityPicker = (form) => form.getByRole('combobox', { name: 'Page density', exact: true });
+const pickDensity = async (choice, density) => {
+  await choice.click();
+  await choice.press(density[0]);
+  await choice.press('Enter');
+};
 
 test('density changes the share of reading days, not the pages or simultaneous group dates', async ({ page }) => {
   await page.goto('./');
@@ -53,12 +59,12 @@ test('adding or editing physical books replans unread pages without changing ses
   ]) {
     await dialog.getByRole('button', { name: 'Add a book' }).click();
     const row = dialog.getByRole('group', { name: 'New book' }).last();
-    const choice = row.getByLabel('Page density');
-    await expect(choice).toHaveValue('standard');
+    const choice = densityPicker(row);
+    await expect(choice).toHaveText('Standard');
     if (format) {
       await row.getByLabel('Book type').selectOption(format);
       await expect(choice).toBeHidden();
-    } else await choice.selectOption(density);
+    } else await pickDensity(choice, density);
     await row.getByLabel('Book name').fill(title);
     await row.getByLabel('End page').fill(pages);
   }
@@ -81,9 +87,9 @@ test('adding or editing physical books replans unread pages without changing ses
   await page.clock.setFixedTime(new Date('2026-01-21T12:00:00'));
   await nav.getByRole('button', { name: 'Books' }).click();
   await openBook(page, 'Slow');
-  const choice = page.locator('#book-detail').getByLabel('Page density');
-  await expect(choice).toHaveValue('standard');
-  await choice.selectOption('dense');
+  const choice = densityPicker(page.locator('#book-detail'));
+  await expect(choice).toHaveText('Standard');
+  await pickDensity(choice, 'dense');
   await saveDetail(page);
   const after = await snapshot();
   const [finished, fast, slow] = after.books.sections[0].books;
@@ -97,8 +103,8 @@ test('adding or editing physical books replans unread pages without changing ses
   expect(after.books.sections[1].books[0]).not.toHaveProperty('page_density');
 
   await startAdding(page, 'Physical books');
-  await expect(choice).toHaveValue('standard');
-  await choice.selectOption('light');
+  await expect(choice).toHaveText('Standard');
+  await pickDensity(choice, 'light');
   await fillBook(page, { title: 'Added', to: '100' });
   await saveDetail(page);
   const added = await snapshot();

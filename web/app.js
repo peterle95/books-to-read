@@ -780,10 +780,15 @@ document.querySelector('#close-rest-days').addEventListener('click', () => restD
 const quarterDialog = document.querySelector('#quarter-dialog');
 const quarterDraftStatus = document.querySelector('#quarter-draft-status');
 const quarterBookForm = document.querySelector('#quarter-book-form');
+let pageDensityCount = 0;
 const mountPageDensity = (form) => {
   const field = form.querySelector('[data-page-density]');
   field.append(document.querySelector('#page-density-options').content.cloneNode(true));
-  return field.querySelector('select');
+  const input = field.querySelector('select');
+  input.id = `page-density-${++pageDensityCount}`;
+  field.querySelector('label').htmlFor = input.id;
+  window.AndroidControls.select(input);
+  return input;
 };
 const quarterDensity = mountPageDensity(quarterBookForm);
 const quarterSection = document.querySelector('#quarter-section');
@@ -801,6 +806,7 @@ let quarterOpeningToken = null;
 const cancelPlannedEdit = () => {
   editingPlannedBook = null;
   quarterBookForm.reset();
+  window.AndroidControls.syncSelect(quarterDensity);
 };
 quarterDialog.addEventListener('close', () => {
   quarterDraft = null;
@@ -985,8 +991,9 @@ newPlanAddBook.addEventListener('click', () => {
     <label>Book name <input name="title" required></label>
     <label><span>Start page</span><input name="from" value="1" inputmode="numeric" required></label>
     <label><span>End page</span><input name="to" inputmode="numeric" required></label>
-    <label data-page-density>Page density</label>
-    <button type="button">Remove book</button>`;
+    <div data-page-density></div>
+    <button type="button" data-remove-book>Remove book</button>`;
+  newPlanBooks.append(row);
   const type = row.querySelector('[name="type"]');
   const density = mountPageDensity(row);
   const from = row.querySelector('[name="from"]'), to = row.querySelector('[name="to"]');
@@ -1001,11 +1008,10 @@ newPlanAddBook.addEventListener('click', () => {
     to.value = '';
     to.placeholder = audio ? 'HH:MM or HH:MM:SS' : '';
   });
-  row.querySelector('button').addEventListener('click', () => {
+  row.querySelector('[data-remove-book]').addEventListener('click', () => {
     row.remove();
     newPlanAddBook.focus();
   });
-  newPlanBooks.append(row);
   row.querySelector('[name="title"]').focus();
 });
 
@@ -1165,6 +1171,7 @@ const renderQuarterDraft = () => {
         quarterFrom.value = audio ? window.formatReadingTime(from) : from;
         quarterTo.value = audio ? window.formatReadingTime(to) : to;
         quarterDensity.value = book.page_density ?? 'standard';
+        window.AndroidControls.syncSelect(quarterDensity);
         renderQuarterDraft();
         quarterTitle.focus();
       });

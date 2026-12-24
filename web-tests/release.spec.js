@@ -151,6 +151,7 @@ test('backdated history can be recorded, corrected and deleted without changing 
   await withPlan(page, async () => {
     await tab(page, 'Books');
     await addBook(page, 'Physical books', { title: 'History', from: '1', to: '100' });
+    const baseline = await page.evaluate(() => readBundleFiles().books.sections[0].books[0].baseline_schedule);
     await page.evaluate(() => navigator.serviceWorker.ready);
     await context.setOffline(true);
     await tab(page, 'Session');
@@ -179,7 +180,7 @@ test('backdated history can be recorded, corrected and deleted without changing 
     await page.locator('#close-entries').click();
     const corrected = await backupFromSessionSettings(page);
     const book = corrected.books.sections[0].books[0];
-    expect(book).toMatchObject({ current_page: 30, baseline_schedule: { daily_target: 100 / 92 } });
+    expect(book).toMatchObject({ current_page: 30, baseline_schedule: baseline });
     expect(corrected.sessions[book.id].map((session) => session.pages_read)).toEqual([15, 15]);
     await tab(page, 'Session');
     await page.getByRole('button', { name: 'Entries', exact: true }).click();
@@ -190,6 +191,7 @@ test('backdated history can be recorded, corrected and deleted without changing 
     await page.getByRole('button', { name: 'Close', exact: true }).click();
     const deleted = await backupFromSessionSettings(page);
     expect(deleted.books.sections[0].books[0].current_page).toBe(30);
+    expect(deleted.books.sections[0].books[0].baseline_schedule).toEqual(baseline);
     expect(deleted.sessions[book.id].filter((session) => !session.deleted).map((session) => session.pages_read)).toEqual([30]);
     expect(deleted.sessions[book.id].filter((session) => session.deleted)).toHaveLength(1);
   });
@@ -313,6 +315,9 @@ test('charts default to unfinished reading, All includes finished books, and met
       await expect(page.getByTestId('editor-status')).toBeEmpty();
       await page.waitForFunction(() => typeof bundleWritePending === 'undefined' || !bundleWritePending);
     }
+    // The second book's baseline starts later: the mid-quarter adds schedule only the remaining days.
+    const start = await page.evaluate(() => readBundleFiles().books.sections[0].books[1].baseline_schedule.start_date);
+    await page.clock.setFixedTime(new Date(`${start}T12:00:00`));
     await tab(page, 'Charts');
     await expect(page.locator('#charts-all')).toHaveText('Reading Now');
     await openChartPanel(page, 'book');

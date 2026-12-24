@@ -535,6 +535,7 @@ const openBookDetail = ({ label, bookId = null, beforeId = null }, trigger) => {
   const audio = isAudioFormat(label);
   bookDensity.parentElement.hidden = detail.label !== BOOK_FORMATS[0];
   bookDensity.value = book?.page_density ?? 'standard';
+  window.AndroidControls.syncSelect(bookDensity);
   if (book) {
     const from = Number(audio ? book.start_time_seconds ?? 0 : book.start_page ?? 1);
     const to = from + window.ReadingSchedule.units(book, audio).total - (audio ? 0 : 1);

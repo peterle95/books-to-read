@@ -107,7 +107,8 @@ for (const width of [360, 1440]) {
     const content = page.locator('#quarter-content');
     await content.evaluate((el) => { el.scrollTop = el.scrollHeight; });
     const selectors = ['#quarter-dialog', '#quarter-dialog-heading', '#quarter-content', '#quarter-content-box',
-      '#quarter-list', '#quarter-list button', '#quarter-book-form label', '#quarter-section-trigger', '#quarter-book-form > button[type="submit"]',
+      '#quarter-list', '#quarter-list button', '#quarter-book-form label', '#quarter-section-trigger',
+      '#quarter-book-form [data-page-density] [role="combobox"]', '#quarter-book-form > button[type="submit"]',
       '#update-planned-book', '#remove-planned-book', '.quarter-actions', '#cancel-quarter', '#save-quarter'];
     const geometry = await page.evaluate((selectors) => Object.fromEntries(selectors.map((selector) => {
       const el = document.querySelector(selector);
@@ -223,13 +224,15 @@ for (const width of [360, 1440]) {
     })), null, 2), contentType: 'application/json' });
     if (width === 360) {
       // The date range wraps onto a second line. The footer and scrolled body
-      // content stay put; only the heading and the visible scroll area change.
+      // content stay put; Format now shares its row with Page density.
       const native = {
         '#quarter-dialog': [25, 16, 310, 700], '#quarter-dialog-heading': [25, 16, 310, 72],
         '#quarter-content': [25, 88, 310, 566], '#quarter-content-box': [25, 17, 310, 637],
         '#quarter-list': [41, 72.3333, 278, 87.3333], '#quarter-list button': [57, 84.3333, 246, 55.3333],
-        '#quarter-book-form label': [41, 159.6667, 278, 27],
-        '#quarter-section-trigger': [41, 186.6667, 278, 48], '#quarter-book-form > button[type="submit"]': [41, 482, 88, 48],
+        '#quarter-book-form label': [41, 159.6667, 133, 27],
+        '#quarter-section-trigger': [41, 186.6667, 133, 48],
+        '#quarter-book-form [data-page-density] [role="combobox"]': [186, 186.6667, 133, 48],
+        '#quarter-book-form > button[type="submit"]': [41, 482, 88, 48],
         '#update-planned-book': [41, 534, 131.6667, 48], '#remove-planned-book': [41, 586, 278, 48],
         '.quarter-actions': [25, 654, 310, 62], '#cancel-quarter': [149.3333, 658, 76.6667, 54], '#save-quarter': [226, 658, 97, 54],
       };
@@ -251,12 +254,18 @@ for (const width of [360, 1440]) {
     }
     const combo = page.locator('#quarter-section-trigger');
     await combo.click();
-    const popup = await page.getByRole('listbox').boundingBox();
+    const listbox = page.getByRole('listbox');
+    const popup = await listbox.boundingBox();
     await testInfo.attach('quarter-popup-geometry', { body: JSON.stringify(popup), contentType: 'application/json' });
     await testInfo.attach('quarter-popup', { body: await page.screenshot(), contentType: 'image/png' });
     expect(popup.x).toBeCloseTo(geometry['#quarter-section-trigger'].x + 8, 1);
     expect(popup.y).toBeCloseTo(geometry['#quarter-section-trigger'].y, 1);
-    expect(popup.width).toBeCloseTo(geometry['#quarter-section-trigger'].width - 16, 1);
+    // At phone widths the narrower Format trigger lets the popup grow to fit the labels.
+    const anchorWidth = geometry['#quarter-section-trigger'].width - 16;
+    if (width === 360) expect(popup.width).toBeGreaterThanOrEqual(anchorWidth);
+    else expect(popup.width).toBeCloseTo(anchorWidth, 1);
+    expect(await listbox.getByRole('option').evaluateAll(options =>
+      options.every(option => option.scrollWidth <= option.clientWidth))).toBe(true);
     expect(popup.height).toBe(144);
     await combo.press('End');
     await combo.press('Escape');

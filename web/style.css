@@ -258,9 +258,11 @@ dialog:not(#entries-dialog):not(#metrics-dialog) h2 { font-size: 1.25rem; font-w
    additional line 49/3dp. Keep wrapping natural rather than sizing the box. */
 #quarter-content-box > p, #screen-plan #quarter-book-form label { margin: 0; padding: calc(16px / 3) 0; font-size: 14px; line-height: calc(49px / 3); color: #3a241a; }
 #quarter-draft-status:empty { display: none; }
-#screen-plan #quarter-section-trigger { font-size: 15px; }
+.quarter-format-fields { display: flex; gap: .75rem; }
+.quarter-format-fields > div { flex: 1; min-width: 0; }
+#screen-plan #quarter-book-form .quarter-format-fields [role="combobox"] { margin: 0; font-size: 15px; }
+#screen-plan #quarter-book-form .quarter-format-fields:has([data-page-density]:not([hidden])) [role="combobox"] { padding-inline: .75rem; }
 #screen-plan #quarter-book-form > button { display: block; margin: 0 8px 4px 0; }
-#screen-plan #quarter-book-form > [role="combobox"] { margin: 0; }
 #screen-plan #quarter-book-form > button:not([role="combobox"]):not(#remove-planned-book) { min-width: 88px; padding-inline: 11px; font-size: 15px; }
 #screen-plan .quarter-remove { position: relative; margin: 0; }
 #screen-plan #remove-planned-book { width: 100%; margin: 0; background: #f7ede2; color: #3a241a; border-color: #d6baa1; }
