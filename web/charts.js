@@ -208,15 +208,22 @@
   };
   // Quarter gridlines on the compact chart; a denser round-number ladder (at most
   // `limit` intervals) once a panel is expanded, so a line can be matched to its value.
-  const axisTicks = (max, limit) => {
-    if (!limit) return Array.from({ length: 5 }, (_, index) => max * index / 4);
-    const raw = Math.max(1, max) / limit, magnitude = 10 ** Math.floor(Math.log10(raw));
+  const axisTicks = (max, limit, min = 0) => {
+    const span = max - min;
+    if (!limit) return Array.from({ length: 5 }, (_, index) => min + span * index / 4);
+    if (!span) return [min, min];
+    const raw = Math.max(1, span) / limit, magnitude = 10 ** Math.floor(Math.log10(raw));
     const step = [1, 1.5, 2, 2.5, 5, 10].map((factor) => factor * magnitude)
-      .find((value) => max / value <= limit + 1e-9) ?? 10 * magnitude;
-    const values = [];
-    for (let value = 0; value <= max + 1e-9; value += step) values.push(Math.round(value * 1e6) / 1e6);
+      .find((value) => span / value <= limit + 1e-9) ?? 10 * magnitude;
+    const values = [min];
+    const first = Math.ceil(min / step) * step;
+    for (let index = 0; index <= limit; index++) {
+      const value = first + index * step;
+      if (value > max + 1e-9) break;
+      if (value - min >= span * .08) values.push(Math.round(value * 1e6) / 1e6);
+    }
     // Label the total as well when it is far enough from the last round line to stay legible.
-    if (max - values.at(-1) >= max * .08) values.push(max);
+    if (max - values.at(-1) >= span * .08) values.push(max);
     return values;
   };
   // Metrics use the live remaining-work plan; target windows use the schedule
@@ -262,10 +269,16 @@
     const end = Math.max(start + 1, Math.min(horizon, Math.max(deadline, day, trialEnd ?? day, projectionEnd)));
     const rest = window.ReadingSchedule.normalizeRestDays(state.restDays);
     const isReadingDay = (day) => !rest.some((range) => range.start <= day && day <= range.end);
-    const from = Number(audio ? book.start_time_seconds || 0 : book.start_page ?? 1);
-    const actualOn = (date) => Math.max(0, ...ordered.filter(row => row.date <= date).map(row => row.position - from + (audio ? 0 : 1)));
+    const origin = Number(audio ? book.start_time_seconds || 0 : book.start_page ?? 1) - (audio ? 0 : 1);
+    const actualOn = (date) => Math.max(0, ...ordered.filter(row => row.date <= date).map(row => row.position - origin));
+    // Keep work counts in the model. On the upper page chart, zero work is the
+    // boundary before the first page, not the first completed page.
+    const mainPosition = (work) => audio ? work : origin + work;
+    const mainMin = mainPosition(0), mainMax = mainPosition(progress.total);
     const dailyRead = new Map();
     for (const { date, amount } of ordered) dailyRead.set(date, (dailyRead.get(date) || 0) + amount);
+    const anchored = !audio && baseline?.openingPages != null;
+    const opening = anchored ? Math.min(progress.total, baseline.openingPages) : 0;
     const initialDays = scheduledStart < start ? availableDayCount(iso(scheduledStart), iso(start - 1), state.restDays) : 0;
     let plannedDays = initialDays;
     const target = window.ReadingSchedule.bookTarget(book, planSessions, label, { start: scheduledStart, deadline, today: day, rest });
@@ -277,7 +290,10 @@
       const actual = date < day ? actualOn(date) : forecast.completed;
       const required = date < day ? dailyRead.get(date) || 0 : date > deadline ? -1
         : date >= scheduledStart && isReading && daysRemaining ? Math.ceil((progress.total - actual) / daysRemaining - 1e-9) : 0;
-      data.push({ date, planned: date > deadline ? progress.total : Math.min(progress.total, Math.ceil((baseline?.dailyTarget || 0) * plannedDays - 1e-9)),
+      // Do not backdate the opening position of a remaining-work baseline.
+      const planned = anchored && date < scheduledStart ? -1
+        : date > deadline ? progress.total : Math.min(progress.total, opening + Math.ceil((baseline?.dailyTarget || 0) * plannedDays - 1e-9));
+      data.push({ date, planned,
         target: date >= day && date >= scheduledStart ? target.atDay(date) : -1, actual, required,
          projection: date >= day ? forecast.atDay(date) : -1,
          trial: trial && date >= day ? trial.atDay(date) : -1,
@@ -297,8 +313,10 @@
     svg.style.cssText = `display:block;width:100%;min-width:0;height:${height}px;`;
     figure.append(svg);
     chartContainer.append(figure);
+    const clipId = `chart-daily-clip-${++chartCount}`;
+    const mainClipId = `${clipId}-main`;
     const dailyDescription = visible.has('required') ? ' Daily strip: actual reading before today and required pace from today through the deadline, assuming no further progress.' : '';
-    svg.append(svgElement('desc', {}, `${audio ? 'Time (top); time/day (bottom strip)' : 'Pages (top); pages/day (bottom strip)'}.${dailyDescription} Tap a day to inspect visible lines.${shown.length ? ` Shown: ${shown.map(({ label }) => label).join(', ')}.` : ''}${showProjection ? ` ${forecast.projectionLabel}. ${forecast.rangeLabel}.` : ''}`));
+    const description = svgElement('desc', { id: `${clipId}-description` }, `${audio ? 'Time (top); time/day (bottom strip).' : 'Page number (top); pages/day (bottom strip). The bottom of the page scale is before the first page.'}${dailyDescription} Tap a day to inspect visible lines.${shown.length ? ` Shown: ${shown.map(({ label }) => label).join(', ')}.` : ''}${showProjection ? ` ${forecast.projectionLabel}. ${forecast.rangeLabel}.` : ''}`);
     forecastContent.replaceChildren(text('p', forecast.projectionLabel), text('p', forecast.rangeLabel),
       text('p', `${label}: observed pace ${formatUnits(forecast.pace)} ${audio ? 'seconds' : 'pages'}/reading day. ${forecast.limitation}`),
       text('p', forecast.formula));
@@ -312,8 +330,7 @@
     };
     let view = boundedView(viewport?.first ?? start, viewport ? viewport.last - viewport.first : end - start);
     const x = (date) => left + (date - view.first) / (view.last - view.first) * (right - left);
-    const plot = svgElement('g', { role: 'img', 'aria-label': `Reading chart for ${book.title}` });
-    const description = svg.querySelector('desc');
+    const plot = svgElement('g', { role: 'img', 'aria-label': `Reading chart for ${book.title}`, 'aria-describedby': description.id });
     svg.append(plot);
     // Stable hit surfaces keep drags off the axes and expansion controls.
     const surfaces = ['main', 'daily'].map(() => {
@@ -349,8 +366,6 @@
     const targetHeight = () => expandedPlot ? (bottom - top - 28) * (expandedPlot === 'daily' ? .8 : .2) : defaultHeight;
     const targetAxis = () => expandedPlot === 'daily' ? fullAxis : cappedAxis;
     let displayedHeight = targetHeight(), displayedMax = targetAxis().max;
-    const clipId = `chart-daily-clip-${++chartCount}`;
-    const mainClipId = `${clipId}-main`;
     let viewFrame = 0;
     // Redraw geometry rather than stretching text and stroke widths with the panels.
     const draw = (stripHeight, max) => {
@@ -378,13 +393,16 @@
         control.setAttribute('aria-pressed', String(pressed));
         control.lastChild.setAttribute('transform', pressed ? 'rotate(180 19 19)' : '');
       });
-      const y = (value) => mainBottom - value / Math.max(1, progress.total) * (mainBottom - top);
+      const yPosition = (position) => mainBottom - (position - mainMin) / Math.max(1, progress.total) * (mainBottom - top);
+      const y = (work) => yPosition(mainPosition(work));
       const yDaily = (value) => bottom - value / dailyScale.max * stripHeight;
       const formatValue = (value) => audio ? window.formatReadingTime(value) : String(value);
-      const mainTicks = axisTicks(progress.total, expandedPlot === 'main' ? mainTickLimit : 0);
-      for (const value of mainTicks) {
-        plot.append(svgElement('line', { x1: left, x2: right, y1: y(value), y2: y(value), stroke: '#d6baa1' }),
-          svgElement('text', { x: 8, y: y(value) + 4, fill: '#6f4e37', 'font-size': 11, class: 'chart-left-tick' }, formatValue(Math.ceil(value - 1e-9))));
+      const mainTicks = axisTicks(mainMax, expandedPlot === 'main' ? mainTickLimit : 0, mainMin);
+      // Page labels mark whole page positions, even for short books.
+      for (const value of audio ? mainTicks : new Set(mainTicks.map((tick) => Math.ceil(tick - 1e-9)))) {
+        const tickY = yPosition(value);
+        plot.append(svgElement('line', { x1: left, x2: right, y1: tickY, y2: tickY, stroke: '#d6baa1' }),
+          svgElement('text', { x: 8, y: tickY + 4, fill: '#6f4e37', 'font-size': 11, class: 'chart-left-tick' }, formatValue(Math.ceil(value - 1e-9))));
       }
       for (const value of dailyScale.ticks) {
         plot.append(svgElement('line', { x1: left, x2: right, y1: yDaily(value), y2: yDaily(value), stroke: '#d6baa1' }),
@@ -419,7 +437,7 @@
       const upright = expandedPlot || mainBottom - top < 160;
       plot.append(svgElement('text', { ...(upright ? { x: 8, y: top - 10 }
         : { x: 15, y: axisLabelY, transform: `rotate(-90 15 ${axisLabelY})`, 'text-anchor': 'middle' }),
-        fill: '#6f4e37', 'font-size': 11 }, audio ? 'Time' : 'Pages'));
+        fill: '#6f4e37', 'font-size': 11 }, audio ? 'Time' : 'Page'));
       plot.append(svgElement('text', { x: 8, y: stripTop - 10, fill: '#b56b3c', 'font-size': 11, class: 'chart-daily-label' }, audio ? 'Time/day' : 'Pages/day'));
       // An expanded chart labels more days along the bottom, within the available width.
       const firstTick = Math.ceil(view.first), lastTick = Math.floor(view.last);
@@ -448,13 +466,14 @@
         const cardX = left + 8, cardTop = (expandedPlot === 'daily' ? stripTop : top) + 8;
         const cardWidth = Math.min(236, Math.max(160, right - left - 20));
         const amount = (value) => formatValue(Math.round(value));
+        const position = (label, work) => !audio && work === 0 ? `${label}: no pages` : `${label} ${amount(mainPosition(work))}`;
         const totals = [];
-        if (visible.has('target') && chosen.target >= 0) totals.push(`Target ${amount(chosen.target)}`);
-        if (visible.has('actual') && chosen.date <= day) totals.push(`Read ${amount(chosen.actual)}`);
-        if (chosen.date > day && showProjection && chosen.projection >= 0) totals.push(`Projected ${amount(chosen.projection)}`);
+        if (visible.has('target') && chosen.target >= 0) totals.push(position('Target', chosen.target));
+        if (visible.has('actual') && chosen.date <= day) totals.push(position('Read', chosen.actual));
+        if (chosen.date > day && showProjection && chosen.projection >= 0) totals.push(position('Projected', chosen.projection));
         const lines = [dateLabel(iso(chosen.date)), ...(totals.length ? [totals.join(' · ')] : []),
-          ...(chartTrial?.shown && chosen.trial >= 0 ? [`What if ${amount(chosen.trial)}`] : []),
-          ...(visible.has('planned') && chosen.planned >= 0 ? [`Plan ${amount(chosen.planned)}`] : []),
+          ...(chartTrial?.shown && chosen.trial >= 0 ? [position('What if', chosen.trial)] : []),
+          ...(visible.has('planned') && chosen.planned >= 0 ? [position('Plan', chosen.planned)] : []),
           ...(!visible.has('required') || chosen.required < 0 ? [] : [chosen.date < day
             ? `${audio ? 'Time' : 'Pages'}/day ${amount(chosen.required)}` : `Need ${amount(chosen.required)}/day`])];
         const card = svgElement('g', { class: 'chart-day-readout' });

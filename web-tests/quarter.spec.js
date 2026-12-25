@@ -101,8 +101,12 @@ const activationCases = [
 test('retained quarter activation carries position without copying sessions or counting carried work', async ({ page }) => {
   await page.goto('./?test-plan-history=1');
   const actual = await page.evaluate(({ books, today }) => {
+    books.sections[0].books.find(book => book.id === 'ongoing').page_density = 'light';
+    books.planned_quarter.sections[0].books[0].page_density = 'dense';
     const next = window.ReadingQuarter.activate(books, today, { retainHistory: true });
     const paper = next.sections[0].books[0], sound = next.sections[2].books[0];
+    const queued = next.sections[0].books.find(book => book.id === 'next-story');
+    const activated = [paper, queued].map(({ page_density, current_page, pages_read }) => ({ page_density, current_page, pages_read }));
     const paperSessions = next.sessions[paper.id], audioSessions = next.sessions[sound.id];
     const paperStart = paperSessions.length, audioStart = audioSessions.length;
     paperSessions.push({ id: 'later-page', date: today, current_page: 45 });
@@ -113,9 +117,15 @@ test('retained quarter activation carries position without copying sessions or c
     paperSessions[0].deleted = audioSessions[0].deleted = true;
     window.recalculateReadingHistory(paper, paperSessions, 'Physical books');
     window.recalculateReadingHistory(sound, audioSessions, 'Audiobooks');
-    return { paperStart, audioStart, amounts, positions: [paper.current_page, sound.current_time_seconds] };
+    return { activated, paperStart, audioStart, amounts, positions: [paper.current_page, sound.current_time_seconds] };
   }, activationCases[0]);
-  expect(actual).toEqual({ paperStart: 0, audioStart: 0, amounts: [5, 300], positions: [40, 1200] });
+  expect(actual).toEqual({
+    activated: [
+      { page_density: 'light', current_page: 40, pages_read: 40 },
+      { page_density: 'dense', current_page: null, pages_read: 0 },
+    ],
+    paperStart: 0, audioStart: 0, amounts: [5, 300], positions: [40, 1200],
+  });
 });
 
 test('quarter rollover agrees with the desktop calculation model', async ({ page }) => {

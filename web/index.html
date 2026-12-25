@@ -172,6 +172,7 @@
             <div><label for="book-from" id="book-from-label">Start page</label><input id="book-from" value="1" inputmode="numeric"></div>
             <div><label for="book-to" id="book-to-label">End page</label><input id="book-to" inputmode="numeric"></div>
           </div>
+          <div data-page-density hidden></div>
           <div class="book-field-pair">
             <div><label for="book-start-override">Start date</label><input id="book-start-override" type="text" readonly aria-label="Start date override">
               <small id="book-start-hint" class="book-date-hint"></small><button id="clear-book-start" class="book-link" type="button" hidden>Use automatic date</button></div>
@@ -272,8 +273,11 @@
       <p>Unfinished current books will continue before these books.</p>
       <ul id="quarter-list" aria-label="Next-quarter books"></ul>
       <form id="quarter-book-form">
-        <label for="quarter-section">Format</label>
-        <select id="quarter-section" hidden aria-hidden="true" tabindex="-1"></select>
+        <div class="quarter-format-fields">
+          <div><label for="quarter-section">Format</label>
+            <select id="quarter-section" hidden aria-hidden="true" tabindex="-1"></select></div>
+          <div data-page-density hidden></div>
+        </div>
         <label for="quarter-title">Title</label>
         <input id="quarter-title" type="text" required>
         <label for="quarter-from">Start page/time (audio: HH:MM or HH:MM:SS)</label>
@@ -289,6 +293,14 @@
       </div>
       <div class="quarter-actions"><button id="cancel-quarter" type="button">Cancel</button><button id="save-quarter" type="button">Save plan</button></div>
     </dialog>
+    <template id="page-density-options">
+      <label>Page density</label>
+      <select name="page-density">
+        <option value="light">Light</option>
+        <option value="standard" selected>Standard</option>
+        <option value="dense">Dense</option>
+      </select>
+    </template>
     </div>
     <div id="screen-charts" class="screen" aria-label="Charts" hidden>
     <section aria-label="Reading charts">

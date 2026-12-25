@@ -9,6 +9,11 @@ const path = require('node:path');
 const { writeFixtureBundle } = require('./fixture-bundle');
 const { schedules, scheduleDates, deadlineOverrides } = require('./fixtures/desktop-oracles.json');
 
+// Keep the desktop oracle intact; only patch expectations for physical date allocation.
+const webSchedule = (desktop, differences = {}) => Object.fromEntries(
+  Object.entries(desktop).map(([id, baseline]) => [id, { ...baseline, ...differences[id] }]),
+);
+
 const section = (label, books, groups = []) => ({ label, baseline_needs_recalculation: false, simultaneous_groups: groups, books });
 const book = (id, title, startPage, endPage, currentPage) => ({
   id, number: 1, title, baseline_schedule: null, deadline_override: null, start_date_override: null, target_completed_date: null,
@@ -48,6 +53,10 @@ const cases = [
       section('Digital books', [reading('digital', 1, 40, 10)]),
       section('Audiobooks', [audiobook('audio', 'Audio', 7200, 1800)]),
     ]),
+    web: {
+      pages: { deadline: '2026-03-28', dailyTarget: 1.282051282051282, required: 75 / 14 },
+      short: { startDate: '2026-03-29', deadline: '2026-03-30', dailyTarget: 1.5, required: 0.5 },
+    },
   },
   {
     name: 'simultaneous groups share a start and finish',
@@ -75,6 +84,7 @@ const cases = [
       section('Digital books', []),
       section('Audiobooks', [audiobook('audio', 'Audio', 3600, 3600)]),
     ]),
+    web: { pages: { deadline: '2026-03-29', required: 40 } },
   },
   {
     name: 'today before the plan starts',
@@ -84,10 +94,11 @@ const cases = [
       section('Digital books', [reading('digital', 1, 80, 80)]),
       section('Audiobooks', [audiobook('audio', 'Audio', 1800, 0)]),
     ]),
+    web: { pages: { startDate: '2026-01-04' } },
   },
 ];
 
-test('web scheduling agrees with the desktop calculation model', async ({ page }) => {
+test('web scheduling matches desktop except for physical date allocation', async ({ page }) => {
   await page.goto('./');
   for (const item of cases) {
     const actual = await page.evaluate((payload) => {
@@ -97,7 +108,7 @@ test('web scheduling agrees with the desktop calculation model', async ({ page }
       const pace = api.requiredPace(sections, baselines, payload.today, payload.restDays);
       return Object.fromEntries(Object.entries(baselines).map(([id, value]) => [id, { ...value, required: pace[id] }]));
     }, item);
-    expect(actual, item.name).toEqual(schedules[item.name]);
+    expect(actual, item.name).toEqual(webSchedule(schedules[item.name], item.web));
   }
 });
 
@@ -113,6 +124,7 @@ test('schedule date domain and UTC day numbers match the desktop reference for e
 });
 
 test('imported baselines stay intact until a rest-day edit recalculates them', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-04-15T12:00:00'));
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'reading-schedule-'));
   const names = ['plan.json', 'books.json', 'sessions.json', 'manifest.json'];
   try {
@@ -150,8 +162,8 @@ test('imported baselines stay intact until a rest-day edit recalculates them', a
     await expect(restDialog.locator('#rest-days-list li')).toHaveText('2026-02-01 ? 2026-02-02 Remove');
     await page.locator('#close-rest-days').click();
     await page.getByRole('button', { name: 'Reading schedule', exact: true }).click();
-    await expect(row('First').locator('td').nth(3)).toHaveText('2026-02-14');
-    await expect(row('First').locator('td').nth(4)).toHaveText('0.47');
+    await expect(row('First').locator('td').nth(3)).toHaveText('2026-02-15');
+    await expect(row('First').locator('td').nth(4)).toHaveText('0.45');
 
     await page.reload();
     await page.getByRole('button', { name: 'Plan', exact: true }).click();
@@ -160,8 +172,8 @@ test('imported baselines stay intact until a rest-day edit recalculates them', a
     await page.locator('#close-rest-days').click();
     await page.getByRole('button', { name: 'Reading schedule', exact: true }).click();
     await expect(row('Second').locator('td').nth(3)).toHaveText('2026-03-31');
-    await expect(row('First').locator('td').nth(3)).toHaveText('2026-02-14');
-    await expect(row('First').locator('td').nth(4)).toHaveText('0.47');
+    await expect(row('First').locator('td').nth(3)).toHaveText('2026-02-15');
+    await expect(row('First').locator('td').nth(4)).toHaveText('0.45');
 
     // An older bundle without baselines gains them on the next scheduling edit.
     const books = JSON.parse(files[1].buffer.toString());
@@ -187,12 +199,119 @@ test('imported baselines stay intact until a rest-day edit recalculates them', a
     await expect(restDialog.locator('#rest-days-list li')).toHaveText('2026-02-01 ? 2026-02-02 Remove');
     await page.locator('#close-rest-days').click();
     await page.getByRole('button', { name: 'Reading schedule', exact: true }).click();
-    await expect(row('First').locator('td').nth(3)).toHaveText('2026-02-14');
-    await expect(row('First').locator('td').nth(4)).toHaveText('0.47');
+    await expect(row('First').locator('td').nth(3)).toHaveText('2026-02-15');
+    await expect(row('First').locator('td').nth(4)).toHaveText('0.45');
     await expect(row('Second').locator('td').nth(3)).toHaveText('2026-03-31');
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test('adding and removing rest days replans only unfinished work through today in all formats', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-04-11T12:00:00'));
+  await page.goto('./');
+  const before = await page.evaluate(async () => {
+    const plan = { schema_version: 2, start_date: '2026-04-01', end_date: '2026-04-20', end_label: 'Target finish date', rest_days: [] };
+    const sections = ReadingQuarter.blankSections();
+    const add = (index, id, start, end, density) => {
+      const { label, books } = sections[index];
+      books.push({ ...ReadingQuarter.newBook(label, id, start, end), id, number: books.length + 1,
+        ...(density && { page_density: density }) });
+    };
+    add(0, 'Dense', 1, 100, 'dense');
+    add(0, 'Finished', 1, 100, 'dense');
+    add(0, 'Light', 1, 100, 'light');
+    add(0, 'Grouped', 1, 30, 'light');
+    add(1, 'Pinned', 21, 60);
+    add(1, 'Digital', 1, 80);
+    add(2, 'Audio', 60, 360);
+    add(2, 'Other audio', 0, 280);
+    sections[2].books[1].deadline_override = '2026-04-19';
+    const sessions = {
+      Dense: [{ id: 'dense-today', date: '2026-04-11', current_page: 70 }, { id: 'dense-future', date: '2026-04-15', current_page: 100 }],
+      Finished: [{ id: 'finished-past', date: '2026-04-09', current_page: 100 }],
+      Light: [{ id: 'light-past', date: '2026-04-10', current_page: 10 }],
+      Pinned: [{ id: 'digital-today', date: '2026-04-11', current_page: 40 }],
+      Audio: [{ id: 'audio-today', date: '2026-04-11', current_time_seconds: 240 }, { id: 'audio-future', date: '2026-04-15', current_time_seconds: 360 }],
+    };
+    for (const section of sections) for (const book of section.books) {
+      recalculateReadingHistory(book, sessions[book.id] ??= [], section.label);
+    }
+    const books = withPlanBaselines({ schema_version: 2, sections }, plan);
+    await writeBundleFiles({ 'plan.json': plan, 'books.json': books, 'sessions.json': { schema_version: 2, sessions } });
+    // Older local settings still participate in recalculation and migrate into the bundle.
+    const state = ReadingSchedule.stateFromBundle(plan, books);
+    state.groups['Physical books'] = [[3, 4]];
+    state.startOverrides.Pinned = '2026-04-18';
+    readerStorage.setItem(scheduleKey, JSON.stringify(state));
+    return readBundleFiles();
+  });
+  const planButton = page.getByRole('button', { name: 'Plan', exact: true });
+  const restButton = page.getByRole('button', { name: 'Rest days', exact: true });
+  const scheduleButton = page.getByRole('button', { name: 'Reading schedule', exact: true });
+  const restDialog = page.getByRole('dialog', { name: 'Rest days', exact: true });
+  const range = restDialog.locator('#rest-days-list li');
+  const finish = (title) => page.locator('#schedule-rows tr').filter({
+    has: page.getByRole('cell', { name: title, exact: true }),
+  }).locator('td[data-label="Baseline finish"]');
+  const checkSchedule = async (restDays, expected) => {
+    const saved = await page.evaluate(() => readBundleFiles());
+    const books = Object.fromEntries(saved.books.sections.flatMap(section => section.books.map(book => [book.id, book])));
+    expect(saved.plan.rest_days).toEqual(restDays);
+    expect(saved.books.sections[0].simultaneous_groups).toEqual([['Light', 'Grouped']]);
+    expect(books.Dense.page_density).toBe('dense');
+    expect(books.Light.page_density).toBe('light');
+    expect(books.Finished.baseline_schedule).toEqual(before.books.sections[0].books[1].baseline_schedule);
+    expect(saved.encoded['sessions.json']).toBe(before.encoded['sessions.json']);
+    expect(books.Dense.current_page).toBe(100);
+    expect(books.Audio.current_time_seconds).toBe(360);
+    expect(books.Pinned.start_date_override).toBe('2026-04-18');
+    expect(books['Other audio'].deadline_override).toBe('2026-04-19');
+    for (const [id, baseline] of Object.entries(expected)) expect(books[id].baseline_schedule, id).toEqual(baseline);
+    const live = await page.evaluate(({ plan, books, sessions }) =>
+      ReadingSchedule.todayReading(plan, books, 'Digital books', undefined, sessions.sessions), saved);
+    expect(live.Pinned).toMatchObject({ startDate: '2026-04-18', deadline: '2026-04-18' });
+  };
+  const baseline = (start, end, daily_target, opening) => ({
+    start_date: `2026-04-${start}`, deadline: `2026-04-${end}`, daily_target,
+    ...(opening !== undefined && { opening_pages: opening }),
+  });
+
+  await page.reload();
+  await planButton.click();
+  await restButton.click();
+  await chooseDate(page, restDialog.getByLabel('Rest-day start'), '2026-04-12');
+  await chooseDate(page, restDialog.getByLabel('Rest-day end'), '2026-04-14');
+  await restDialog.getByRole('button', { name: 'Add rest-day range' }).click();
+  await expect(range).toHaveCount(1);
+  const added = {
+    Dense: baseline(11, 16, 10, 70), Light: baseline(17, 20, 22.5, 10), Grouped: baseline(17, 20, 7.5, 0),
+    Pinned: baseline(18, 18, 20, 20), Digital: baseline(16, 20, 16, 0),
+    Audio: baseline(11, 16, 40), 'Other audio': baseline(17, 19, 280 / 3),
+  };
+  const restDays = [{ start_date: '2026-04-12', end_date: '2026-04-14' }];
+  await checkSchedule(restDays, added);
+
+  await page.reload();
+  await planButton.click();
+  await scheduleButton.click();
+  await expect(finish('Dense')).toHaveText('2026-04-16');
+  await checkSchedule(restDays, added);
+  await page.getByRole('navigation', { name: 'Plan sections' }).getByRole('button', { name: 'Plan', exact: true }).click();
+  await restButton.click();
+  await restDialog.getByRole('button', { name: /Remove rest days/ }).click();
+  await expect(range).toHaveCount(0);
+  const removed = {
+    Dense: baseline(11, 13, 10, 70), Light: baseline(14, 20, 90 / 7, 10), Grouped: baseline(14, 20, 30 / 7, 0),
+    Pinned: baseline(18, 18, 20, 20), Digital: baseline(13, 20, 10, 0),
+    Audio: baseline(11, 13, 40), 'Other audio': baseline(14, 19, 280 / 6),
+  };
+  await checkSchedule([], removed);
+  await page.reload();
+  await planButton.click();
+  await scheduleButton.click();
+  await expect(finish('Dense')).toHaveText('2026-04-13');
+  await checkSchedule([], removed);
 });
 
 const overridden = (book, deadline) => ({ ...book, deadline_override: deadline });
@@ -226,6 +345,7 @@ const overrideCases = [
       section('Digital books', [overridden(reading('digital', 1, 40, 40), '2026-09-01')]),
       section('Audiobooks', [overridden(audiobook('audio', 'Audio', 3600, 900), '2026-08-10')]),
     ]),
+    web: { second: { startDate: '2026-08-08', dailyTarget: 60 / 51, required: 60 / 51 } },
   },
   {
     name: 'an ungrouped override keeps the plan finish out of reach',
@@ -238,7 +358,7 @@ const overrideCases = [
   },
 ];
 
-test('groups and deadline overrides agree with the desktop calculation model', async ({ page }) => {
+test('groups and deadline overrides match desktop except for physical date allocation', async ({ page }) => {
   await page.goto('./');
   for (const item of overrideCases) {
     const actual = await page.evaluate((payload) => {
@@ -250,7 +370,7 @@ test('groups and deadline overrides agree with the desktop calculation model', a
       const pace = api.requiredPace(sections, baselines, payload.today, payload.restDays);
       return Object.fromEntries(Object.entries(baselines).map(([id, value]) => [id, { ...value, required: pace[id] }]));
     }, item);
-    expect(actual, item.name).toEqual(deadlineOverrides[item.name]);
+    expect(actual, item.name).toEqual(webSchedule(deadlineOverrides[item.name], item.web));
   }
 });
 

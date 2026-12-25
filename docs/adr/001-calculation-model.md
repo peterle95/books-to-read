@@ -23,6 +23,8 @@ build_plan
 
 The same model is used for physical, digital, and audiobook sections; the section label determines whether the unit is pages or duration.
 
+Unlike the desktop baseline calculation, the web planner excludes rest days when allocating baseline start dates and deadlines for physical books, even when all densities are the same or unspecified. Whole-book baselines for digital books and audiobooks still allocate dates over calendar days, and remaining-work calculations still exclude rest days for all formats. For mixed physical page densities, the web planner can adjust the work used to allocate reading days; daily targets still use actual pages. Adding a physical book or editing its density during an active plan explicitly recalculates the unfinished work from today, without replacing completed books' baselines.
+
 ### `build_plan` and `calculate_deadlines`
 
 `build_plan` calculates the total work, available reading days, required pace, and overall status. It delegates the ordered schedule to `calculate_deadlines`.

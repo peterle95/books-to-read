@@ -514,11 +514,12 @@ function scheduleUpdates(current, state, updateSectionSettings) {
             baseline_needs_recalculation: state.needsRecalculation,
             simultaneous_groups: sections[index].groups.map((group) => group.map((number) => section.books[number - 1].id)),
           } : {}),
-          books: section.books.map((book) => {
-            const baseline = state.baselines[String(book.id).trim()];
-            return { ...book, deadline_override: state.overrides[String(book.id).trim()] || null,
-              start_date_override: state.startOverrides?.[String(book.id).trim()] || null,
-              baseline_schedule: baseline ? { start_date: baseline.startDate, deadline: baseline.deadline, daily_target: baseline.dailyTarget } : null };
+          books: section.books.map((book, bookIndex) => {
+            const settings = sections[index].books[bookIndex];
+            const baseline = state.baselines[settings.id];
+            return { ...book, deadline_override: settings.deadlineOverride || null,
+              start_date_override: settings.startDateOverride || null,
+              baseline_schedule: window.ReadingSchedule.serializeBaseline(baseline) };
           }),
         })),
       },
@@ -527,9 +528,20 @@ function scheduleUpdates(current, state, updateSectionSettings) {
 
 const saveSchedule = async (recalculated = false, revisionKind = recalculated ? 'baseline' : null) => {
   try {
-    const updates = scheduleUpdates(readBundleFiles(), scheduleState, recalculated || readerStorage.getItem(scheduleKey));
+    const current = readBundleFiles();
+    const updates = scheduleUpdates(current, scheduleState, recalculated || readerStorage.getItem(scheduleKey));
+    if (recalculated) {
+      updates['books.json'] = withPlanBaselines(updates['books.json'], updates['plan.json'], undefined, {
+        replan: true, sessionsByBook: current.sessions.sessions || {},
+      });
+    }
     await writeBundleFiles(updates, false, undefined, revisionKind);
     readerStorage.removeItem(scheduleKey);
+    if (recalculated) {
+      const { baselines } = window.ReadingSchedule.stateFromBundle(updates['plan.json'], updates['books.json']);
+      scheduleState.baselines = baselines;
+      scheduleState.needsRecalculation = false;
+    }
   } catch (error) {
     scheduleState = loadSchedule(readBundleData());
     throw new Error(`Unable to save the schedule on this device: ${error.message}`);
@@ -538,21 +550,39 @@ const saveSchedule = async (recalculated = false, revisionKind = recalculated ? 
 
 const sectionsForState = (bundle, state) => window.ReadingSchedule.withLocalSettings(bundle.sections, state.groups, state.overrides, state.startOverrides);
 
-const calculatePlanBaselines = (sections, start, end, restDays, remaining = false) => {
-  const baselines = window.ReadingSchedule.calculateBaselines(sections, start, end, restDays, remaining);
-  window.ReadingSchedule.applyPersistedOverrides(sections, baselines, end, window.ReadingSchedule.today(), restDays);
-  return baselines;
-};
-
-const withPlanBaselines = (books, plan, changedLabels = books.sections.map((section) => section.label), remaining = false) => {
-  const sections = books.sections.filter((section) => changedLabels.includes(section.label));
-  const baselines = calculatePlanBaselines(window.ReadingSchedule.sectionsFromBooksFile({ ...books, sections }), plan.start_date, plan.end_date, plan.rest_days, remaining);
+const withPlanBaselines = (books, plan, changedLabels = books.sections.map((section) => section.label), { remaining = false, replan = false, sessionsByBook = {} } = {}) => {
+  const { today, parseDate, sectionsFromBooksFile, setRemainingWork, calculateBaselines, applyPersistedOverrides, serializeBaseline, units } = window.ReadingSchedule;
+  const currentDay = today();
+  const day = parseDate(currentDay);
+  const inProgress = replan && parseDate(plan.start_date) <= day && day <= parseDate(plan.end_date);
+  const selected = books.sections.filter(section => changedLabels.includes(section.label));
+  const sections = sectionsFromBooksFile({ sections: selected });
+  if (inProgress) {
+    sections.forEach((section, index) => {
+      setRemainingWork(section, selected[index], sessionsByBook, day, 'throughToday');
+      section.books = section.books.filter(book => book.remaining > 0);
+    });
+  }
+  const baselines = calculateBaselines(sections, inProgress ? currentDay : plan.start_date, plan.end_date, plan.rest_days, remaining || inProgress);
+  applyPersistedOverrides(sections, baselines, plan.end_date, currentDay, plan.rest_days, { replan: inProgress });
+  if (inProgress) for (const section of sections) {
+    if (!section.audio) for (const book of section.books) {
+      baselines[book.id].openingPages = book.total - book.remaining;
+    }
+  }
   return { ...books, sections: books.sections.map((section) => changedLabels.includes(section.label) ? ({
     ...section, baseline_needs_recalculation: false,
     books: section.books.map((book) => {
       const baseline = baselines[String(book.id).trim()];
-      return { ...book, baseline_schedule: baseline
-        ? { start_date: baseline.startDate, deadline: baseline.deadline, daily_target: baseline.dailyTarget } : null };
+      if (inProgress && !baseline) {
+        const saved = book.baseline_schedule;
+        if (saved?.opening_pages > 0) {
+          const total = units(book, section.label.trim() === 'Audiobooks').total;
+          if (saved.opening_pages > total) return { ...book, baseline_schedule: { ...saved, opening_pages: total } };
+        }
+        return book;
+      }
+      return { ...book, baseline_schedule: serializeBaseline(baseline) };
     }),
   }) : section) };
 };
@@ -729,15 +759,7 @@ const renderSchedule = () => {
 };
 
 const scheduleChanged = async () => {
-  try {
-    const sections = sectionsForState(readBundleData(), scheduleState);
-    scheduleState.baselines = calculatePlanBaselines(sections, scheduleState.startDate, scheduleState.endDate, scheduleState.restDays);
-    scheduleState.needsRecalculation = false;
-    await saveSchedule(true);
-  } catch (error) {
-    scheduleState = loadSchedule(readBundleData());
-    throw error;
-  }
+  await saveSchedule(true);
   renderSchedule();
 };
 
@@ -773,8 +795,21 @@ document.querySelector('#close-rest-days').addEventListener('click', () => restD
 const quarterDialog = document.querySelector('#quarter-dialog');
 const quarterDraftStatus = document.querySelector('#quarter-draft-status');
 const quarterBookForm = document.querySelector('#quarter-book-form');
+let pageDensityCount = 0;
+const mountPageDensity = (form) => {
+  const field = form.querySelector('[data-page-density]');
+  field.append(document.querySelector('#page-density-options').content.cloneNode(true));
+  const input = field.querySelector('select');
+  input.id = `page-density-${++pageDensityCount}`;
+  field.querySelector('label').htmlFor = input.id;
+  window.AndroidControls.select(input);
+  return input;
+};
+const quarterDensity = mountPageDensity(quarterBookForm);
 const quarterSection = document.querySelector('#quarter-section');
 window.AndroidControls.select(quarterSection);
+const showQuarterDensity = () => { quarterDensity.parentElement.hidden = quarterSection.value !== 'Physical books'; };
+quarterSection.addEventListener('change', showQuarterDensity);
 const quarterTitle = document.querySelector('#quarter-title');
 const quarterFrom = document.querySelector('#quarter-from');
 const quarterTo = document.querySelector('#quarter-to');
@@ -786,6 +821,7 @@ let quarterOpeningToken = null;
 const cancelPlannedEdit = () => {
   editingPlannedBook = null;
   quarterBookForm.reset();
+  window.AndroidControls.syncSelect(quarterDensity);
 };
 quarterDialog.addEventListener('close', () => {
   quarterDraft = null;
@@ -931,7 +967,7 @@ activateQueuedQuarter.addEventListener('click', async () => {
     const { erased_books, erasure_versions, erasure_tokens, erasure_ancestors } = current.sessions;
     await writeBundleFiles({
       'plan.json': plan,
-      'books.json': withPlanBaselines({ schema_version: 2, sections: next.sections }, plan, undefined, true),
+      'books.json': withPlanBaselines({ schema_version: 2, sections: next.sections }, plan, undefined, { remaining: true }),
       'sessions.json': { schema_version: 2, sessions: next.sessions, erased_books, erasure_versions, erasure_tokens, erasure_ancestors },
     }, true, window.ReadingPlanHistory.start);
     scheduleState = null;
@@ -970,10 +1006,14 @@ newPlanAddBook.addEventListener('click', () => {
     <label>Book name <input name="title" required></label>
     <label><span>Start page</span><input name="from" value="1" inputmode="numeric" required></label>
     <label><span>End page</span><input name="to" inputmode="numeric" required></label>
-    <button type="button">Remove book</button>`;
-  const type = row.querySelector('select');
+    <div data-page-density></div>
+    <button type="button" data-remove-book>Remove book</button>`;
+  newPlanBooks.append(row);
+  const type = row.querySelector('[name="type"]');
+  const density = mountPageDensity(row);
   const from = row.querySelector('[name="from"]'), to = row.querySelector('[name="to"]');
   type.addEventListener('change', () => {
+    density.parentElement.hidden = type.value !== 'Physical books';
     const audio = type.value === 'Audiobooks';
     const unit = audio ? 'time' : 'page';
     from.previousElementSibling.textContent = `Start ${unit}`;
@@ -983,11 +1023,10 @@ newPlanAddBook.addEventListener('click', () => {
     to.value = '';
     to.placeholder = audio ? 'HH:MM or HH:MM:SS' : '';
   });
-  row.querySelector('button').addEventListener('click', () => {
+  row.querySelector('[data-remove-book]').addEventListener('click', () => {
     row.remove();
     newPlanAddBook.focus();
   });
-  newPlanBooks.append(row);
   row.querySelector('[name="title"]').focus();
 });
 
@@ -1025,14 +1064,15 @@ newPlanForm.addEventListener('submit', async (event) => {
     try { if (finish === window.ReadingQuarter.periodEnd(start)) endLabel = 'Quarter end'; } catch { /* an out-of-range start keeps the target label */ }
     const sections = window.ReadingQuarter.blankSections();
     for (const row of newPlanBooks.children) {
-      const section = sections.find((item) => item.label === row.querySelector('select').value);
+      const section = sections.find((item) => item.label === row.querySelector('[name="type"]').value);
       const audio = section.label === 'Audiobooks';
       const title = row.querySelector('[name="title"]').value.trim();
       if (!title) throw new Error('Enter a book name for each book, or remove the empty row.');
       const from = window.parseBookField(row.querySelector('[name="from"]').value, audio);
       const to = window.parseBookField(row.querySelector('[name="to"]').value, audio);
       if (from < 0 || to < from) throw new Error(`${title}: the end ${audio ? 'time' : 'page'} must be at or after the start, and neither can be negative.`);
-      section.books.push({ ...window.ReadingQuarter.newBook(section.label, title, from, to), number: section.books.length + 1 });
+      const density = row.querySelector('[name="page-density"]').value;
+      section.books.push({ ...window.ReadingQuarter.newBook(section.label, title, from, to, density), number: section.books.length + 1 });
     }
     const plan = {
       schema_version: 2, start_date: start, end_date: end, end_label: endLabel, rest_days: [],
@@ -1127,6 +1167,7 @@ const renderQuarterDraft = () => {
   }));
   if (chosen) quarterSection.value = chosen;
   window.AndroidControls.syncSelect(quarterSection);
+  showQuarterDensity();
   const items = [];
   for (const section of quarterDraft.sections) {
     const audio = section.label === 'Audiobooks';
@@ -1144,6 +1185,8 @@ const renderQuarterDraft = () => {
         quarterTitle.value = book.title;
         quarterFrom.value = audio ? window.formatReadingTime(from) : from;
         quarterTo.value = audio ? window.formatReadingTime(to) : to;
+        quarterDensity.value = book.page_density ?? 'standard';
+        window.AndroidControls.syncSelect(quarterDensity);
         renderQuarterDraft();
         quarterTitle.focus();
       });
@@ -1193,7 +1236,7 @@ const storePlannedBook = (replace) => {
     const source = quarterDraft.sections.find((item) => item.books.some((book) => book.id === editingPlannedBook));
     if (replace && !source) throw new Error('Select a planned book first.');
     resolvePlannedGroups();
-    const book = window.ReadingQuarter.newBook(section.label, title, from, to);
+    const book = window.ReadingQuarter.newBook(section.label, title, from, to, quarterDensity.value);
     if (replace) {
       book.id = editingPlannedBook;
       const index = source.books.findIndex((item) => item.id === book.id);

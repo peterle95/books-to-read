@@ -133,13 +133,17 @@ test.describe('mobile sheet with reduced viewport', () => {
   });
 });
 
-test('quarter popup keeps native horizontal bounds inside the wider custom-content anchor', async ({ page }, info) => {
+test('quarter popup keeps native horizontal bounds when Format has the full row', async ({ page }, info) => {
   const before = await stored(page);
   await tab(page, 'Plan');
   await page.getByRole('button', { name: 'Edit next-quarter plan', exact: true }).click();
   const dialog = page.locator('#quarter-dialog');
   await dialog.evaluate((element) => { element.scrollTop = element.scrollHeight; });
   const combo = dialog.getByRole('combobox', { name: 'Format', exact: true });
+  // Physical books share this row with Page density; other formats keep the full-width anchor.
+  await combo.click();
+  await page.getByRole('option', { name: 'Digital books', exact: true }).click();
+  await expect(dialog.getByRole('combobox', { name: 'Page density', exact: true })).toBeHidden();
   // API35 Format TextView: 81 physical px at density 3, including 4dp
   // padding on each side. CSS distributes font padding differently; assert
   // the measured overall box, not an inferred browser line-height.

@@ -89,6 +89,9 @@ window.validateBundleContents = (values, nonIntegers) => {
         ids.add(id);
         if ('reading_sessions' in raw) fail(path, 'reading history belongs in sessions.json');
         if (raw.title === undefined || (typeof raw.title === 'string' && !raw.title.trim())) fail(path, 'title is required');
+        if ('page_density' in raw && (label !== 'Physical books' || !['light', 'standard', 'dense'].includes(raw.page_density))) {
+          fail(path, 'page_density must be light, standard, or dense and is only for physical books');
+        }
         let start, end;
         if (audio) {
           if ('start_time_seconds' in raw && 'end_time_seconds' in raw) {
@@ -119,6 +122,10 @@ window.validateBundleContents = (values, nonIntegers) => {
           date(baseline.start_date, `${path}.baseline_schedule.start_date`);
           date(baseline.deadline, `${path}.baseline_schedule.deadline`);
           if (typeof baseline.daily_target !== 'number' || !Number.isFinite(baseline.daily_target) || baseline.daily_target < 0) fail(path, 'invalid baseline daily target');
+          if (baseline.opening_pages != null) {
+            if (audio) fail(path, 'opening pages require a page range');
+            progress(baseline, 'opening_pages', 0, total, `${path}.baseline_schedule.opening_pages`);
+          }
         }
         for (const key of ['deadline_override', 'start_date_override', 'target_completed_date']) {
           if (raw[key] != null && raw[key] !== '') date(raw[key], `${path}.${key}`);
