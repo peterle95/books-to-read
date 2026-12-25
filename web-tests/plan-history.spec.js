@@ -157,7 +157,7 @@ test('the forecast uses retained work from removed books without charging audio 
 
 test('activating a queued quarter keeps the same book and projects from its surviving sessions', async ({ page, context }) => {
   await page.clock.setFixedTime(new Date('2026-03-29T12:00:00'));
-  const cloud = await setup({ page, context });
+  const cloud = await setup({ page, context, finish: '2026-03-31' });
   const origin = cloud.published.snapshot.lineage;
   await button(page, 'Session').click();
   await page.locator('#session-position').fill('10');
