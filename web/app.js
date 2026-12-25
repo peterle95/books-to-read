@@ -1189,6 +1189,22 @@ const nextUnqueuedDates = (after, queue) => {
   }
   return dates;
 };
+const latestQueuedEnd = (anchor, queue) => [
+  anchor,
+  ...queue.map(planned => planned.endDate ?? window.ReadingQuarter.periodEnd(planned.startDate)),
+].sort().at(-1);
+const nextQuarterDraftDates = (current, queue) => {
+  const anchor = quarterAnchor(current);
+  try {
+    return nextUnqueuedDates(anchor, queue);
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    const after = latestQueuedEnd(anchor, queue);
+    if (after >= '9999-12-31') throw error;
+    const { iso, parseDate } = window.ReadingSchedule;
+    return { startDate: iso(parseDate(after) + 1), endDate: '9999-12-31' };
+  }
+};
 
 const refreshQuarterDates = () => {
   quarterDateStatus.textContent = '';
@@ -1256,10 +1272,14 @@ const renderQuarter = () => {
     addQueuedQuarter.disabled = quarterShortcut.disabled = false;
   } catch (error) {
     if (!(error instanceof RangeError)) throw error;
-    addQueuedQuarter.disabled = true;
-    quarterShortcut.disabled = !queue.length;
-    quarterStatus.textContent = error.message;
-    return;
+    // No full calendar quarter remains, but a clamped custom range may still exist.
+    if (latestQueuedEnd(quarterAnchor(current), queue) >= '9999-12-31') {
+      addQueuedQuarter.disabled = true;
+      quarterShortcut.disabled = true;
+      quarterStatus.textContent = error.message;
+      return;
+    }
+    addQueuedQuarter.disabled = quarterShortcut.disabled = false;
   }
   quarterStatus.textContent = '';
 };
@@ -1275,7 +1295,7 @@ const openQuarterDialog = (index, token) => {
     const draft = queue[index];
     editingQueuedQuarter = draft ? index : undefined;
     quarterOpeningToken = openingToken;
-    quarterDraft = draft ?? { ...nextUnqueuedDates(quarterAnchor(current), queue), sections: quarter.blankSections() };
+    quarterDraft = draft ?? { ...nextQuarterDraftDates(current, queue), sections: quarter.blankSections() };
     cancelPlannedEdit();
     quarterDraftStatus.textContent = '';
     quarterDates.open = false;

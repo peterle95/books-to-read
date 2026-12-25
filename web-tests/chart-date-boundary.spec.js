@@ -43,7 +43,7 @@ for (const [today, paceLabels, quietLabels] of [
     await page.getByLabel('Bundle files').setInputFiles(fixture(today));
     await confirmBundleImport(page);
     await expect(page.locator('#source-status')).toHaveText('JSON loaded in this browser. Transfers are manual.');
-    if (today.startsWith('9999')) {
+    if (today === '9999-12-31') {
       await expect(page.getByTestId('quarter-status')).toHaveText('Quarter date must be within years 0001–9999.');
       await expect(page.locator('#quarter-shortcut')).toBeDisabled();
     } else {
