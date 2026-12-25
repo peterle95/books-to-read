@@ -415,7 +415,7 @@ test('colliding books keep scheduling, queued quarters, preferences, forecasts, 
       books: JSON.parse(Buffer.from(files['books.json'])),
       plan: JSON.parse(Buffer.from(files['plan.json'])),
     };
-    expect(snapshots[who].books.planned_quarter[0].sections[0].books[0].title).toBe(`${who} queued book`);
+    expect(snapshots[who].books.planned_quarter.sections[0].books[0].title).toBe(`${who} queued book`);
     expect(snapshots[who].plan.stats_options.book_counts).toBe(who === 'a');
   }
   const bPublished = structuredClone(cloud.rows.get('b'));

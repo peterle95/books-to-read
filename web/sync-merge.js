@@ -41,6 +41,135 @@ window.mergeReadingSnapshots = async (base, device, published, choices) => {
   if (base.lineage !== device.lineage || base.lineage !== published.lineage) return whole('Replaced reading plan');
   const progress = ['current_page','pages_read','current_time_seconds','time_listened_seconds','remaining_time_seconds'];
   const range = ['start_page','end_page','pages','start_time_seconds','end_time_seconds','duration_seconds'];
+  const queueFields = ['planned_quarter', 'planned_quarter_id', 'queued_quarters', 'planned_quarter_end_date'];
+  function mergeQueue(files, books) {
+    const quarter = window.ReadingQuarter;
+    const queues = files.map(quarter.queueEntries);
+    const [before, local, remote] = queues;
+    if (eq(local, remote) || eq(before, remote)) return { ...books, ...subset(files[1], queueFields) };
+    if (eq(before, local)) return { ...books, ...subset(files[2], queueFields) };
+
+    const [ancestor, deviceDrafts, publishedDrafts] = queues.map(queue => new Map(queue.map(draft => [draft.id, draft])));
+    const overlaps = (a, b) => a && b && quarter.datesOverlap(a.start_date, a.end_date, b.start_date, b.end_date);
+    const ids = new Set([...deviceDrafts.keys(), ...publishedDrafts.keys()]);
+    const variants = id => [deviceDrafts.get(id), publishedDrafts.get(id)];
+    const describeDrafts = drafts => drafts.map(draft => {
+      const titles = draft.sections.flatMap(section => (section.books || []).map(book => book.title));
+      return `${draft.start_date} to ${quarter.effectiveEnd(draft.start_date, draft.end_date)} (${titles.join(', ') || 'no books'})`;
+    }).join('; ') || 'No queued quarter';
+    const dateFields = ['start_date', 'end_date'];
+    const pair = draft => subset(draft, dateFields);
+    const rangeText = draft => {
+      let end = draft.end_date;
+      if (end === undefined) {
+        try { end = quarter.periodEnd(draft.start_date); } catch { end = describe(end); }
+      }
+      return `${draft.start_date ?? describe(draft.start_date)} to ${end}`;
+    };
+    const merged = [];
+    const dateChoices = new Map();
+    const repairDates = (draft, choice, total) => {
+      const label = total === 1 ? 'Quarter / queued dates' : `${choice.path} / queued dates`;
+      const picked = choose(label, pair(choice.l), pair(choice.r), 'published', rangeText);
+      const repaired = { ...draft, ...pair(picked) };
+      if (!Object.hasOwn(picked, 'end_date')) delete repaired.end_date;
+      choice.resolved = true;
+      return repaired;
+    };
+    for (const id of ids) {
+      ids.delete(id);
+      const group = [id];
+      // Group alternatives that could share a day. Choose once per group so a
+      // review cannot create another overlap and unrelated drafts still merge.
+      for (const member of group) {
+        for (const other of ids) {
+          if (!variants(member).some(a => variants(other).some(b => overlaps(a, b)))) continue;
+          group.push(other);
+          ids.delete(other);
+        }
+      }
+      if (group.length === 1) {
+        const [l, r] = variants(id), b = ancestor.get(id);
+        const path = `Queued quarter starting ${(b ?? l ?? r).start_date}`;
+        if (object(b) && object(l) && object(r)) {
+          const rest = merge(path, without(b, dateFields), without(l, dateFields), without(r, dateFields), true);
+          const pick = key => {
+            const [bv, lv, rv] = [b, l, r].map(draft => own(draft, key));
+            if (eq(lv, rv) || eq(bv, rv)) return { value: lv };
+            if (eq(bv, lv)) return { value: rv };
+            return null;
+          };
+          const start = pick('start_date'), end = pick('end_date');
+          const draft = { ...rest, ...(start && { start_date: start.value }),
+            ...(end && end.value !== undefined && { end_date: end.value }) };
+          dateChoices.set(draft, { b, l, r, path, forced: !start || !end, resolved: false });
+          merged.push(draft);
+        } else {
+          const draft = merge(path, b, l, r);
+          if (draft) merged.push(draft);
+        }
+        continue;
+      }
+      const options = (preferred, other) => {
+        const keep = new Map(group.map(member => [member, preferred.get(member)]));
+        for (const member of group) {
+          const chosen = keep.get(member), alternative = other.get(member);
+          if (!eq(chosen, ancestor.get(member)) || eq(chosen, alternative)) continue;
+          if (![...keep].some(([key, draft]) => key !== member && overlaps(draft, alternative))) {
+            keep.set(member, alternative);
+          }
+        }
+        return [...keep.values()].filter(Boolean);
+      };
+      const l = options(deviceDrafts, publishedDrafts), r = options(publishedDrafts, deviceDrafts);
+      const first = quarter.queueEntries({ planned_quarter: group.flatMap(variants).filter(Boolean) })[0];
+      merged.push(...(eq(l, r) ? l : choose(`Overlapping queued quarters from ${first.start_date}`, l, r, 'published', describeDrafts)));
+    }
+    // Date ranges merge as a pair. Keep a valid combined start/end from
+    // independent edits; only an incompatible or overlapping pair needs a
+    // labelled choice instead of failing the whole merge validation.
+    const dateValue = draft => {
+      try { return schedule.parseDate(draft.start_date); } catch { return Infinity; }
+    };
+    const order = merged.map((draft, index) => ({ draft, index }))
+      .sort((left, right) => dateValue(left.draft) - dateValue(right.draft));
+    const planEnd = schedule.parseDate(plan.end_date);
+    let previousEnd = null;
+    for (const entry of order) {
+      let choice = dateChoices.get(entry.draft);
+      if (choice?.forced) {
+        entry.draft = repairDates(entry.draft, choice, merged.length);
+        merged[entry.index] = entry.draft;
+        dateChoices.set(entry.draft, choice);
+        choice = dateChoices.get(entry.draft);
+      }
+      const validate = draft => {
+        try {
+          const start = schedule.parseDate(draft.start_date);
+          const end = draft.end_date === undefined
+            ? schedule.parseDate(quarter.periodEnd(draft.start_date))
+            : schedule.parseDate(draft.end_date);
+          const explicit = draft.end_date !== undefined;
+          const ok = end >= start
+            && (explicit || quarter.isQuarterStart(draft.start_date))
+            && (!(merged.length > 1 || explicit) || start > planEnd)
+            && (previousEnd == null || start > previousEnd);
+          return { ok, end };
+        } catch {
+          return { ok: false, end: previousEnd };
+        }
+      };
+      let checked = validate(entry.draft);
+      if (!checked.ok && choice && !choice.resolved) {
+        entry.draft = repairDates(entry.draft, choice, merged.length);
+        merged[entry.index] = entry.draft;
+        dateChoices.set(entry.draft, choice);
+        checked = validate(entry.draft);
+      }
+      if (checked.end != null) previousEnd = checked.end;
+    }
+    return quarter.withQueue(books, merged);
+  }
   const sectionMap = data => new Map(data['books.json'].sections.map(s => [s.label.trim(), s]));
   const sections = [b,l,r].map(sectionMap);
   const locations = sections.map(map => new Map([...map].flatMap(([label,s]) =>
@@ -319,70 +448,11 @@ window.mergeReadingSnapshots = async (base, device, published, choices) => {
       catch (error) { throw invalid(`${label} / combined baseline schedule`,error); }
     }
   }
-  const quarter = window.ReadingQuarter;
-  const mergedBooks = (() => {
-    const fields = merge('Quarter', ...[b,l,r].map(d => without(d['books.json'],['sections','planned_quarter'])),true);
-    const files = [b,l,r].map(d => d['books.json']);
-    if (files.every(file => !Object.hasOwn(file, 'planned_quarter'))) return { ...fields, sections: mergedSections };
-    const raw = files.map(file => file.planned_quarter);
-    const lists = files.map(file => quarter.queueEntries(file));
-    const equalLength = lists.every(list => list.length === lists[0].length);
-    if (!equalLength || !lists[0].length) {
-      return { ...fields, planned_quarter: merge('Quarter / planned_quarter', ...raw), sections: mergedSections };
-    }
-    const multiple = lists[0].length > 1;
-    const draftPath = index => `Quarter / planned_quarter${multiple ? ` / entry ${index + 1}` : ''}`;
-    const drafts = lists[0].map((_, index) => merge(draftPath(index), ...lists.map(list => list[index]), true));
-    const pair = draft => subset(draft, ['start_date','end_date']);
-    const rangeText = draft => {
-      let end = draft.end_date;
-      if (end === undefined) {
-        try { end = quarter.periodEnd(draft.start_date); } catch { end = describe(end); }
-      }
-      return `${draft.start_date ?? describe(draft.start_date)} to ${end}`;
-    };
-    const planEnd = schedule.parseDate(plan.end_date);
-    const validate = (draft, previousEnd) => {
-      let start, end;
-      try {
-        start = schedule.parseDate(draft.start_date);
-        end = draft.end_date === undefined
-          ? schedule.parseDate(quarter.periodEnd(draft.start_date))
-          : schedule.parseDate(draft.end_date);
-      } catch {
-        return { ok: false, end: previousEnd };
-      }
-      const explicit = draft.end_date !== undefined;
-      const ok = end >= start
-        && (explicit || quarter.isQuarterStart(draft.start_date))
-        && (!(multiple || explicit) || start > planEnd)
-        && (previousEnd == null || start > previousEnd);
-      return { ok, end };
-    };
-    const starts = drafts.map(draft => {
-      try { return schedule.parseDate(draft.start_date); } catch { return Infinity; }
-    });
-    const ordered = drafts.map((draft, index) => ({ draft, index }))
-      .sort((left, right) => starts[left.index] - starts[right.index]);
-    let previousEnd = null;
-    for (const entry of ordered) {
-      const checked = validate(entry.draft, previousEnd);
-      if (checked.ok) {
-        previousEnd = checked.end;
-        continue;
-      }
-      const label = multiple ? `${draftPath(entry.index)} / dates` : 'Quarter / queued dates';
-      const picked = choose(label, pair(lists[1][entry.index]), pair(lists[2][entry.index]), 'published', rangeText);
-      const repaired = { ...entry.draft, ...picked };
-      if (!Object.hasOwn(picked, 'end_date')) delete repaired.end_date;
-      drafts[entry.index] = repaired;
-      previousEnd = validate(repaired, previousEnd).end;
-    }
-    return quarter.withQueue({ ...fields, sections: mergedSections }, drafts);
-  })();
+  const booksFiles = [b,l,r].map(d => d['books.json']);
   const data = {
     'plan.json': plan,
-    'books.json': mergedBooks,
+    'books.json': mergeQueue(booksFiles,
+      { ...merge('Quarter', ...booksFiles.map(file => without(file, ['sections', ...queueFields])), true), sections: mergedSections }),
     'sessions.json': { ...merge('Reading history', ...[b,l,r].map(d => without(d['sessions.json'],['sessions'])),true), sessions },
   };
   try { window.validateBundleContents(data,new WeakMap()); }

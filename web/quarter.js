@@ -35,6 +35,10 @@
     const date = new Date(parseDate(startIso) * 86400000);
     return quarterIso(utcDay(date.getUTCFullYear(), date.getUTCMonth() + 3, 1) - 1);
   };
+  const effectiveEnd = (start, end) => end ?? periodEnd(start);
+  const startsAfterPlan = (start, planEnd) => parseDate(start) > parseDate(planEnd);
+  const datesOverlap = (aStart, aEnd, bStart, bEnd) =>
+    parseDate(aStart) <= parseDate(effectiveEnd(bStart, bEnd)) && parseDate(bStart) <= parseDate(effectiveEnd(aStart, aEnd));
 
   const isQuarterStart = (value) => {
     try {
@@ -81,23 +85,42 @@
     };
   };
 
-  const queueEntries = (booksFile) => {
-    const saved = booksFile?.planned_quarter;
-    return (Array.isArray(saved) ? saved : saved ? [saved] : [])
-      .toSorted((a, b) => parseDate(a.start_date) - parseDate(b.start_date));
+  const queueFromJson = (booksFile) => {
+    const head = booksFile?.planned_quarter;
+    if (Array.isArray(head)) return head; // Read backups from the initial queue implementation.
+    let restored = typeof head === 'object' && head !== null && booksFile.planned_quarter_id !== undefined
+      ? { ...head, id: booksFile.planned_quarter_id } : head;
+    // Older single-draft quarter editors rewrite planned_quarter without its
+    // end_date and id but retain unknown fields elsewhere in books.json. Keep a
+    // redundant copy of the head finish date so those saves stay lossless.
+    if (typeof restored === 'object' && restored !== null && restored.end_date === undefined &&
+        booksFile?.planned_quarter_end_date !== undefined) {
+      restored = { ...restored, end_date: booksFile.planned_quarter_end_date };
+    }
+    return [...(restored == null ? [] : [restored]), ...(booksFile?.queued_quarters ?? [])];
   };
 
+  const draftId = (draft) => draft.id ?? `legacy:${iso(parseDate(draft.start_date))}`;
+  const orderedQueue = (entries) => entries.map(draft => ({ ...draft, id: draftId(draft) }))
+    .sort((a, b) => parseDate(a.start_date) - parseDate(b.start_date));
+  const queueEntries = (booksFile) => orderedQueue(queueFromJson(booksFile));
+
   const withQueue = (booksFile, entries) => {
-    const sorted = queueEntries({ planned_quarter: entries });
-    // Keep legacy single-draft bundles compatible. Older clients reject a
-    // multi-draft array rather than accept a snapshot they could truncate;
-    // the same fence covers a single draft with an explicit end_date, which
-    // older clients would silently drop on a quarter-editor save.
-    const fenced = sorted.length > 1 || sorted.some((entry) => entry.end_date !== undefined);
-    return { ...booksFile, planned_quarter: fenced ? sorted : sorted[0] ?? null };
+    const { planned_quarter, planned_quarter_id, queued_quarters, planned_quarter_end_date, ...books } = booksFile;
+    const [head, ...tail] = orderedQueue(entries);
+    if (!head) return { ...books, planned_quarter: null };
+    // Older builds still see a single editable draft. They retain the
+    // separately stored identity, finish date and tail in ordinary books-file
+    // updates; a stale quarter-editor save drops end_date from planned_quarter
+    // but leaves planned_quarter_end_date intact for queueFromJson to restore.
+    const { id, ...planned } = head;
+    return { ...books, planned_quarter: planned, planned_quarter_id: id,
+      ...(planned.end_date !== undefined && { planned_quarter_end_date: planned.end_date }),
+      ...(tail.length && { queued_quarters: tail }) };
   };
 
   const plannedFromJson = (planned) => ({
+    id: planned.id,
     startDate: iso(parseDate(planned.start_date)),
     endDate: planned.end_date === undefined ? null : iso(parseDate(planned.end_date)),
     sections: blankSections().map((section) => {
@@ -117,6 +140,7 @@
 
   // Planned books are numbered in order and never carry reading history.
   const plannedToJson = (planned) => ({
+    ...(planned.id !== undefined && { id: planned.id }),
     start_date: planned.startDate,
     ...(planned.endDate != null && { end_date: planned.endDate }),
     sections: planned.sections.map((section) => ({
@@ -137,7 +161,7 @@
   };
 
   // Unfinished books carry forward in order; finished books and their history leave the plan.
-  const activate = (booksFile, todayIso, { retainHistory = false, useSavedDates = Array.isArray(booksFile?.planned_quarter) } = {}) => {
+  const activate = (booksFile, todayIso, { retainHistory = false, useSavedDates = queueFromJson(booksFile).length > 1 } = {}) => {
     const planned = plannedFromBundle(booksFile);
     if (!planned) return null;
     if (parseDate(todayIso) < parseDate(planned.startDate)) return null;
@@ -188,9 +212,14 @@
     nextQuarterStart,
     quarterStart,
     periodEnd,
+    effectiveEnd,
+    startsAfterPlan,
+    datesOverlap,
     isQuarterStart,
     blankSections,
     newBook,
+    queueFromJson,
+    draftId,
     queueEntries,
     withQueue,
     queueFromBundle,

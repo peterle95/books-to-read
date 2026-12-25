@@ -111,7 +111,7 @@ test('one validated Save preserves other file bytes, stable IDs, positions and g
   expect(saved.manifest.revision).toBe(original.manifest.revision + 1);
   for (const name of ['plan.json', 'sessions.json']) expect(saved.encoded[name]).toBe(original.encoded[name]);
   expect(saved.books.sections).toEqual(original.books.sections);
-  const planned = saved.books.planned_quarter[0];
+  const planned = saved.books.planned_quarter;
   expect(planned).toMatchObject({ start_date: '2030-04-04', end_date: '2030-06-20' });
   expect(planned.sections[0].books.map((book) => [book.id, book.title, book.number])).toEqual([['Second', 'Renamed', 1]]);
   expect(planned.sections[0].books[0].page_density).toBe('dense');
@@ -119,10 +119,10 @@ test('one validated Save preserves other file bytes, stable IDs, positions and g
   expect(planned.sections[2].books.map((book) => [book.id, book.number])).toEqual([['First', 1], ['Third', 2]]);
   expect(planned.sections[2].books[0]).toMatchObject({ start_time_seconds: 0, end_time_seconds: 5400, current_time_seconds: null, time_listened_seconds: 0 });
   expect(planned.sections[2].books[0]).not.toHaveProperty('start_page');
-  expect(await exportPlannedQuarter(page)).toEqual([planned]);
+  expect(await exportPlannedQuarter(page)).toEqual(planned);
   expect(await page.evaluate(() => {
     const { books } = readBundleFiles();
-    return ReadingQuarter.activate(books, books.planned_quarter[0].start_date).sections[0].books[0].page_density;
+    return ReadingQuarter.activate(books, books.planned_quarter.start_date).sections[0].books[0].page_density;
   })).toBe('dense');
 });
 
@@ -132,7 +132,7 @@ test('removing a grouped book retains consecutive survivors and renumbers them',
   await page.getByRole('button', { name: 'Remove selected', exact: true }).click();
   await page.locator('#save-quarter').click();
   await expect(page.locator('#quarter-dialog')).not.toBeVisible();
-  const section = (await read(page)).books.planned_quarter[0].sections[0];
+  const section = (await read(page)).books.planned_quarter.sections[0];
   expect(section.books.map((book) => [book.id, book.number])).toEqual([['First', 1], ['Third', 2]]);
   expect(section.simultaneous_groups).toEqual([['First', 'Third']]);
 });
@@ -158,7 +158,7 @@ for (const group of [[3, 2, 1], ['Third', 'Second', 'First']]) {
     expect(await raw(page)).toBe(original);
     await page.locator('#save-quarter').click();
     await expect(page.locator('#quarter-dialog')).not.toBeVisible();
-    const sections = (await read(page)).books.planned_quarter[0].sections;
+    const sections = (await read(page)).books.planned_quarter.sections;
     expect(sections[0].books.map((book) => [book.id, book.number])).toEqual([['First', 1], ['Third', 2], ['Fourth', 3], ['Fifth', 4]]);
     expect(sections[0].simultaneous_groups).toEqual([['First', 'Third'], ['Fourth', 'Fifth']]);
     expect(sections[1].books.map((book) => [book.id, book.number])).toEqual([['Digital-first', 1], ['Digital-second', 2]]);
@@ -199,7 +199,7 @@ for (const group of [[3, 2, 1], ['Third', 'Second', 'First']]) {
       }
       await page.locator('#save-quarter').click();
       await expect(page.locator('#quarter-dialog')).not.toBeVisible();
-      const section = (await read(page)).books.planned_quarter[0].sections[0];
+      const section = (await read(page)).books.planned_quarter.sections[0];
       expect(section.simultaneous_groups).toEqual([action === 'remove' ? ['First', 'Third'] : ['First', 'Second', 'Third']]);
     });
   }
@@ -223,7 +223,7 @@ test('saving across the quarter boundary does not activate the queued plan', asy
   await page.locator('#save-quarter').click();
   await expect(page.locator('#quarter-dialog')).not.toBeVisible();
   const saved = await read(page);
-  expect(saved.books.planned_quarter[0].start_date).toBe('2030-04-01');
+  expect(saved.books.planned_quarter.start_date).toBe('2030-04-01');
   expect(saved.encoded['plan.json']).toBe(before.encoded['plan.json']);
   expect(saved.books.sections).toEqual(before.books.sections);
   expect(saved.encoded['sessions.json']).toBe(before.encoded['sessions.json']);
@@ -287,13 +287,13 @@ test('planned Add and Update follow Android: blank start default, page zero, nat
   await expect(page.locator('#quarter-to')).toHaveValue('30');
   await page.locator('#save-quarter').click();
   await expect(page.locator('#quarter-dialog')).not.toBeVisible();
-  const planned = (await read(page)).books.planned_quarter[0];
+  const planned = (await read(page)).books.planned_quarter;
   expect(planned.sections[0].books.map((book) => [book.title, book.start_page, book.end_page])).toEqual([
     ['First', 1, 20], ['Second', 1, 30], ['Third', 1, 20]]);
   expect(planned.sections[1].books.map((book) => [book.title, book.start_page, book.end_page, book.pages])).toEqual([
     ['Blank start', 1, 12, 12], ['Zero pages', 0, 0, 1]]);
   expect(planned.sections[2].books[0]).toMatchObject({ title: 'Audio', start_time_seconds: 3900, end_time_seconds: 5400, duration_seconds: 1500 });
-  expect(await exportPlannedQuarter(page)).toEqual([planned]);
+  expect(await exportPlannedQuarter(page)).toEqual(planned);
 });
 
 test('dialog fits phone and desktop viewports', async ({ page }) => {

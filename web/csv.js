@@ -86,10 +86,12 @@
     try {
       const file = document.querySelector('#csv-file').files[0];
       const result = parsePlan(await file.text());
-      const current = readBundleFiles();
-      for (const draft of window.ReadingQuarter.queueFromBundle(current?.books)) {
-        const effectiveEnd = draft.endDate ?? window.ReadingQuarter.periodEnd(draft.startDate);
-        if (result.end >= draft.startDate) throw new Error(`This CSV plan overlaps the queued quarter starting ${draft.startDate} (to ${effectiveEnd}). Move or remove the queued quarter first, then import again.`);
+      const expected = readerStorage.getItem(bundleKey), current = readBundleFiles(expected);
+      const quarter = window.ReadingQuarter;
+      const [next] = quarter.queueEntries(current?.books);
+      if (next && !quarter.startsAfterPlan(next.start_date, result.end)) {
+        const end = quarter.effectiveEnd(next.start_date, next.end_date);
+        throw Error(`The imported dates would overlap a queued quarter starting ${next.start_date} (to ${end}). Move or remove the queued quarter first, then import again.`);
       }
       if (!window.confirm('Replace current books and reading history with this CSV plan? Export a bundle backup first. The next-quarter plan is retained.')) return;
       await writeBundleFiles({
@@ -97,7 +99,7 @@
           rest_days: result.rest.map((range) => ({ start_date: window.ReadingSchedule.iso(range.start), end_date: window.ReadingSchedule.iso(range.end) })) },
         'books.json': { ...(current?.books || { schema_version: 2 }), sections: result.sections },
         'sessions.json': { schema_version: 2, sessions: Object.fromEntries(result.sections.flatMap((section) => section.books.map((book) => [book.id, []]))) },
-      }, true);
+      }, true, undefined, undefined, expected);
       readerStorage.removeItem(scheduleKey);
       scheduleState = null;
       resetBook(); resetSession(); cancelPlannedEdit();

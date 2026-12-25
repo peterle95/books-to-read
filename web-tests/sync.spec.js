@@ -167,6 +167,78 @@ test('compatible offline sessions converge in canonical order and preserve an in
   });
 });
 
+async function addQueuedDraft(page, title, start, end) {
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Plan', exact: true }).click();
+  const add = button(page, 'Add queued quarter');
+  await (await add.isVisible() ? add : button(page, 'Plan next quarter')).click();
+  await page.getByText('Change dates', { exact: true }).click();
+  await page.getByLabel('Queued start date').fill(start);
+  await page.getByLabel('Queued end date').fill(end);
+  await page.getByRole('textbox', { name: 'Title', exact: true }).fill(title);
+  await page.getByLabel('End page/time').fill('40');
+  await button(page, 'Add').click();
+  await button(page, 'Save plan').click();
+  await expect(page.locator('#quarter-dialog')).toBeHidden();
+}
+
+function publishedDrafts(cloud) {
+  const { planned_quarter, queued_quarters = [] } = JSON.parse(Buffer.from(cloud.row.snapshot['books.json'], 'base64'));
+  return [planned_quarter, ...queued_quarters].filter(Boolean)
+    .map(draft => [draft.start_date, draft.sections[0].books[0].title]);
+}
+
+test('independent queued additions and date edits converge without replacing another draft', async ({ browser, baseURL }) => {
+  await linked(browser, baseURL, async (phone, pc, cloud) => {
+    await addQueuedDraft(phone, 'First draft', '2031-01-01', '2031-01-10');
+    await addQueuedDraft(phone, 'Shared draft', '2031-04-01', '2031-04-10');
+    await expect(phone.locator('#sync-status')).toHaveText('Synced');
+    const movedId = JSON.parse(Buffer.from(cloud.row.snapshot['books.json'], 'base64')).queued_quarters[0].id;
+    await pc.reload();
+    await expect(pc.locator('#sync-status')).toHaveText('Synced');
+    await pc.context().setOffline(true);
+    await addQueuedDraft(pc, 'Device summer', '2031-07-01', '2031-07-10');
+    await addQueuedDraft(phone, 'Published autumn', '2031-10-01', '2031-10-10');
+    await phone.getByRole('listitem').filter({ hasText: '2031-04-01 to 2031-04-10' })
+      .getByRole('button', { name: 'Edit queued quarter' }).click();
+    await phone.getByText('Change dates', { exact: true }).click();
+    await phone.getByLabel('Queued start date').fill('2030-09-01');
+    await phone.getByLabel('Queued end date').fill('2030-09-10');
+    await button(phone, 'Save plan').click();
+    await expect(phone.locator('#sync-status')).toHaveText('Synced');
+    await pc.context().setOffline(false);
+    await expect(pc.locator('#sync-status')).toHaveText('Synced');
+    expect(publishedDrafts(cloud)).toEqual([
+      ['2030-09-01', 'Shared draft'], ['2031-01-01', 'First draft'],
+      ['2031-07-01', 'Device summer'], ['2031-10-01', 'Published autumn'],
+    ]);
+    expect(JSON.parse(Buffer.from(cloud.row.snapshot['books.json'], 'base64')).planned_quarter_id).toBe(movedId);
+  });
+});
+
+test('reviewing overlapping queued additions keeps feasible drafts from both devices', async ({ browser, baseURL }) => {
+  await linked(browser, baseURL, async (phone, pc, cloud) => {
+    await pc.context().setOffline(true);
+    await addQueuedDraft(pc, 'Device overlap', '2031-02-01', '2031-03-15');
+    await addQueuedDraft(pc, 'Device summer', '2031-07-01', '2031-07-10');
+    await addQueuedDraft(phone, 'Published overlap', '2031-03-15', '2031-05-01');
+    await addQueuedDraft(phone, 'Published autumn', '2031-10-01', '2031-10-10');
+    await expect(phone.locator('#sync-status')).toHaveText('Synced');
+    const revision = cloud.row.revision;
+    await pc.context().setOffline(false);
+    await button(pc, 'Review changes').click();
+    const choices = pc.locator('#sync-preview select');
+    await expect(choices).toHaveCount(1);
+    await expect(pc.locator('#sync-preview')).toContainText('Overlapping queued quarters');
+    expect(cloud.row.revision).toBe(revision);
+    await choices.selectOption('device');
+    await button(pc, 'Confirm reviewed changes').click();
+    await expect(pc.locator('#sync-status')).toHaveText('Synced');
+    expect(publishedDrafts(cloud)).toEqual([
+      ['2031-02-01', 'Device overlap'], ['2031-07-01', 'Device summer'], ['2031-10-01', 'Published autumn'],
+    ]);
+  });
+});
+
 test('a conflict holds the entire upload; a changed published preview needs another confirmation', async ({ browser, baseURL }) => {
   await linked(browser, baseURL, async (phone, pc, cloud) => {
     await pc.context().setOffline(true);
@@ -704,17 +776,18 @@ test('queued date ranges merge as a pair and resolve only incompatible dates', a
     const base = readBundleFiles();
     const branch = async edit => {
       const books = structuredClone(base.books);
-      edit(books);
+      const drafts = ReadingQuarter.queueEntries(books);
+      edit(drafts[0]);
       return { lineage: base.encoded.lineage, ...await encodeBundleChanges(base, {
-        'books.json': ReadingQuarter.withQueue(books, ReadingQuarter.queueEntries(books)),
+        'books.json': ReadingQuarter.withQueue(books, drafts),
       }) };
     };
-    const device = await branch(books => { ReadingQuarter.queueEntries(books)[0].start_date = '2027-09-01'; });
-    const published = await branch(books => { ReadingQuarter.queueEntries(books)[0].end_date = '2027-08-31'; });
+    const device = await branch(draft => { draft.start_date = '2027-09-01'; });
+    const published = await branch(draft => { draft.end_date = '2027-08-31'; });
     const merged = await mergeReadingSnapshots(base.encoded, device, published, new Map());
     const chosen = await mergeReadingSnapshots(base.encoded, device, published, new Map([['Quarter / queued dates', 'device']]));
     const oneSided = await mergeReadingSnapshots(base.encoded,
-      await branch(books => { ReadingQuarter.queueEntries(books)[0].start_date = '2027-08-01'; }), base.encoded, new Map());
+      await branch(draft => { draft.start_date = '2027-08-01'; }), base.encoded, new Map());
     const read = snapshot => readBundleFiles(snapshot).books.planned_quarter;
     return {
       conflicts: merged.conflicts,
@@ -728,11 +801,11 @@ test('queued date ranges merge as a pair and resolve only incompatible dates', a
   expect(result.conflicts).toEqual([{
     label: 'Quarter / queued dates', local: '2027-09-01 to 2027-09-30', remote: '2027-07-01 to 2027-08-31', prefer: 'published',
   }]);
-  expect(result.merged).toMatchObject([{ start_date: '2027-07-01', end_date: '2027-08-31' }]);
+  expect(result.merged).toMatchObject({ start_date: '2027-07-01', end_date: '2027-08-31' });
   expect(result.chosenConflicts).toEqual(['Quarter / queued dates']);
-  expect(result.chosen).toMatchObject([{ start_date: '2027-09-01', end_date: '2027-09-30' }]);
+  expect(result.chosen).toMatchObject({ start_date: '2027-09-01', end_date: '2027-09-30' });
   expect(result.oneSidedConflicts).toEqual([]);
-  expect(result.oneSided).toMatchObject([{ start_date: '2027-08-01', end_date: '2027-09-30' }]);
+  expect(result.oneSided).toMatchObject({ start_date: '2027-08-01', end_date: '2027-09-30' });
 });
 
 test('concurrent queued and current book edits still merge cleanly', async ({ page }) => {
@@ -756,15 +829,15 @@ test('concurrent queued and current book edits still merge cleanly', async ({ pa
       edit(books);
       return { lineage: base.encoded.lineage, ...await encodeBundleChanges(base, { 'books.json': books }) };
     };
-    const device = await branch(books => { books.planned_quarter[0].sections[0].books[0].title = 'Queued edited'; });
+    const device = await branch(books => { books.planned_quarter.sections[0].books[0].title = 'Queued edited'; });
     const published = await branch(books => { books.sections[0].books[0].title = 'Current edited'; });
     const { conflicts, snapshot } = await mergeReadingSnapshots(base.encoded, device, published, new Map());
     const merged = readBundleFiles(snapshot).books;
     return {
       conflicts,
       current: merged.sections[0].books[0].title,
-      queued: merged.planned_quarter[0].sections[0].books[0].title,
-      range: { start_date: merged.planned_quarter[0].start_date, end_date: merged.planned_quarter[0].end_date },
+      queued: merged.planned_quarter.sections[0].books[0].title,
+      range: { start_date: merged.planned_quarter.start_date, end_date: merged.planned_quarter.end_date },
     };
   });
   expect(result).toEqual({
