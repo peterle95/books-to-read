@@ -277,8 +277,8 @@ test('clock input, start-date overrides, preserved summary settings and planned-
     expect(plan.stats_options).toEqual({
       book_counts: true, page_share: true, average_pages: true, reading_period: true, pace_driver: true,
     });
-    expect(books.planned_quarter.start_date).toBe(expectedStart);
-    expect(books.planned_quarter.sections[2].books[0]).toMatchObject({ title: 'Next revised', end_time_seconds: 3600 });
+    expect(books.planned_quarter[0].start_date).toBe(expectedStart);
+    expect(books.planned_quarter[0].sections[2].books[0]).toMatchObject({ title: 'Next revised', end_time_seconds: 3600 });
   });
 });
 

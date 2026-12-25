@@ -60,7 +60,7 @@ Hover either plot with a mouse to show a crosshair cursor and dashed guides. The
 
 Add books by format, title, and page or time range. **Update selected** keeps a book's ID; **Remove selected** takes it out of the draft. **Save plan** stores the dates and books without changing the current reading plan. The Plan screen lists the drafts by start date. Edit or delete each draft separately. Where plan activation is enabled, only the first draft can be activated, on or after its start date. Activation keeps its saved dates, carries unfinished books forward before the new books, and leaves later drafts queued.
 
-The queue travels with bundle ZIPs and sync. Existing single drafts appear in the queue without changing their dates or books. Update every installation and close any other windows running an older version before adding multiple drafts. Older versions stop syncing when they see a published queue they cannot read; reload into the latest version before resuming.
+The queue travels with bundle ZIPs and sync. Existing single drafts appear in the queue without changing their dates or books. Update every installation and close any other windows running an older version before adding multiple drafts or saving a draft with custom finish dates. Older versions stop syncing and cannot save while such a draft exists; reload into the latest version before resuming. Delete the draft on the latest version to make the plan usable by an older version again. Existing backups remain readable.
 
 ## Deploy and install
 

@@ -172,7 +172,7 @@ test('activating a queued quarter keeps the same book and projects from its surv
   await button(page, 'Plan next quarter').click();
   await button(page, 'Save plan').click();
   const files = name => JSON.parse(Buffer.from(cloud.published.snapshot[name], 'base64'));
-  await expect.poll(() => files('books.json').planned_quarter?.start_date).toBe('2026-04-01');
+  await expect.poll(() => files('books.json').planned_quarter?.[0]?.start_date).toBe('2026-04-01');
   const book = files('books.json').sections[0].books[0];
   cloud.retained = files('sessions.json').sessions[book.id].map(({ id, date, current_page }) => ({
     id, date, position: current_page, start_position: 0, deleted: false, book_id: book.id, plan_id: origin, format: 'Physical books',
@@ -222,7 +222,7 @@ test('only the earliest due draft activates and later drafts survive offline rol
   expect(cloud.published.snapshot.lineage).toBe(previous.lineage);
   await context.setOffline(false);
   await expect.poll(() => readPublished('plan.json')).toMatchObject({ start_date: '2027-01-01', end_date: '2027-03-31' });
-  expect(readPublished('books.json').planned_quarter).toEqual(queued[1]);
+  expect(readPublished('books.json').planned_quarter).toEqual([queued[1]]);
   expect(readPublished('books.json').sections[0].books.map(book => book.id)).toEqual(['ongoing', 'paired', 'next-story']);
   expect(readPublished('books.json').sections[0].books[0]).toMatchObject({ id: 'ongoing', carry_position: 40 });
   expect(readPublished('sessions.json').sessions.ongoing).toEqual([]);
@@ -244,7 +244,7 @@ test('a custom queued quarter activates on its saved dates and carries progress 
   await page.getByLabel('Queued start date').fill('2027-01-12');
   await page.getByLabel('Queued end date').fill('2027-02-20');
   await button(page, 'Save plan').click();
-  await expect.poll(() => published('books.json').planned_quarter).toMatchObject({
+  await expect.poll(() => published('books.json').planned_quarter?.[0]).toMatchObject({
     start_date: '2027-01-12', end_date: '2027-02-20',
   });
   await expect(button(page, 'Activate queued quarter')).toBeHidden();
