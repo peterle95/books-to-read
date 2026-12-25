@@ -257,7 +257,10 @@ dialog:not(#entries-dialog):not(#metrics-dialog) h2 { font-size: 1.25rem; font-w
 /* TextView includes font padding: a single 14sp line occupies 19dp, each
    additional line 49/3dp. Keep wrapping natural rather than sizing the box. */
 #quarter-content-box > p, #screen-plan #quarter-book-form label { margin: 0; padding: calc(16px / 3) 0; font-size: 14px; line-height: calc(49px / 3); color: #3a241a; }
-#quarter-draft-status:empty { display: none; }
+#quarter-draft-status:empty, #quarter-date-status:empty { display: none; }
+#quarter-dates > summary { cursor: pointer; min-height: 44px; align-content: center; }
+#quarter-dates > p { margin: .25rem 0; font-size: .875rem; }
+#screen-plan #advance-quarter { margin-block-start: .5rem; }
 .quarter-format-fields { display: flex; gap: .75rem; }
 .quarter-format-fields > div { flex: 1; min-width: 0; }
 #screen-plan #quarter-book-form .quarter-format-fields [role="combobox"] { margin: 0; font-size: 15px; }

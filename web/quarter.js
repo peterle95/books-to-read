@@ -85,7 +85,8 @@
     const planned = booksFile && booksFile.planned_quarter;
     if (!planned || typeof planned !== 'object') return null;
     return {
-      startDate: String(planned.start_date),
+      startDate: iso(parseDate(planned.start_date)),
+      endDate: planned.end_date === undefined ? null : iso(parseDate(planned.end_date)),
       sections: blankSections().map((section) => {
         const saved = (planned.sections || []).find((item) => String(item.label).trim() === section.label);
         return {
@@ -100,6 +101,7 @@
   // Planned books are numbered in order and never carry reading history.
   const plannedToJson = (planned) => ({
     start_date: planned.startDate,
+    ...(planned.endDate != null && { end_date: planned.endDate }),
     sections: planned.sections.map((section) => ({
       label: section.label,
       baseline_needs_recalculation: false,
@@ -122,7 +124,9 @@
     const planned = plannedFromBundle(booksFile);
     if (!planned) return null;
     if (parseDate(todayIso) < parseDate(planned.startDate)) return null;
-    const start = quarterStart(todayIso);
+    // Older drafts only named a calendar quarter and rolled forward if activated late.
+    const start = planned.endDate ? planned.startDate : quarterStart(todayIso);
+    const end = planned.endDate ?? periodEnd(start);
     const sections = blankSections().map((target) => {
       const merged = { label: target.label, baseline_needs_recalculation: false, books: [], simultaneous_groups: [] };
       for (const source of [booksFile.sections || [], planned.sections]) {
@@ -159,7 +163,7 @@
     });
     const sessions = retainHistory ? Object.fromEntries(sections.flatMap(section =>
       section.books.map(book => [book.id.trim(), []]))) : undefined;
-    return { sections, start, end: periodEnd(start), ...(retainHistory && { sessions }) };
+    return { sections, start, end, ...(retainHistory && { sessions }) };
   };
 
   window.ReadingQuarter = {

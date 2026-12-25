@@ -271,6 +271,16 @@
       <div id="quarter-content">
       <div id="quarter-content-box">
       <p>Unfinished current books will continue before these books.</p>
+      <details id="quarter-dates">
+        <summary>Change dates</summary>
+        <p id="quarter-date-help">The queued plan must start after the current plan ends. Gaps are allowed.</p>
+        <label for="quarter-start">Queued start date</label>
+        <input id="quarter-start" type="date" min="0001-01-01" max="9999-12-31" required aria-describedby="quarter-date-help quarter-date-status">
+        <label for="quarter-end">Queued end date</label>
+        <input id="quarter-end" type="date" min="0001-01-01" max="9999-12-31" required aria-describedby="quarter-date-help quarter-date-status">
+        <button id="advance-quarter" type="button">Move to next calendar quarter</button>
+        <p id="quarter-date-status" role="status"></p>
+      </details>
       <ul id="quarter-list" aria-label="Next-quarter books"></ul>
       <form id="quarter-book-form">
         <div class="quarter-format-fields">

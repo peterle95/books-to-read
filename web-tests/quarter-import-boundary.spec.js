@@ -1,13 +1,13 @@
 const { test, expect } = require('@playwright/test');
 const { createHash } = require('node:crypto');
 
-const fixture = (startDate) => {
+const fixture = (startDate, { currentEnd = '2026-03-31', endDate } = {}) => {
   const sections = ['Physical books', 'Digital books', 'Audiobooks'].map((label) => ({
     label, books: [], simultaneous_groups: [], baseline_needs_recalculation: false,
   }));
   const data = {
-    'plan.json': { schema_version: 2, start_date: '2026-01-01', end_date: '2026-03-31', end_label: 'Quarter end', rest_days: [] },
-    'books.json': { schema_version: 2, sections, planned_quarter: { start_date: startDate, sections } },
+    'plan.json': { schema_version: 2, start_date: '2026-01-01', end_date: currentEnd, end_label: 'Target finish date', rest_days: [] },
+    'books.json': { schema_version: 2, sections, planned_quarter: startDate ? { start_date: startDate, end_date: endDate, sections } : null },
     'sessions.json': { schema_version: 2, sessions: {} },
   };
   const files = Object.entries(data).map(([name, value]) => ({ name, mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(value)) }));
@@ -34,4 +34,33 @@ test('off-boundary planned quarter imports fail without replacing the stored bun
     await expect(page.getByTestId('bundle-status')).toHaveText('Bundle could not be imported: books.json planned_quarter: must start at a quarter boundary');
     expect(await page.evaluate(() => localStorage.getItem('reading-plan-bundle-v1'))).toBe(original);
   }
+
+  for (const [start, end, error] of [
+    ['2030-04-02', '2030-04-01', 'end date must be on or after the start date'],
+    ['2026-03-31', '2026-04-10', 'start date must be after the current plan ends'],
+    ['2030-04-02', '2030-04-31', 'invalid date'],
+  ]) {
+    await page.getByLabel('Bundle files').setInputFiles(fixture(start, { endDate: end }));
+    await page.getByRole('button', { name: 'Import bundle' }).click();
+    await expect(page.getByTestId('bundle-status')).toContainText(error);
+    expect(await page.evaluate(() => localStorage.getItem('reading-plan-bundle-v1'))).toBe(original);
+  }
 });
+
+for (const [currentEnd, suggestedStart, suggestedEnd] of [
+  ['2027-03-31', '2027-04-01', '2027-06-30'],
+  ['2027-05-15', '2027-07-01', '2027-09-30'],
+]) {
+  test(`suggests the first full calendar quarter after ${currentEnd}`, async ({ page }) => {
+    await page.clock.setFixedTime(new Date('2026-12-25T12:00:00'));
+    await page.goto('./');
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByLabel('Bundle files').setInputFiles(fixture(null, { currentEnd }));
+    page.once('dialog', (dialog) => dialog.accept());
+    await page.getByRole('button', { name: 'Import bundle' }).click();
+    await expect(page.getByTestId('bundle-status')).toBeEmpty();
+    await page.getByRole('button', { name: 'Plan', exact: true }).click();
+    await page.getByRole('button', { name: 'Plan next quarter' }).click();
+    await expect(page.locator('#quarter-dialog-heading')).toHaveText(`Next quarter — ${suggestedStart} to ${suggestedEnd}`);
+  });
+}

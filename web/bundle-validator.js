@@ -25,7 +25,8 @@ window.validateBundleContents = (values, nonIntegers) => {
   const booksFile = values && values['books.json'];
   const sessionsFile = values && values['sessions.json'];
   if (!object(plan) || !object(booksFile) || !object(sessionsFile)) fail('bundle', 'data files must be objects');
-  if (date(plan.end_date, 'plan.json end_date') < date(plan.start_date, 'plan.json start_date')) fail('plan.json', 'finish date precedes start date');
+  const planEnd = date(plan.end_date, 'plan.json end_date');
+  if (planEnd < date(plan.start_date, 'plan.json start_date')) fail('plan.json', 'finish date precedes start date');
   if (typeof plan.end_label !== 'string' || !['Quarter end', 'Target finish date'].includes(plan.end_label.trim())) fail('plan.json end_label', 'unknown finish label');
   if (plan.stats_options != null) {
     if (!object(plan.stats_options)) fail('plan.json stats_options', 'must be an object');
@@ -238,7 +239,13 @@ window.validateBundleContents = (values, nonIntegers) => {
     const planned = booksFile.planned_quarter;
     if (!object(planned)) fail('books.json planned_quarter', 'must be an object');
     const start = date(planned.start_date, 'planned_quarter start_date');
-    if (start % 100 !== 1 || ![1, 4, 7, 10].includes(Math.floor(start / 100) % 100)) fail('books.json planned_quarter', 'must start at a quarter boundary');
+    if (planned.end_date === undefined) {
+      if (start % 100 !== 1 || ![1, 4, 7, 10].includes(Math.floor(start / 100) % 100)) fail('books.json planned_quarter', 'must start at a quarter boundary');
+    } else {
+      const end = date(planned.end_date, 'planned_quarter end_date');
+      if (start <= planEnd) fail('books.json planned_quarter', 'start date must be after the current plan ends');
+      if (end < start) fail('books.json planned_quarter', 'end date must be on or after the start date');
+    }
     for (const [id, book] of parseSections(planned, 'books.json planned_quarter')) {
       if (books.has(id) || (book.current != null && (!book.audio || book.current > book.start))) fail('books.json planned_quarter', 'planned books must have unique IDs and no progress');
     }

@@ -190,7 +190,7 @@ test('activating a queued quarter keeps the same book and projects from its surv
   await expect(page.locator('#saved-plan-detail')).toContainText('Archived paperback');
 });
 
-test('a queued quarter carries new progress after erasure through the next sync repair', async ({ page, context }) => {
+test('a custom queued quarter activates on its saved dates and carries progress through sync repair', async ({ page, context }) => {
   await page.clock.setFixedTime(new Date('2026-11-25T12:00:00'));
   const existing = changeFile(fixtureSnapshot('reversed-history'), 'sessions.json', file => {
     file.erased_books = { ordered: '2026-11-25' };
@@ -201,14 +201,22 @@ test('a queued quarter carries new progress after erasure through the next sync 
   await logPage(page, '12');
   await button(page, 'Plan').click();
   await button(page, 'Plan next quarter').click();
+  await page.getByText('Change dates', { exact: true }).click();
+  await page.getByLabel('Queued start date').fill('2027-01-12');
+  await page.getByLabel('Queued end date').fill('2027-02-20');
   await button(page, 'Save plan').click();
-  await expect.poll(() => published('books.json').planned_quarter?.start_date).toBe('2027-01-01');
-  await page.clock.setFixedTime(new Date('2027-01-01T12:00:00'));
+  await expect.poll(() => published('books.json').planned_quarter).toMatchObject({
+    start_date: '2027-01-12', end_date: '2027-02-20',
+  });
+  await expect(button(page, 'Activate queued quarter')).toBeHidden();
+  await page.clock.setFixedTime(new Date('2027-01-15T12:00:00'));
   await page.reload();
   await button(page, 'Plan').click();
   await expect(page.locator('#sync-status')).toHaveText('Synced');
   await button(page, 'Activate queued quarter').click();
-  await expect.poll(() => published('plan.json').start_date).toBe('2027-01-01');
+  await expect.poll(() => published('plan.json')).toMatchObject({
+    start_date: '2027-01-12', end_date: '2027-02-20', end_label: 'Target finish date',
+  });
   await button(page, 'Session').click();
   await page.locator('#session-position').fill('15');
   await button(page, 'Add session').click();

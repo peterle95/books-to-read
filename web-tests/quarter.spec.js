@@ -218,6 +218,36 @@ test('the next quarter can be planned, inspected, changed and removed before it 
     expect(planned.sections[0].books[0].pages).toBe(80);
     expect(plan.rest_days).toHaveLength(1);
     expect(Buffer.from(encoded['sessions.json'], 'base64')).toEqual(files.find(({ name }) => name === 'sessions.json').buffer);
+
+    await page.getByRole('button', { name: 'Edit next-quarter plan' }).click();
+    await page.getByText('Change dates', { exact: true }).click();
+    const start = page.getByLabel('Queued start date');
+    const end = page.getByLabel('Queued end date');
+    await page.getByRole('button', { name: 'Move to next calendar quarter' }).click();
+    await expect(start).toHaveValue('2027-04-01');
+    await expect(end).toHaveValue('2027-06-30');
+
+    await start.fill('2026-09-30');
+    await page.locator('#save-quarter').click();
+    await expect(page.locator('#quarter-date-status')).toContainText('after the current plan ends');
+    await expect(start).toBeFocused();
+    await start.fill('2027-05-12');
+    await end.fill('2027-05-11');
+    await page.locator('#save-quarter').click();
+    await expect(page.locator('#quarter-date-status')).toContainText('on or after the start date');
+    expect(await page.evaluate(() => readBundleFiles().encoded)).toEqual(encoded);
+
+    await end.fill('2027-06-09');
+    await page.locator('#save-quarter').click();
+    await expect(page.locator('#planned-quarter-summary')).toContainText('Queued: 2027-05-12 to 2027-06-09 — 2 books.');
+    await page.reload();
+    await page.getByRole('button', { name: 'Plan', exact: true }).click();
+    await page.getByRole('button', { name: 'Edit next-quarter plan' }).click();
+    await expect(page.locator('#quarter-dialog-heading')).toHaveText('Next quarter — 2027-05-12 to 2027-06-09');
+    expect(await page.evaluate(() => readBundleFiles().books.planned_quarter)).toEqual({
+      ...planned, start_date: '2027-05-12', end_date: '2027-06-09',
+    });
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
     await page.getByRole('button', { name: 'Delete queued quarter' }).click();
     await expect(page.locator('#planned-quarter-summary')).toBeHidden();
     const deleted = await page.evaluate(() => readBundleFiles().encoded);

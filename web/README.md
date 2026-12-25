@@ -56,9 +56,9 @@ Hover either plot with a mouse to show a crosshair cursor and dashed guides. The
 
 ## Plan the next quarter
 
-Each imported bundle can carry a next-quarter plan. Set the quarter start to 1 January, 1 April, 1 July or 1 October, then add planned books with a section, title and page or time range. **Edit** changes a planned book while retaining its stable ID; **Remove** deletes it. These actions write the plan into `books.json` and re-checksum the bundle; the other files keep their imported bytes.
+**Plan next quarter** suggests the first full calendar quarter after both today and the current plan's finish date. Under **Change dates**, move to a later calendar quarter or set both dates yourself. The start must be after the current plan ends; gaps are fine.
 
-Planning the next quarter only stores it. Saving writes `planned_quarter` with the quarter's books and their start and end positions, and nothing else changes: the current plan keeps its dates, books, progress and baseline, and no activation happens automatically. The Plan screen shows the queued quarter with a button that deletes it. Activating a queued quarter is left to a later change, which will carry unfinished books forward with their stable IDs and history before recalculating the baseline.
+You can keep one queued quarter. Add books by format, title, and page or time range. **Update selected** keeps a book's ID; **Remove selected** takes it out of the draft. **Save plan** stores the dates and books without changing the current reading plan. The Plan screen shows the saved range and lets you delete it. When activation is available, it is manual and carries unfinished books forward before the queued books.
 
 ## Deploy and install
 

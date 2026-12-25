@@ -43,6 +43,7 @@ for (const width of [360, 1440]) {
     const before = [await heading.boundingBox(), await footer.boundingBox()];
     await expect(heading).toBeInViewport({ ratio: 1 });
     await expect(footer).toBeInViewport({ ratio: 1 });
+    await expect(page.getByText('Change dates', { exact: true })).toBeInViewport({ ratio: 1 });
     const content = page.locator('#quarter-content');
     expect(await content.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
     await content.evaluate((el) => { el.scrollTop = el.scrollHeight; });
@@ -104,6 +105,8 @@ for (const width of [360, 1440]) {
     await expect(panel).toHaveCSS('border-radius', '2px');
     expect(await panel.evaluate((el) => getComputedStyle(el, '::backdrop').backgroundColor)).toBe('rgba(0, 0, 0, 0.6)');
     await expect(page.locator('#quarter-title')).toBeEmpty();
+    const dateControlHeight = (await page.locator('#quarter-dates').boundingBox()).height;
+    expect(dateControlHeight).toBe(44);
     const content = page.locator('#quarter-content');
     await content.evaluate((el) => { el.scrollTop = el.scrollHeight; });
     const selectors = ['#quarter-dialog', '#quarter-dialog-heading', '#quarter-content', '#quarter-content-box',
@@ -227,7 +230,7 @@ for (const width of [360, 1440]) {
       // content stay put; Format now shares its row with Page density.
       const native = {
         '#quarter-dialog': [25, 16, 310, 700], '#quarter-dialog-heading': [25, 16, 310, 72],
-        '#quarter-content': [25, 88, 310, 566], '#quarter-content-box': [25, 17, 310, 637],
+        '#quarter-content': [25, 88, 310, 566], '#quarter-content-box': [25, 17 - dateControlHeight, 310, 637 + dateControlHeight],
         '#quarter-list': [41, 72.3333, 278, 87.3333], '#quarter-list button': [57, 84.3333, 246, 55.3333],
         '#quarter-book-form label': [41, 159.6667, 133, 27],
         '#quarter-section-trigger': [41, 186.6667, 133, 48],
@@ -241,15 +244,15 @@ for (const width of [360, 1440]) {
           expect(Math.abs(geometry[selector][key] - bounds[i]), `${selector} ${key}`).toBeLessThanOrEqual(1);
         }
       }
-      expect(geometry['#quarter-content'].scrollTop).toBe(71);
+      expect(geometry['#quarter-content'].scrollTop).toBe(71 + dateControlHeight);
     } else {
       const wide = geometry['#quarter-dialog'];
       expect(wide.width).toBe(640);
       expect(wide.height).toBeLessThanOrEqual(700);
       expect(wide.y).toBeGreaterThanOrEqual(16);
       expect(wide.bottom).toBeLessThanOrEqual(716);
-      expect(geometry['#quarter-content-box'].height).toBeLessThan(637); // wider text reflows
-      expect(geometry['#quarter-content'].scrollTop).toBeLessThan(44);
+      expect(geometry['#quarter-content-box'].height - dateControlHeight).toBeLessThan(637); // wider text reflows
+      expect(geometry['#quarter-content'].scrollTop).toBeLessThan(44 + dateControlHeight);
       expect(geometry['#quarter-content'].scrollTop).toBe(geometry['#quarter-content'].scrollHeight - geometry['#quarter-content'].clientHeight);
     }
     const combo = page.locator('#quarter-section-trigger');
