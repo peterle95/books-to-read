@@ -90,8 +90,11 @@
   const withQueue = (booksFile, entries) => {
     const sorted = queueEntries({ planned_quarter: entries });
     // Keep legacy single-draft bundles compatible. Older clients reject a
-    // multi-draft array rather than accept a snapshot they could truncate.
-    return { ...booksFile, planned_quarter: sorted.length > 1 ? sorted : sorted[0] ?? null };
+    // multi-draft array rather than accept a snapshot they could truncate;
+    // the same fence covers a single draft with an explicit end_date, which
+    // older clients would silently drop on a quarter-editor save.
+    const fenced = sorted.length > 1 || sorted.some((entry) => entry.end_date !== undefined);
+    return { ...booksFile, planned_quarter: fenced ? sorted : sorted[0] ?? null };
   };
 
   const plannedFromJson = (planned) => ({

@@ -211,7 +211,7 @@ test('the next quarter can be planned, inspected, changed and removed before it 
 
     // Queued books are stored separately from progress and reading history.
     const { plan, books, encoded } = await page.evaluate(() => readBundleFiles());
-    const planned = books.planned_quarter;
+    const planned = books.planned_quarter[0];
     expect(planned.start_date).toBe(dates.future);
     expect(planned.sections.map(({ books }) => books.map(({ title }) => title))).toEqual([['Next story'], ['Future read'], []]);
     expect(planned.sections[1].books[0].current_page).toBeNull();
@@ -244,9 +244,9 @@ test('the next quarter can be planned, inspected, changed and removed before it 
     await page.getByRole('button', { name: 'Plan', exact: true }).click();
     await page.getByRole('button', { name: 'Edit next-quarter plan' }).click();
     await expect(page.locator('#quarter-dialog-heading')).toHaveText('Next quarter — 2027-05-12 to 2027-06-09');
-    expect(await page.evaluate(() => readBundleFiles().books.planned_quarter)).toEqual({
+    expect(await page.evaluate(() => readBundleFiles().books.planned_quarter)).toEqual([{
       ...planned, start_date: '2027-05-12', end_date: '2027-06-09',
-    });
+    }]);
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();
     await page.getByRole('button', { name: 'Delete queued quarter' }).click();
     await expect(page.locator('#planned-quarter-summary')).toBeHidden();

@@ -2,6 +2,7 @@ const { test, expect } = require('@playwright/test');
 const { fixtureBundle, setFixtureTime, sha256 } = require('./fixture-bundle');
 const { confirmBundleImport } = require('./bundle-helper');
 const { readBackup } = require('./backup-helper');
+const { openBook, saveDetail } = require('./books-helper');
 
 const button = (page, name) => page.getByRole('button', { name, exact: true });
 
@@ -136,6 +137,37 @@ test('import rejects overlapping ranges even when the file is in reverse date or
   await expect(page.getByTestId('bundle-status')).toContainText('queued date ranges must not overlap');
   await button(page, 'Plan').click();
   await expect(page.getByRole('list', { name: 'Queued quarters' }).getByRole('listitem')).toHaveText(/2027-01-01 to 2027-03-31/);
+});
+
+test('editor save fences a custom-dated single draft as a one-element array', async ({ page }) => {
+  await openLegacyQueue(page);
+  await button(page, 'Edit next-quarter plan').click();
+  await setDates(page, '2027-01-12', '2027-02-20');
+  await button(page, 'Save plan').click();
+  await expect(page.getByRole('list', { name: 'Queued quarters' }).getByRole('listitem')).toHaveCount(1);
+  const { books } = await page.evaluate(() => readBundleFiles());
+  // The shape is the fence: origin/main's validator (web/bundle-validator.js)
+  // requires planned_quarter to be a non-array object, and its quarter editor
+  // drops end_date on save. An array is rejected loudly instead of silently
+  // losing the custom finish date.
+  const isPlainObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
+  expect(isPlainObject(books.planned_quarter)).toBe(false);
+  expect(Array.isArray(books.planned_quarter)).toBe(true);
+  expect(books.planned_quarter).toHaveLength(1);
+  expect(books.planned_quarter[0]).toMatchObject({ start_date: '2027-01-12', end_date: '2027-02-20' });
+  expect(books.planned_quarter[0].sections[0].books.map((book) => book.title)).toEqual(['Next story']);
+});
+
+test('legacy draft stays a single object after a current-plan book save', async ({ page }) => {
+  await openLegacyQueue(page);
+  const legacy = JSON.parse(fixtureBundle('queued-quarter')['books.json']).planned_quarter;
+  await button(page, 'Books').click();
+  await openBook(page, 'Ongoing');
+  await page.locator('#book-title').fill('Ongoing renamed');
+  await saveDetail(page);
+  const { books } = await page.evaluate(() => readBundleFiles());
+  expect(Array.isArray(books.planned_quarter)).toBe(false);
+  expect(books.planned_quarter).toEqual(legacy);
 });
 
 test('a stale Plan screen does not delete a newly queued draft', async ({ page, context, baseURL }) => {
