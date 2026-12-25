@@ -267,6 +267,37 @@ test('a custom queued quarter activates on its saved dates and carries progress 
   await expect(page.locator('#saved-plan-detail .b-session-line')).toHaveCount(1);
 });
 
+test('a legacy single queued draft activates on the quarter containing today', async ({ page, context }) => {
+  await page.clock.setFixedTime(new Date('2027-07-15T12:00:00'));
+  let existing = fixtureSnapshot('queued-quarter');
+  existing = changeFile(existing, 'plan.json', file => { file.end_date = '2027-05-15'; });
+  existing = changeFile(existing, 'books.json', file => {
+    file.planned_quarter = { start_date: '2027-04-01', sections: file.planned_quarter.sections };
+  });
+  const cloud = await setup({ page, context, existing });
+  const published = name => JSON.parse(Buffer.from(cloud.published.snapshot[name], 'base64'));
+  const rule = await page.evaluate(() => {
+    const current = planned => ({ plan: { end_date: '2027-05-15' }, books: { planned_quarter: planned } });
+    const legacy = { startDate: '2027-04-01', endDate: null };
+    return {
+      legacyRolled: quarterIsDue(current({ start_date: '2027-04-01' }), legacy, '2027-07-15'),
+      legacyFuture: quarterIsDue(current(null), { startDate: '2027-10-01', endDate: null }, '2027-07-15'),
+      arraySaved: quarterIsDue(current([{ start_date: '2027-04-01' }]), legacy, '2027-07-15'),
+      explicitSaved: quarterIsDue(current({ start_date: '2027-04-01', end_date: '2027-06-30' }),
+        { startDate: '2027-04-01', endDate: '2027-06-30' }, '2027-07-15'),
+      explicitDue: quarterIsDue(current({ start_date: '2027-06-01', end_date: '2027-07-01' }),
+        { startDate: '2027-06-01', endDate: '2027-07-01' }, '2027-07-15'),
+    };
+  });
+  expect(rule).toEqual({ legacyRolled: true, legacyFuture: false, arraySaved: false, explicitSaved: false, explicitDue: true });
+  const activate = button(page, 'Activate queued quarter');
+  await expect(activate).toBeVisible();
+  await activate.click();
+  await expect.poll(() => published('plan.json')).toMatchObject({
+    start_date: '2027-07-01', end_date: '2027-09-30', end_label: 'Quarter end',
+  });
+});
+
 test('removing a book before its latest session syncs preserves that session for upload', async ({ page, context }) => {
   const cloud = await setup({ page, context });
   const book = JSON.parse(Buffer.from(cloud.published.snapshot['books.json'], 'base64')).sections[0].books[0];
