@@ -86,8 +86,12 @@
     try {
       const file = document.querySelector('#csv-file').files[0];
       const result = parsePlan(await file.text());
-      if (!window.confirm('Replace current books and reading history with this CSV plan? Export a bundle backup first. The next-quarter plan is retained.')) return;
       const current = readBundleFiles();
+      for (const draft of window.ReadingQuarter.queueFromBundle(current?.books)) {
+        const effectiveEnd = draft.endDate ?? window.ReadingQuarter.periodEnd(draft.startDate);
+        if (result.end >= draft.startDate) throw new Error(`This CSV plan overlaps the queued quarter starting ${draft.startDate} (to ${effectiveEnd}). Move or remove the queued quarter first, then import again.`);
+      }
+      if (!window.confirm('Replace current books and reading history with this CSV plan? Export a bundle backup first. The next-quarter plan is retained.')) return;
       await writeBundleFiles({
         'plan.json': { ...(current?.plan || { schema_version: 2 }), start_date: result.start, end_date: result.end, end_label: result.endLabel,
           rest_days: result.rest.map((range) => ({ start_date: window.ReadingSchedule.iso(range.start), end_date: window.ReadingSchedule.iso(range.end) })) },
