@@ -86,14 +86,19 @@
     try {
       const file = document.querySelector('#csv-file').files[0];
       const result = parsePlan(await file.text());
+      const expected = readerStorage.getItem(bundleKey), current = readBundleFiles(expected);
+      const quarter = window.ReadingQuarter;
+      const [next] = quarter.queueEntries(current?.books);
+      if (next && !quarter.startsAfterPlan(next.start_date, result.end)) {
+        throw Error('The imported dates overlap a queued quarter. Edit or delete it before importing.');
+      }
       if (!window.confirm('Replace current books and reading history with this CSV plan? Export a bundle backup first. The next-quarter plan is retained.')) return;
-      const current = readBundleFiles();
       await writeBundleFiles({
         'plan.json': { ...(current?.plan || { schema_version: 2 }), start_date: result.start, end_date: result.end, end_label: result.endLabel,
           rest_days: result.rest.map((range) => ({ start_date: window.ReadingSchedule.iso(range.start), end_date: window.ReadingSchedule.iso(range.end) })) },
         'books.json': { ...(current?.books || { schema_version: 2 }), sections: result.sections },
         'sessions.json': { schema_version: 2, sessions: Object.fromEntries(result.sections.flatMap((section) => section.books.map((book) => [book.id, []]))) },
-      }, true);
+      }, true, undefined, undefined, expected);
       readerStorage.removeItem(scheduleKey);
       scheduleState = null;
       resetBook(); resetSession(); cancelPlannedEdit();

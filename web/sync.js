@@ -66,6 +66,18 @@
     board?.update({ past: [], retainedRows: null, pastStatus: '' });
   }
   const signedInScope = c => c?.refresh ? service.scope(c) : null;
+  // Ordinary activation uses normal replacement/CAS. First sync the entire
+  // outgoing plan so the cloud archive includes all of its books and sessions.
+  window.checkPublishedActivation = source => {
+    if (offlineRaw()) throw Error('Reopen the plan history test page to sync the pending rollover before activating.');
+    const scope = signedInScope(service.load());
+    if (!scope) return;
+    const state = readState();
+    if (state.scope !== scope || !uuid(state.base?.revision) || state.paused || state.recovery || state.review || state.attempt ||
+        state.rebase || state.apply || state.rollover || !same(JSON.parse(source), state.base?.snapshot)) {
+      throw Error('Sync the current plan before activating a queued quarter.');
+    }
+  };
   function cachedRetained(scope) {
     try {
       const saved = JSON.parse(readerStorage.getItem(retainedKey));

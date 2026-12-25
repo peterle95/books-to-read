@@ -167,6 +167,78 @@ test('compatible offline sessions converge in canonical order and preserve an in
   });
 });
 
+async function addQueuedDraft(page, title, start, end) {
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Plan', exact: true }).click();
+  const add = button(page, 'Add queued quarter');
+  await (await add.isVisible() ? add : button(page, 'Plan next quarter')).click();
+  await page.getByText('Change dates', { exact: true }).click();
+  await page.getByLabel('Queued start date').fill(start);
+  await page.getByLabel('Queued end date').fill(end);
+  await page.getByRole('textbox', { name: 'Title', exact: true }).fill(title);
+  await page.getByLabel('End page/time').fill('40');
+  await button(page, 'Add').click();
+  await button(page, 'Save plan').click();
+  await expect(page.locator('#quarter-dialog')).toBeHidden();
+}
+
+function publishedDrafts(cloud) {
+  const { planned_quarter, queued_quarters = [] } = JSON.parse(Buffer.from(cloud.row.snapshot['books.json'], 'base64'));
+  return [planned_quarter, ...queued_quarters].filter(Boolean)
+    .map(draft => [draft.start_date, draft.sections[0].books[0].title]);
+}
+
+test('independent queued additions and date edits converge without replacing another draft', async ({ browser, baseURL }) => {
+  await linked(browser, baseURL, async (phone, pc, cloud) => {
+    await addQueuedDraft(phone, 'First draft', '2031-01-01', '2031-01-10');
+    await addQueuedDraft(phone, 'Shared draft', '2031-04-01', '2031-04-10');
+    await expect(phone.locator('#sync-status')).toHaveText('Synced');
+    const movedId = JSON.parse(Buffer.from(cloud.row.snapshot['books.json'], 'base64')).queued_quarters[0].id;
+    await pc.reload();
+    await expect(pc.locator('#sync-status')).toHaveText('Synced');
+    await pc.context().setOffline(true);
+    await addQueuedDraft(pc, 'Device summer', '2031-07-01', '2031-07-10');
+    await addQueuedDraft(phone, 'Published autumn', '2031-10-01', '2031-10-10');
+    await phone.getByRole('listitem').filter({ hasText: '2031-04-01 to 2031-04-10' })
+      .getByRole('button', { name: 'Edit queued quarter' }).click();
+    await phone.getByText('Change dates', { exact: true }).click();
+    await phone.getByLabel('Queued start date').fill('2030-09-01');
+    await phone.getByLabel('Queued end date').fill('2030-09-10');
+    await button(phone, 'Save plan').click();
+    await expect(phone.locator('#sync-status')).toHaveText('Synced');
+    await pc.context().setOffline(false);
+    await expect(pc.locator('#sync-status')).toHaveText('Synced');
+    expect(publishedDrafts(cloud)).toEqual([
+      ['2030-09-01', 'Shared draft'], ['2031-01-01', 'First draft'],
+      ['2031-07-01', 'Device summer'], ['2031-10-01', 'Published autumn'],
+    ]);
+    expect(JSON.parse(Buffer.from(cloud.row.snapshot['books.json'], 'base64')).planned_quarter_id).toBe(movedId);
+  });
+});
+
+test('reviewing overlapping queued additions keeps feasible drafts from both devices', async ({ browser, baseURL }) => {
+  await linked(browser, baseURL, async (phone, pc, cloud) => {
+    await pc.context().setOffline(true);
+    await addQueuedDraft(pc, 'Device overlap', '2031-02-01', '2031-03-15');
+    await addQueuedDraft(pc, 'Device summer', '2031-07-01', '2031-07-10');
+    await addQueuedDraft(phone, 'Published overlap', '2031-03-15', '2031-05-01');
+    await addQueuedDraft(phone, 'Published autumn', '2031-10-01', '2031-10-10');
+    await expect(phone.locator('#sync-status')).toHaveText('Synced');
+    const revision = cloud.row.revision;
+    await pc.context().setOffline(false);
+    await button(pc, 'Review changes').click();
+    const choices = pc.locator('#sync-preview select');
+    await expect(choices).toHaveCount(1);
+    await expect(pc.locator('#sync-preview')).toContainText('Overlapping queued quarters');
+    expect(cloud.row.revision).toBe(revision);
+    await choices.selectOption('device');
+    await button(pc, 'Confirm reviewed changes').click();
+    await expect(pc.locator('#sync-status')).toHaveText('Synced');
+    expect(publishedDrafts(cloud)).toEqual([
+      ['2031-02-01', 'Device overlap'], ['2031-07-01', 'Device summer'], ['2031-10-01', 'Published autumn'],
+    ]);
+  });
+});
+
 test('a conflict holds the entire upload; a changed published preview needs another confirmation', async ({ browser, baseURL }) => {
   await linked(browser, baseURL, async (phone, pc, cloud) => {
     await pc.context().setOffline(true);

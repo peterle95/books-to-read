@@ -41,6 +41,58 @@ window.mergeReadingSnapshots = async (base, device, published, choices) => {
   if (base.lineage !== device.lineage || base.lineage !== published.lineage) return whole('Replaced reading plan');
   const progress = ['current_page','pages_read','current_time_seconds','time_listened_seconds','remaining_time_seconds'];
   const range = ['start_page','end_page','pages','start_time_seconds','end_time_seconds','duration_seconds'];
+  const queueFields = ['planned_quarter', 'planned_quarter_id', 'queued_quarters'];
+  function mergeQueue(files, books) {
+    const quarter = window.ReadingQuarter;
+    const queues = files.map(quarter.queueEntries);
+    const [before, local, remote] = queues;
+    if (eq(local, remote) || eq(before, remote)) return { ...books, ...subset(files[1], queueFields) };
+    if (eq(before, local)) return { ...books, ...subset(files[2], queueFields) };
+
+    const [ancestor, deviceDrafts, publishedDrafts] = queues.map(queue => new Map(queue.map(draft => [draft.id, draft])));
+    const overlaps = (a, b) => a && b && quarter.datesOverlap(a.start_date, a.end_date, b.start_date, b.end_date);
+    const ids = new Set([...deviceDrafts.keys(), ...publishedDrafts.keys()]);
+    const variants = id => [deviceDrafts.get(id), publishedDrafts.get(id)];
+    const describeDrafts = drafts => drafts.map(draft => {
+      const titles = draft.sections.flatMap(section => (section.books || []).map(book => book.title));
+      return `${draft.start_date} to ${quarter.effectiveEnd(draft.start_date, draft.end_date)} (${titles.join(', ') || 'no books'})`;
+    }).join('; ') || 'No queued quarter';
+    const merged = [];
+    for (const id of ids) {
+      ids.delete(id);
+      const group = [id];
+      // Group alternatives that could share a day. Choose once per group so a
+      // review cannot create another overlap and unrelated drafts still merge.
+      for (const member of group) {
+        for (const other of ids) {
+          if (!variants(member).some(a => variants(other).some(b => overlaps(a, b)))) continue;
+          group.push(other);
+          ids.delete(other);
+        }
+      }
+      if (group.length === 1) {
+        const [l, r] = variants(id), b = ancestor.get(id);
+        const draft = merge(`Queued quarter starting ${(b ?? l ?? r).start_date}`, b, l, r);
+        if (draft) merged.push(draft);
+        continue;
+      }
+      const options = (preferred, other) => {
+        const keep = new Map(group.map(member => [member, preferred.get(member)]));
+        for (const member of group) {
+          const chosen = keep.get(member), alternative = other.get(member);
+          if (!eq(chosen, ancestor.get(member)) || eq(chosen, alternative)) continue;
+          if (![...keep].some(([key, draft]) => key !== member && overlaps(draft, alternative))) {
+            keep.set(member, alternative);
+          }
+        }
+        return [...keep.values()].filter(Boolean);
+      };
+      const l = options(deviceDrafts, publishedDrafts), r = options(publishedDrafts, deviceDrafts);
+      const first = quarter.queueEntries({ planned_quarter: group.flatMap(variants).filter(Boolean) })[0];
+      merged.push(...(eq(l, r) ? l : choose(`Overlapping queued quarters from ${first.start_date}`, l, r, 'published', describeDrafts)));
+    }
+    return quarter.withQueue(books, merged);
+  }
   const sectionMap = data => new Map(data['books.json'].sections.map(s => [s.label.trim(), s]));
   const sections = [b,l,r].map(sectionMap);
   const locations = sections.map(map => new Map([...map].flatMap(([label,s]) =>
@@ -319,9 +371,11 @@ window.mergeReadingSnapshots = async (base, device, published, choices) => {
       catch (error) { throw invalid(`${label} / combined baseline schedule`,error); }
     }
   }
+  const booksFiles = [b,l,r].map(d => d['books.json']);
   const data = {
     'plan.json': plan,
-    'books.json': { ...merge('Quarter', ...[b,l,r].map(d => without(d['books.json'],['sections'])),true), sections: mergedSections },
+    'books.json': mergeQueue(booksFiles,
+      { ...merge('Quarter', ...booksFiles.map(file => without(file, ['sections', ...queueFields])), true), sections: mergedSections }),
     'sessions.json': { ...merge('Reading history', ...[b,l,r].map(d => without(d['sessions.json'],['sessions'])),true), sessions },
   };
   try { window.validateBundleContents(data,new WeakMap()); }

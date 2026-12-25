@@ -843,7 +843,8 @@ const encodeFile = (bytes) => {
 
 const readBundleFiles = (snapshot) => {
   try {
-    const encoded = snapshot ?? JSON.parse(readerStorage.getItem(bundleKey));
+    const stored = snapshot === undefined ? readerStorage.getItem(bundleKey) : snapshot;
+    const encoded = typeof stored === 'string' ? JSON.parse(stored) : stored;
     if (!encoded) return null;
     return {
       encoded,
@@ -904,14 +905,15 @@ async function encodeBundleChanges(current, updates) {
   return Object.fromEntries(bundleNames.map((name) => [name, encodeFile(data[name])]));
 }
 
-const writeBundleFiles = async (updates, replacement = false, publish, revisionKind = replacement ? 'initial' : null) => {
+const writeBundleFiles = async (updates, replacement = false, publish, revisionKind = replacement ? 'initial' : null, expected) => {
   if (bundleWritePending) throw new Error('A save is already in progress. Wait for it to finish.');
   bundleWritePending = true;
   const controls = [...document.querySelectorAll('button, input, select')].filter((control) => !control.disabled);
   controls.forEach((control) => { control.disabled = true; });
   try {
     const original = readerStorage.getItem(bundleKey);
-    const current = readBundleFiles() || (bundleNames.slice(0, 3).every((name) => updates[name])
+    if (expected !== undefined && expected !== original) throw new Error('The plan changed before this save. Try again.');
+    const current = readBundleFiles(original) || (bundleNames.slice(0, 3).every((name) => updates[name])
       ? { manifest: { schema_version: 2, revision: 0 }, encoded: {} } : null);
     if (!current) throw new Error('Import a bundle before changing its plan.');
     if (revisionKind && window.ReadingScheduleRevisions.enabled) {
@@ -947,18 +949,20 @@ const quarterIsDue = (current, planned, today) => {
   if (!planned) return false;
   const { parseDate } = window.ReadingSchedule;
   const start = parseDate(planned.startDate);
-  return start > parseDate(current.plan.end_date) && start <= parseDate(today);
+  return window.ReadingQuarter.startsAfterPlan(planned.startDate, current.plan.end_date) && start <= parseDate(today);
 };
 const showPlanActions = () => {
-  const current = readBundleFiles();
+  let token = null;
+  try { token = readerStorage.getItem(bundleKey); } catch { /* Reader storage reports its own lock. */ }
+  planActionsToken = token;
+  const current = readBundleFiles(token);
   const queue = window.ReadingQuarter.queueFromBundle(current?.books);
   const next = queue[0], multiple = queue.length > 1;
-  const token = planActionsToken = current && readerStorage.getItem(bundleKey);
   const viewing = !!window.ReadingPartnerFrame;
   planNextQuarter.textContent = next?.startDate ?? 'Not planned';
   plannedQuarterSummary.hidden = !next;
   deletePlannedQuarter.hidden = queue.length !== 1;
-  activateQueuedQuarter.hidden = !(window.ReadingPlanHistory?.start && quarterIsDue(current, next, window.ReadingSchedule.today()));
+  activateQueuedQuarter.hidden = viewing || !quarterIsDue(current, next, window.ReadingSchedule.today());
   quarterShortcut.hidden = multiple || (viewing && !next);
   addQueuedQuarter.hidden = viewing || !next;
   quarterShortcut.textContent = viewing ? 'View next quarter'
@@ -966,7 +970,7 @@ const showPlanActions = () => {
   plannedQuarterSummary.replaceChildren(...queue.map((planned, index) => {
     const item = document.createElement('li');
     const count = planned.sections.reduce((total, section) => total + section.books.length, 0);
-    const end = planned.endDate ?? window.ReadingQuarter.periodEnd(planned.startDate);
+    const end = window.ReadingQuarter.effectiveEnd(planned.startDate, planned.endDate);
     const range = document.createElement('div');
     range.id = `queued-quarter-range-${index}`;
     range.textContent = `Queued: ${planned.startDate} to ${end} — ${count} ${count === 1 ? 'book' : 'books'}.`;
@@ -997,6 +1001,7 @@ const showPlanActions = () => {
   }));
   if (next) activateQueuedQuarter.setAttribute('aria-describedby', 'queued-quarter-range-0');
   else activateQueuedQuarter.removeAttribute('aria-describedby');
+  return current;
 };
 const checkQuarterList = (token) => {
   const saved = readerStorage.getItem(bundleKey);
@@ -1004,15 +1009,40 @@ const checkQuarterList = (token) => {
   renderQuarter();
   throw new Error('The plan changed. Review the queued quarters and try again.');
 };
+async function archiveAndActivateLocal(source, encoded) {
+  if (readerStorage.getItem(scheduleKey) !== null) throw Error('Export a bundle ZIP to include your locally saved schedule before activating.');
+  const saved = readerStorage.getItem(backupArchivesKey), current = readBundleFiles(source);
+  if (!current.sessions.erased_books) await validateSnapshotBytes(current.encoded);
+  const { archives } = await readInstalledHistory(current, saved);
+  const id = planLineage(current.encoded.lineage) || crypto.randomUUID();
+  const outgoing = { ...current.encoded, lineage: id };
+  if (archives[id] && JSON.stringify(archives[id].encoded) !== JSON.stringify(outgoing)) {
+    throw Error('A different copy of the current plan is already archived on this device. Activation would replace that archive, so nothing was changed.');
+  }
+  archives[id] = { encoded: outgoing };
+  if (readerStorage.getItem(bundleKey) !== source || readerStorage.getItem(backupArchivesKey) !== saved ||
+      readerStorage.getItem(scheduleKey) !== null) throw Error('The saved plans changed during activation. Try again.');
+  window.checkPublishedActivation?.(source);
+  // Archive first, so an interrupted activation cannot lose the outgoing plan.
+  readerStorage.setItem(backupArchivesKey, encodeArchives(archives));
+  try {
+    saveLocalBundle(encoded, true);
+  } catch (error) {
+    if (saved === null) readerStorage.removeItem(backupArchivesKey);
+    else readerStorage.setItem(backupArchivesKey, saved);
+    throw error;
+  }
+}
 activateQueuedQuarter.addEventListener('click', async () => {
   try {
-    checkQuarterList(planActionsToken);
-    const current = readBundleFiles(), today = window.ReadingSchedule.today();
+    const token = checkQuarterList(planActionsToken);
+    const current = readBundleFiles(token), today = window.ReadingSchedule.today();
     const quarter = window.ReadingQuarter;
-    if (!window.ReadingPlanHistory?.start || !quarterIsDue(current, quarter.plannedFromBundle(current?.books), today)) {
+    if (window.ReadingPartnerFrame || !quarterIsDue(current, quarter.plannedFromBundle(current?.books), today)) {
       throw Error('The queued quarter is not ready to activate.');
     }
-    const next = quarter.activate(current.books, today, { retainHistory: true, useSavedDates: true });
+    const remaining = quarter.queueEntries(current.books).slice(1);
+    const next = quarter.activate(current.books, today, { retainHistory: true, useSavedDates: remaining.length > 0 });
     const endLabel = quarter.isQuarterStart(next.start) && quarter.periodEnd(next.start) === next.end ? 'Quarter end' : 'Target finish date';
     const plan = { ...current.plan, start_date: next.start, end_date: next.end, end_label: endLabel,
       rest_days: (current.plan.rest_days || []).filter(range => range.end_date >= next.start) };
@@ -1020,14 +1050,15 @@ activateQueuedQuarter.addEventListener('click', async () => {
       if (book.carry_position != null) window.preserveReadingProgress(current.sessions, book);
     }
     const { erased_books, erasure_versions, erasure_tokens, erasure_ancestors } = current.sessions;
-    const remaining = quarter.queueEntries(current.books).slice(1);
     const books = { schema_version: 2, sections: next.sections };
     await writeBundleFiles({
       'plan.json': plan,
       'books.json': withPlanBaselines(remaining.length ? quarter.withQueue(books, remaining) : books, plan, undefined, { remaining: true }),
       'sessions.json': { schema_version: 2, sessions: next.sessions, erased_books, erasure_versions, erasure_tokens, erasure_ancestors },
-    }, true, window.ReadingPlanHistory.start);
+    }, true, window.ReadingPlanHistory?.start ?? archiveAndActivateLocal, undefined, token);
     scheduleState = null;
+    if (typeof resetBook === 'function') resetBook();
+    if (typeof resetSession === 'function') resetSession();
     renderSchedule();
     renderQuarter();
   } catch (error) {
@@ -1036,13 +1067,12 @@ activateQueuedQuarter.addEventListener('click', async () => {
 });
 const removeQueuedQuarter = async (index, token) => {
   try {
-    checkQuarterList(token);
-    const current = readBundleFiles();
+    const current = readBundleFiles(checkQuarterList(token));
     if (!current) throw new Error('Import a bundle before changing its next-quarter plan.');
     const quarter = window.ReadingQuarter;
     const queue = quarter.queueEntries(current.books);
     queue.splice(index, 1);
-    await writeBundleFiles({ 'books.json': quarter.withQueue(current.books, queue) });
+    await writeBundleFiles({ 'books.json': quarter.withQueue(current.books, queue) }, false, undefined, undefined, token);
     renderQuarter();
     (queue.length ? addQueuedQuarter : quarterShortcut).focus();
   } catch (error) {
@@ -1176,8 +1206,9 @@ const nextUnqueuedDates = (after, queue) => {
   const quarter = window.ReadingQuarter;
   let dates = nextQuarterDates(after);
   for (const planned of queue) {
-    const end = planned.endDate ?? quarter.periodEnd(planned.startDate);
-    if (dates.startDate <= end && dates.endDate >= planned.startDate) dates = nextQuarterDates(end);
+    if (quarter.datesOverlap(dates.startDate, dates.endDate, planned.startDate, planned.endDate)) {
+      dates = nextQuarterDates(quarter.effectiveEnd(planned.startDate, planned.endDate));
+    }
   }
   return dates;
 };
@@ -1194,7 +1225,7 @@ quarterDates.addEventListener('input', refreshQuarterDates);
 
 document.querySelector('#advance-quarter').addEventListener('click', () => {
   try {
-    const current = readBundleFiles();
+    const current = readBundleFiles(quarterOpeningToken);
     const after = quarterAnchor(current.plan);
     const start = quarterStartInput.value;
     const queue = window.ReadingQuarter.queueFromBundle(current.books).filter((_, index) => index !== editingQueuedQuarter);
@@ -1225,8 +1256,8 @@ const readQuarterDates = ({ plan, books }) => {
   const quarter = window.ReadingQuarter;
   for (const [index, other] of quarter.queueFromBundle(books).entries()) {
     if (index === editingQueuedQuarter) continue;
-    const end = other.endDate ?? quarter.periodEnd(other.startDate);
-    if (startDate <= end && endDate >= other.startDate) {
+    const end = quarter.effectiveEnd(other.startDate, other.endDate);
+    if (quarter.datesOverlap(startDate, endDate, other.startDate, end)) {
       return reject(startDate < other.startDate ? quarterEndInput : quarterStartInput,
         `This range overlaps ${other.startDate} to ${end}. Choose dates that do not share a day.`);
     }
@@ -1236,13 +1267,20 @@ const readQuarterDates = ({ plan, books }) => {
 
 // The queued quarter remains a draft until explicitly activated.
 const renderQuarter = () => {
-  showPlanActions();
-  const current = readBundleFiles();
+  const current = showPlanActions();
   if (!current) {
     quarterStatus.textContent = 'Import a bundle to plan the next quarter.';
     return;
   }
-  const queue = window.ReadingQuarter.queueFromBundle(current.books);
+  const quarter = window.ReadingQuarter;
+  const queue = quarter.queueFromBundle(current.books);
+  const blocked = queue[0];
+  if (blocked && !quarter.startsAfterPlan(blocked.startDate, current.plan.end_date)) {
+    addQueuedQuarter.disabled = true;
+    quarterShortcut.disabled = false;
+    quarterStatus.textContent = `Edit or delete the queued quarter starting ${blocked.startDate}; it overlaps the current plan.`;
+    return;
+  }
   try {
     nextUnqueuedDates(quarterAnchor(current.plan), queue);
     addQueuedQuarter.disabled = quarterShortcut.disabled = false;
@@ -1260,19 +1298,19 @@ let editingQueuedQuarter;
 const openQuarterDialog = (index, token) => {
   try {
     const openingToken = checkQuarterList(token);
-    const current = readBundleFiles();
+    const current = readBundleFiles(openingToken);
     if (!current) throw new Error('Import a bundle to plan the next quarter.');
     const quarter = window.ReadingQuarter;
     const queue = quarter.queueFromBundle(current.books);
     const draft = queue[index];
     editingQueuedQuarter = draft ? index : undefined;
     quarterOpeningToken = openingToken;
-    quarterDraft = draft ?? { ...nextUnqueuedDates(quarterAnchor(current.plan), queue), sections: quarter.blankSections() };
+    quarterDraft = draft ?? { ...nextUnqueuedDates(quarterAnchor(current.plan), queue), id: crypto.randomUUID(), sections: quarter.blankSections() };
     cancelPlannedEdit();
     quarterDraftStatus.textContent = '';
     quarterDates.open = false;
     quarterStartInput.value = quarterDraft.startDate;
-    quarterEndInput.value = quarterDraft.endDate ?? quarter.periodEnd(quarterDraft.startDate);
+    quarterEndInput.value = quarter.effectiveEnd(quarterDraft.startDate, quarterDraft.endDate);
     refreshQuarterDates();
     renderQuarterDraft();
     quarterDialog.showModal();
@@ -1397,7 +1435,7 @@ document.querySelector('#save-quarter').addEventListener('click', async () => {
     if (readerStorage.getItem(bundleKey) !== quarterOpeningToken) {
       throw new Error('The plan changed while you were editing. Reopen the editor before saving.');
     }
-    const current = readBundleFiles();
+    const current = readBundleFiles(quarterOpeningToken);
     const dates = readQuarterDates(current);
     if (!dates) return;
     resolvePlannedGroups();
@@ -1406,7 +1444,7 @@ document.querySelector('#save-quarter').addEventListener('click', async () => {
     const queue = quarter.queueEntries(current.books);
     queue.splice(editingQueuedQuarter ?? queue.length, editingQueuedQuarter === undefined ? 0 : 1,
       quarter.plannedToJson({ ...quarterDraft, ...dates }));
-    await writeBundleFiles({ 'books.json': quarter.withQueue(current.books, queue) });
+    await writeBundleFiles({ 'books.json': quarter.withQueue(current.books, queue) }, false, undefined, undefined, quarterOpeningToken);
     quarterDialog.close();
     renderQuarter();
     if (queue.length > 1) addQueuedQuarter.focus();
