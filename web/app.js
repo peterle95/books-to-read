@@ -946,8 +946,13 @@ const activateQueuedQuarter = document.querySelector('#activate-queued-quarter')
 const quarterIsDue = (current, planned, today) => {
   if (!planned) return false;
   const { parseDate } = window.ReadingSchedule;
-  const start = parseDate(planned.startDate);
-  return start > parseDate(current.plan.end_date) && start <= parseDate(today);
+  // Explicit drafts and raw array queues activate on their saved start. Only a
+  // legacy single-object draft rolls forward to the quarter containing today,
+  // matching the default ReadingQuarter.activate range used by the click handler.
+  const savedStart = planned.endDate != null || Array.isArray(current?.books?.planned_quarter);
+  const start = parseDate(savedStart ? planned.startDate : window.ReadingQuarter.quarterStart(today));
+  return parseDate(planned.startDate) <= parseDate(today)
+    && start > parseDate(current.plan.end_date) && start <= parseDate(today);
 };
 const showPlanActions = () => {
   const current = readBundleFiles();
@@ -1012,7 +1017,9 @@ activateQueuedQuarter.addEventListener('click', async () => {
     if (!window.ReadingPlanHistory?.start || !quarterIsDue(current, quarter.plannedFromBundle(current?.books), today)) {
       throw Error('The queued quarter is not ready to activate.');
     }
-    const next = quarter.activate(current.books, today, { retainHistory: true, useSavedDates: true });
+    const next = quarter.activate(current.books, today, {
+      retainHistory: true, useSavedDates: Array.isArray(current.books.planned_quarter),
+    });
     const endLabel = quarter.isQuarterStart(next.start) && quarter.periodEnd(next.start) === next.end ? 'Quarter end' : 'Target finish date';
     const plan = { ...current.plan, start_date: next.start, end_date: next.end, end_label: endLabel,
       rest_days: (current.plan.rest_days || []).filter(range => range.end_date >= next.start) };
