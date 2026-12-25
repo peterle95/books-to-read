@@ -319,9 +319,70 @@ window.mergeReadingSnapshots = async (base, device, published, choices) => {
       catch (error) { throw invalid(`${label} / combined baseline schedule`,error); }
     }
   }
+  const quarter = window.ReadingQuarter;
+  const mergedBooks = (() => {
+    const fields = merge('Quarter', ...[b,l,r].map(d => without(d['books.json'],['sections','planned_quarter'])),true);
+    const files = [b,l,r].map(d => d['books.json']);
+    if (files.every(file => !Object.hasOwn(file, 'planned_quarter'))) return { ...fields, sections: mergedSections };
+    const raw = files.map(file => file.planned_quarter);
+    const lists = files.map(file => quarter.queueEntries(file));
+    const equalLength = lists.every(list => list.length === lists[0].length);
+    if (!equalLength || !lists[0].length) {
+      return { ...fields, planned_quarter: merge('Quarter / planned_quarter', ...raw), sections: mergedSections };
+    }
+    const multiple = lists[0].length > 1;
+    const draftPath = index => `Quarter / planned_quarter${multiple ? ` / entry ${index + 1}` : ''}`;
+    const drafts = lists[0].map((_, index) => merge(draftPath(index), ...lists.map(list => list[index]), true));
+    const pair = draft => subset(draft, ['start_date','end_date']);
+    const rangeText = draft => {
+      let end = draft.end_date;
+      if (end === undefined) {
+        try { end = quarter.periodEnd(draft.start_date); } catch { end = describe(end); }
+      }
+      return `${draft.start_date ?? describe(draft.start_date)} to ${end}`;
+    };
+    const planEnd = schedule.parseDate(plan.end_date);
+    const validate = (draft, previousEnd) => {
+      let start, end;
+      try {
+        start = schedule.parseDate(draft.start_date);
+        end = draft.end_date === undefined
+          ? schedule.parseDate(quarter.periodEnd(draft.start_date))
+          : schedule.parseDate(draft.end_date);
+      } catch {
+        return { ok: false, end: previousEnd };
+      }
+      const explicit = draft.end_date !== undefined;
+      const ok = end >= start
+        && (explicit || quarter.isQuarterStart(draft.start_date))
+        && (!(multiple || explicit) || start > planEnd)
+        && (previousEnd == null || start > previousEnd);
+      return { ok, end };
+    };
+    const starts = drafts.map(draft => {
+      try { return schedule.parseDate(draft.start_date); } catch { return Infinity; }
+    });
+    const ordered = drafts.map((draft, index) => ({ draft, index }))
+      .sort((left, right) => starts[left.index] - starts[right.index]);
+    let previousEnd = null;
+    for (const entry of ordered) {
+      const checked = validate(entry.draft, previousEnd);
+      if (checked.ok) {
+        previousEnd = checked.end;
+        continue;
+      }
+      const label = multiple ? `${draftPath(entry.index)} / dates` : 'Quarter / queued dates';
+      const picked = choose(label, pair(lists[1][entry.index]), pair(lists[2][entry.index]), 'published', rangeText);
+      const repaired = { ...entry.draft, ...picked };
+      if (!Object.hasOwn(picked, 'end_date')) delete repaired.end_date;
+      drafts[entry.index] = repaired;
+      previousEnd = validate(repaired, previousEnd).end;
+    }
+    return quarter.withQueue({ ...fields, sections: mergedSections }, drafts);
+  })();
   const data = {
     'plan.json': plan,
-    'books.json': { ...merge('Quarter', ...[b,l,r].map(d => without(d['books.json'],['sections'])),true), sections: mergedSections },
+    'books.json': mergedBooks,
     'sessions.json': { ...merge('Reading history', ...[b,l,r].map(d => without(d['sessions.json'],['sessions'])),true), sessions },
   };
   try { window.validateBundleContents(data,new WeakMap()); }
