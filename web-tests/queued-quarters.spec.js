@@ -170,6 +170,59 @@ test('legacy draft stays a single object after a current-plan book save', async 
   expect(books.planned_quarter).toEqual(legacy);
 });
 
+test('queued dates use the unmigrated local schedule finish and migrate atomically', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-03-01T12:00:00'));
+  const legacy = fixtureBundle('queued-quarter');
+  const plan = JSON.parse(legacy['plan.json']), books = JSON.parse(legacy['books.json']), manifest = JSON.parse(legacy['manifest.json']);
+  plan.start_date = '2026-01-01';
+  plan.end_date = '2026-03-31';
+  delete books.planned_quarter;
+  legacy['plan.json'] = Buffer.from(JSON.stringify(plan));
+  legacy['books.json'] = Buffer.from(JSON.stringify(books));
+  manifest.files['plan.json'] = sha256(legacy['plan.json']);
+  manifest.files['books.json'] = sha256(legacy['books.json']);
+  legacy['manifest.json'] = Buffer.from(JSON.stringify(manifest));
+  await page.goto('./');
+  await button(page, 'Settings').click();
+  await importFiles(page, legacy);
+  await page.evaluate(() => {
+    const bundle = readBundleData();
+    const state = window.ReadingSchedule.stateFromBundle(bundle.plan, bundle.books);
+    state.endDate = '2026-05-15';
+    localStorage.setItem(scheduleKey, JSON.stringify(state));
+    scheduleState = null;
+  });
+  await button(page, 'Plan').click();
+  await button(page, 'Plan next quarter').click();
+  await expect(page.locator('#quarter-dialog-heading')).toHaveText('Next quarter — 2026-07-01 to 2026-09-30');
+  await setDates(page, '2026-04-01', '2026-06-15');
+  await button(page, 'Save plan').click();
+  const error = page.getByRole('status').filter({ hasText: /after the current plan ends/ });
+  await expect(error).toContainText('2026-05-15');
+  const before = await page.evaluate(() => ({ revision: readBundleFiles().manifest.revision, legacy: !!localStorage.getItem(scheduleKey) }));
+  expect(before.legacy).toBe(true);
+  expect(await page.evaluate(() => readBundleFiles().manifest.revision)).toBe(before.revision);
+  await page.getByLabel('Queued start date').fill('2026-07-01');
+  await page.getByLabel('Queued end date').fill('2026-09-30');
+  await button(page, 'Save plan').click();
+  await expect(page.locator('#quarter-dialog')).toBeHidden();
+  await expect(page.getByRole('list', { name: 'Queued quarters' }).getByRole('listitem')).toHaveCount(1);
+  const saved = await page.evaluate(() => ({ bundle: readBundleFiles(), legacy: localStorage.getItem(scheduleKey) }));
+  expect(saved.legacy).toBeNull();
+  expect(saved.bundle.manifest.revision).toBe(before.revision + 1);
+  expect(saved.bundle.plan.end_date).toBe('2026-05-15');
+  expect(saved.bundle.books.planned_quarter).toMatchObject([{ start_date: '2026-07-01', end_date: '2026-09-30' }]);
+  await button(page, 'Session').click();
+  await button(page, 'Settings').click();
+  const download = page.waitForEvent('download');
+  await button(page, 'Export bundle ZIP').click();
+  const files = readBackup(await (await download).path());
+  expect(JSON.parse(Buffer.from(files['plan.json'])).end_date).toBe('2026-05-15');
+  expect(JSON.parse(Buffer.from(files['books.json'])).planned_quarter[0]).toMatchObject({
+    start_date: '2026-07-01', end_date: '2026-09-30',
+  });
+});
+
 test('a stale Plan screen does not delete a newly queued draft', async ({ page, context, baseURL }) => {
   await openLegacyQueue(page);
   const other = await context.newPage();
