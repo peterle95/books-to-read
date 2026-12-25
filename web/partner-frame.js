@@ -38,7 +38,7 @@ const readerStorage = (() => {
     '#open-entries', '#close-entries', '#session-all', '#session-formats button', '#session-books button',
     '#books-formats button', '.books-card', '.books-tile', '.books-finished button',
     '#book-detail-back', '#book-detail-close', '#rest-days-open', '#close-rest-days',
-    '#quarter-shortcut', '#cancel-quarter', '#quarter-list button',
+    '#quarter-shortcut', '[data-view-quarter]', '#cancel-quarter', '#quarter-list button',
     '#chart-menu-toggle', '#chart-menu-back', '#chart-book-toggle', '#chart-book-menu button', '#chart-explore', '#chart-reset',
     '[data-chart-view]', '#metrics-open', '#metrics-close', '.metrics-tabs button', '.metrics-plan-toggle',
     '.chart-lines button', '.forecast-chips button',
@@ -64,11 +64,6 @@ const readerStorage = (() => {
       if (!['entries-book', 'session-book', 'chart-projection-toggle', 'chart-plan-toggle'].includes(node.id)
           && !node.closest('#history-board')) node.disabled = true;
     });
-    const quarter = document.getElementById('quarter-shortcut');
-    if (quarter) {
-      if (quarter.textContent !== 'View next quarter') quarter.textContent = 'View next quarter';
-      quarter.hidden = !decode(input.snapshot, 'books.json').planned_quarter;
-    }
   }
   document.addEventListener('DOMContentLoaded', () => {
     readOnlyFields();

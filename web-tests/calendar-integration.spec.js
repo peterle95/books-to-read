@@ -95,7 +95,10 @@ test('four ISO fields remain editable; only rest and override fields attach read
     await expect(page.locator('#reading-calendar-month')).toHaveText(month);
     await page.keyboard.press('Escape');
   }
-  await expect(page.locator('input[type="date"]')).toHaveCount(0);
+  const nativeDates = page.locator('input[type="date"]');
+  await expect(nativeDates).toHaveCount(2);
+  await expect(nativeDates.nth(0)).toHaveAttribute('id', 'quarter-start');
+  await expect(nativeDates.nth(1)).toHaveAttribute('id', 'quarter-end');
   for (const input of await page.locator('input[aria-controls="reading-calendar"]').all()) {
     await expect(input).toHaveAttribute('readonly', '');
     await expect(input).toHaveAttribute('type', 'text');

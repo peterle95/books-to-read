@@ -28,7 +28,7 @@ Import a CSV plan or export the current plan to CSV, including ranges, progress,
 
 The **Plan** screen opens on its **Plan** section each time you return. Use the buttons at the top to switch between **Plan**, **Reading schedule**, and **Reading projections**.
 
-In **Plan → New plan**, choose the start and finish dates and optionally add books. Replacing an existing plan clears its books, reading history, rest days, and queued quarter only after the new plan saves. **Reading schedule** shows the saved baseline in pages for physical and digital books and seconds for audiobooks.
+In **Plan → New plan**, choose the start and finish dates and optionally add books. Replacing an existing plan this way clears its books, reading history, rest days, and queued quarters only after the new plan saves. **Reading schedule** shows the saved baseline in pages for physical and digital books and seconds for audiobooks.
 
 The **original pace** updates automatically when a plan is created or books, book ranges, book order, groups, or rest days change. Book and group edits update only the affected format. **Required now** is what you need to read each reading day to reach the baseline finish; reading history updates this pace and projections without changing the baseline. Saved dates, rest days, groups, overrides and baselines are included in bundle exports.
 
@@ -56,9 +56,11 @@ Hover either plot with a mouse to show a crosshair cursor and dashed guides. The
 
 ## Plan the next quarter
 
-**Plan next quarter** suggests the first full calendar quarter after both today and the current plan's finish date. Under **Change dates**, move to a later calendar quarter or set both dates yourself. The start must be after the current plan ends; gaps are fine.
+**Plan next quarter** opens the first draft. Use **Add queued quarter** for another. The suggested dates are the first free full calendar quarter after both today and the current plan's finish date. Under **Change dates**, move to a later free calendar quarter or set a custom range. Dates are inclusive: the start must be after the current plan ends, and no two drafts can share a day. Gaps are fine.
 
-You can keep one queued quarter. Add books by format, title, and page or time range. **Update selected** keeps a book's ID; **Remove selected** takes it out of the draft. **Save plan** stores the dates and books without changing the current reading plan. The Plan screen shows the saved range and lets you delete it. When activation is available, it is manual and carries unfinished books forward before the queued books.
+Add books by format, title, and page or time range. **Update selected** keeps a book's ID; **Remove selected** takes it out of the draft. **Save plan** stores the dates and books without changing the current reading plan. The Plan screen lists the drafts by start date. Edit or delete each draft separately. Where plan activation is enabled, only the first draft can be activated, on or after its start date. Activation keeps its saved dates, carries unfinished books forward before the new books, and leaves later drafts queued.
+
+The queue travels with bundle ZIPs and sync. Existing single drafts appear in the queue without changing their dates or books. Update every installation and close any other windows running an older version before adding multiple drafts. Older versions stop syncing when they see a published queue they cannot read; reload into the latest version before resuming.
 
 ## Deploy and install
 

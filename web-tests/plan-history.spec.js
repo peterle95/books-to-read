@@ -190,6 +190,45 @@ test('activating a queued quarter keeps the same book and projects from its surv
   await expect(page.locator('#saved-plan-detail')).toContainText('Archived paperback');
 });
 
+test('only the earliest due draft activates and later drafts survive offline rollover and sync', async ({ page, context }) => {
+  await page.clock.setFixedTime(new Date('2026-12-01T12:00:00'));
+  const cloud = await setup({ page, context, existing: fixtureSnapshot('queued-quarter') });
+  const readPublished = name => JSON.parse(Buffer.from(cloud.published.snapshot[name], 'base64'));
+  const previous = cloud.published.snapshot;
+  await button(page, 'Add queued quarter').click();
+  await page.getByText('Change dates', { exact: true }).click();
+  await page.getByLabel('Queued start date').fill('2027-04-04');
+  await page.getByLabel('Queued end date').fill('2027-05-04');
+  await page.getByRole('textbox', { name: 'Title', exact: true }).fill('Later after rollover');
+  await page.getByLabel('End page/time').fill('20');
+  await button(page, 'Add').click();
+  await button(page, 'Save plan').click();
+  await expect.poll(() => readPublished('books.json').planned_quarter.length).toBe(2);
+  const queued = readPublished('books.json').planned_quarter;
+  await expect(button(page, 'Activate queued quarter')).toBeHidden();
+
+  await page.clock.setFixedTime(new Date('2027-04-05T12:00:00'));
+  await page.reload();
+  await button(page, 'Plan').click();
+  await expect(page.locator('#sync-status')).toHaveText('Synced');
+  const activate = button(page, 'Activate queued quarter');
+  await expect(activate).toHaveAccessibleDescription(/2027-01-01 to 2027-03-31/);
+  await context.setOffline(true);
+  await activate.click();
+  await expect(page.locator('#planned-quarter-summary')).toContainText('2027-04-04 to 2027-05-04');
+  await page.reload();
+  await button(page, 'Plan').click();
+  await expect(activate).toHaveAccessibleDescription(/2027-04-04 to 2027-05-04/);
+  expect(cloud.published.snapshot.lineage).toBe(previous.lineage);
+  await context.setOffline(false);
+  await expect.poll(() => readPublished('plan.json')).toMatchObject({ start_date: '2027-01-01', end_date: '2027-03-31' });
+  expect(readPublished('books.json').planned_quarter).toEqual(queued[1]);
+  expect(readPublished('books.json').sections[0].books.map(book => book.id)).toEqual(['ongoing', 'paired', 'next-story']);
+  expect(readPublished('books.json').sections[0].books[0]).toMatchObject({ id: 'ongoing', carry_position: 40 });
+  expect(readPublished('sessions.json').sessions.ongoing).toEqual([]);
+  expect(cloud.saved.has(previous.lineage)).toBe(true);
+});
+
 test('a custom queued quarter activates on its saved dates and carries progress through sync repair', async ({ page, context }) => {
   await page.clock.setFixedTime(new Date('2026-11-25T12:00:00'));
   const existing = changeFile(fixtureSnapshot('reversed-history'), 'sessions.json', file => {

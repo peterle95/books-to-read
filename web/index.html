@@ -213,8 +213,9 @@
         <div class="plan-action-buttons">
           <button id="new-plan" type="button">New plan</button>
           <button id="quarter-shortcut" type="button" aria-haspopup="dialog" aria-controls="quarter-dialog">Plan next quarter</button>
+          <button id="add-queued-quarter" type="button" aria-haspopup="dialog" aria-controls="quarter-dialog" hidden>Add queued quarter</button>
         </div>
-        <p id="planned-quarter-summary" hidden></p>
+        <ol id="planned-quarter-summary" role="list" aria-label="Queued quarters" hidden></ol>
         <button id="activate-queued-quarter" type="button" hidden>Activate queued quarter</button>
         <button id="delete-planned-quarter" type="button" hidden>Delete queued quarter</button>
         <dialog id="create-plan-dialog" aria-labelledby="create-plan-heading">
@@ -273,7 +274,7 @@
       <p>Unfinished current books will continue before these books.</p>
       <details id="quarter-dates">
         <summary>Change dates</summary>
-        <p id="quarter-date-help">The queued plan must start after the current plan ends. Gaps are allowed.</p>
+        <p id="quarter-date-help">A queued quarter must start after the current plan ends and cannot overlap another queued quarter. Gaps are allowed.</p>
         <label for="quarter-start">Queued start date</label>
         <input id="quarter-start" type="date" min="0001-01-01" max="9999-12-31" required aria-describedby="quarter-date-help quarter-date-status">
         <label for="quarter-end">Queued end date</label>

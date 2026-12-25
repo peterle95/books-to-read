@@ -1,0 +1,158 @@
+const { test, expect } = require('@playwright/test');
+const { fixtureBundle, setFixtureTime, sha256 } = require('./fixture-bundle');
+const { confirmBundleImport } = require('./bundle-helper');
+const { readBackup } = require('./backup-helper');
+
+const button = (page, name) => page.getByRole('button', { name, exact: true });
+
+async function openLegacyQueue(page) {
+  await setFixtureTime(page);
+  await page.goto('./');
+  await button(page, 'Settings').click();
+  await importFiles(page, fixtureBundle('queued-quarter'));
+  await button(page, 'Plan').click();
+}
+
+async function importFiles(page, files) {
+  await page.getByLabel('Bundle files').setInputFiles(Object.entries(files).map(([name, bytes]) => ({
+    name, buffer: Buffer.from(bytes), mimeType: 'application/json',
+  })));
+  await confirmBundleImport(page);
+}
+
+async function setDates(page, start, end) {
+  await page.getByText('Change dates', { exact: true }).click();
+  await page.getByLabel('Queued start date').fill(start);
+  await page.getByLabel('Queued end date').fill(end);
+}
+
+test('adds, reorders and deletes independent drafts without replacing legacy books', async ({ page }) => {
+  await openLegacyQueue(page);
+  await button(page, 'Add queued quarter').click();
+  await setDates(page, '2027-07-01', '2027-09-30');
+  await page.getByRole('textbox', { name: 'Title', exact: true }).fill('Later story');
+  await page.getByLabel('End page/time').fill('40');
+  await button(page, 'Add').click();
+  await button(page, 'Save plan').click();
+
+  const rows = page.getByRole('list', { name: 'Queued quarters' }).getByRole('listitem');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0)).toContainText('2027-01-01 to 2027-03-31');
+  await expect(rows.nth(1)).toContainText('2027-07-01 to 2027-09-30');
+  await rows.nth(1).getByRole('button', { name: 'Edit queued quarter' }).click();
+  await expect(page.getByLabel('Next-quarter books').getByRole('listitem')).toHaveText('Physical books — Later story');
+  await setDates(page, '2026-11-12', '2026-12-10');
+  await button(page, 'Save plan').click();
+  await page.reload();
+  await button(page, 'Plan').click();
+  await expect(rows.nth(0)).toContainText('2026-11-12 to 2026-12-10');
+  await expect(rows.nth(1)).toContainText('2027-01-01 to 2027-03-31');
+  await rows.nth(0).getByRole('button', { name: 'Delete queued quarter' }).click();
+  await expect(rows).toHaveCount(1);
+  await button(page, 'Edit next-quarter plan').click();
+  await expect(page.getByLabel('Next-quarter books').getByRole('listitem')).toHaveText([
+    'Physical books — Next story', 'Audiobooks — Next audio',
+  ]);
+});
+
+test('rejects shared boundary days without losing the open draft', async ({ page }) => {
+  await openLegacyQueue(page);
+  await button(page, 'Add queued quarter').click();
+  await expect(page.getByLabel('Queued start date')).toHaveValue('2027-04-01');
+  await setDates(page, '2026-09-30', '2026-10-10');
+  const start = page.getByLabel('Queued start date'), end = page.getByLabel('Queued end date');
+  const error = page.getByRole('status').filter({ hasText: /after the current plan ends|overlaps/ });
+  await button(page, 'Save plan').click();
+  await expect(error).toContainText('after the current plan ends (2026-09-30)');
+  await expect(start).toBeFocused();
+
+  await start.fill('2026-12-01');
+  await end.fill('2027-01-01');
+  await button(page, 'Save plan').click();
+  await expect(error).toContainText('overlaps 2027-01-01 to 2027-03-31');
+  await expect(end).toBeFocused();
+  await expect(end).toHaveAttribute('aria-invalid', 'true');
+  await expect(start).not.toHaveAttribute('aria-invalid');
+
+  await start.fill('2027-03-31');
+  await end.fill('2027-04-04');
+  await button(page, 'Save plan').click();
+  await expect(error).toContainText('overlaps 2027-01-01 to 2027-03-31');
+  await expect(start).toBeFocused();
+  await start.fill('2027-04-01');
+  await button(page, 'Save plan').click();
+  await expect(page.getByRole('list', { name: 'Queued quarters' }).getByRole('listitem')).toHaveCount(2);
+});
+
+test('a checksummed ZIP restores both drafts, including the unedited legacy dates and books', async ({ page, browser, baseURL }) => {
+  const legacy = fixtureBundle('queued-quarter');
+  await openLegacyQueue(page);
+  await button(page, 'Add queued quarter').click();
+  await setDates(page, '2027-05-07', '2027-05-07');
+  await page.getByRole('textbox', { name: 'Title', exact: true }).fill('One day story');
+  await page.getByLabel('End page/time').fill('40');
+  await button(page, 'Add').click();
+  await button(page, 'Save plan').click();
+  await button(page, 'Session').click();
+  await button(page, 'Settings').click();
+  const download = page.waitForEvent('download');
+  await button(page, 'Export bundle ZIP').click();
+  const files = readBackup(await (await download).path());
+  expect(Buffer.from(files['plan.json'])).toEqual(legacy['plan.json']);
+  expect(Buffer.from(files['sessions.json'])).toEqual(legacy['sessions.json']);
+  const drafts = JSON.parse(Buffer.from(files['books.json'])).planned_quarter;
+  expect(drafts).toHaveLength(2);
+  expect(drafts[0]).toEqual(JSON.parse(legacy['books.json']).planned_quarter);
+
+  const restored = await browser.newPage({ baseURL });
+  try {
+    await setFixtureTime(restored);
+    await restored.goto('./');
+    await button(restored, 'Settings').click();
+    await importFiles(restored, files);
+    await button(restored, 'Plan').click();
+    const later = restored.getByRole('listitem').filter({ hasText: '2027-05-07 to 2027-05-07' });
+    await later.getByRole('button', { name: 'Edit queued quarter' }).click();
+    await expect(restored.getByLabel('Next-quarter books')).toContainText('One day story');
+  } finally { await restored.close(); }
+});
+
+test('import rejects overlapping ranges even when the file is in reverse date order', async ({ page }) => {
+  await openLegacyQueue(page);
+  const files = fixtureBundle('queued-quarter');
+  const books = JSON.parse(files['books.json']), manifest = JSON.parse(files['manifest.json']);
+  const first = books.planned_quarter;
+  const sections = first.sections.map(section => ({ ...section, books: [] }));
+  books.planned_quarter = [{ start_date: '2027-03-31', end_date: '2027-04-04', sections }, first];
+  files['books.json'] = Buffer.from(JSON.stringify(books));
+  manifest.files['books.json'] = sha256(files['books.json']);
+  files['manifest.json'] = Buffer.from(JSON.stringify(manifest));
+  await button(page, 'Session').click();
+  await button(page, 'Settings').click();
+  await page.getByLabel('Bundle files').setInputFiles(Object.entries(files).map(([name, buffer]) => ({
+    name, buffer, mimeType: 'application/json',
+  })));
+  await button(page, 'Import bundle').click();
+  await expect(page.getByTestId('bundle-status')).toContainText('queued date ranges must not overlap');
+  await button(page, 'Plan').click();
+  await expect(page.getByRole('list', { name: 'Queued quarters' }).getByRole('listitem')).toHaveText(/2027-01-01 to 2027-03-31/);
+});
+
+test('a stale Plan screen does not delete a newly queued draft', async ({ page, context, baseURL }) => {
+  await openLegacyQueue(page);
+  const other = await context.newPage();
+  try {
+    await setFixtureTime(other);
+    await other.goto(baseURL);
+    await button(other, 'Plan').click();
+    await button(other, 'Add queued quarter').click();
+    await setDates(other, '2026-11-26', '2026-12-10');
+    await button(other, 'Save plan').click();
+    await expect(other.getByRole('list', { name: 'Queued quarters' }).getByRole('listitem')).toHaveCount(2);
+    await button(page, 'Delete queued quarter').click();
+    await expect(page.getByTestId('quarter-status')).toContainText('The plan changed.');
+    await page.reload();
+    await button(page, 'Plan').click();
+    await expect(page.getByRole('list', { name: 'Queued quarters' }).getByRole('listitem')).toHaveCount(2);
+  } finally { await other.close(); }
+});

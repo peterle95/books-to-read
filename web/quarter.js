@@ -81,21 +81,35 @@
     };
   };
 
+  const queueEntries = (booksFile) => {
+    const saved = booksFile?.planned_quarter;
+    return (Array.isArray(saved) ? saved : saved ? [saved] : [])
+      .toSorted((a, b) => parseDate(a.start_date) - parseDate(b.start_date));
+  };
+
+  const withQueue = (booksFile, entries) => {
+    const sorted = queueEntries({ planned_quarter: entries });
+    // Keep legacy single-draft bundles compatible. Older clients reject a
+    // multi-draft array rather than accept a snapshot they could truncate.
+    return { ...booksFile, planned_quarter: sorted.length > 1 ? sorted : sorted[0] ?? null };
+  };
+
+  const plannedFromJson = (planned) => ({
+    startDate: iso(parseDate(planned.start_date)),
+    endDate: planned.end_date === undefined ? null : iso(parseDate(planned.end_date)),
+    sections: blankSections().map((section) => {
+      const saved = (planned.sections || []).find((item) => String(item.label).trim() === section.label);
+      return {
+        label: section.label,
+        books: (saved?.books || []).map((book) => ({ ...book })),
+        simultaneous_groups: (saved?.simultaneous_groups || []).map((group) => [...group]),
+      };
+    }),
+  });
+  const queueFromBundle = (booksFile) => queueEntries(booksFile).map(plannedFromJson);
   const plannedFromBundle = (booksFile) => {
-    const planned = booksFile && booksFile.planned_quarter;
-    if (!planned || typeof planned !== 'object') return null;
-    return {
-      startDate: iso(parseDate(planned.start_date)),
-      endDate: planned.end_date === undefined ? null : iso(parseDate(planned.end_date)),
-      sections: blankSections().map((section) => {
-        const saved = (planned.sections || []).find((item) => String(item.label).trim() === section.label);
-        return {
-          label: section.label,
-          books: (saved?.books || []).map((book) => ({ ...book })),
-          simultaneous_groups: (saved?.simultaneous_groups || []).map((group) => [...group]),
-        };
-      }),
-    };
+    const [next] = queueEntries(booksFile);
+    return next ? plannedFromJson(next) : null;
   };
 
   // Planned books are numbered in order and never carry reading history.
@@ -120,12 +134,13 @@
   };
 
   // Unfinished books carry forward in order; finished books and their history leave the plan.
-  const activate = (booksFile, todayIso, { retainHistory = false } = {}) => {
+  const activate = (booksFile, todayIso, { retainHistory = false, useSavedDates = Array.isArray(booksFile?.planned_quarter) } = {}) => {
     const planned = plannedFromBundle(booksFile);
     if (!planned) return null;
     if (parseDate(todayIso) < parseDate(planned.startDate)) return null;
-    // Older drafts only named a calendar quarter and rolled forward if activated late.
-    const start = planned.endDate ? planned.startDate : quarterStart(todayIso);
+    // Keep the legacy calculation available for desktop parity. Actual queue
+    // activation uses its saved range even when another draft is already due.
+    const start = planned.endDate || useSavedDates ? planned.startDate : quarterStart(todayIso);
     const end = planned.endDate ?? periodEnd(start);
     const sections = blankSections().map((target) => {
       const merged = { label: target.label, baseline_needs_recalculation: false, books: [], simultaneous_groups: [] };
@@ -173,6 +188,9 @@
     isQuarterStart,
     blankSections,
     newBook,
+    queueEntries,
+    withQueue,
+    queueFromBundle,
     plannedFromBundle,
     plannedToJson,
     activate,
