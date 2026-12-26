@@ -28,7 +28,7 @@ Import a CSV plan or export the current plan to CSV, including ranges, progress,
 
 The **Plan** screen opens on its **Plan** section each time you return. Use the buttons at the top to switch between **Plan**, **Reading schedule**, and **Reading projections**.
 
-In **Plan → New plan**, choose the start and finish dates and optionally add books. Replacing an existing plan clears its books, reading history, rest days, and queued quarter only after the new plan saves. **Reading schedule** shows the saved baseline in pages for physical and digital books and seconds for audiobooks.
+In **Plan → New plan**, choose the start and finish dates and optionally add books. Replacing an existing plan this way clears its books, reading history, rest days, and queued quarters only after the new plan saves. **Reading schedule** shows the saved baseline in pages for physical and digital books and seconds for audiobooks.
 
 The **original pace** updates automatically when a plan is created or books, book ranges, book order, groups, or rest days change. Book and group edits update only the affected format. **Required now** is what you need to read each reading day to reach the baseline finish; reading history updates this pace and projections without changing the baseline. Saved dates, rest days, groups, overrides and baselines are included in bundle exports.
 
@@ -56,9 +56,15 @@ Hover either plot with a mouse to show a crosshair cursor and dashed guides. The
 
 ## Plan the next quarter
 
-Each imported bundle can carry a next-quarter plan. Set the quarter start to 1 January, 1 April, 1 July or 1 October, then add planned books with a section, title and page or time range. **Edit** changes a planned book while retaining its stable ID; **Remove** deletes it. These actions write the plan into `books.json` and re-checksum the bundle; the other files keep their imported bytes.
+**Plan next quarter** opens the first draft. Use **Add queued quarter** for another. The suggested dates are the first free full calendar quarter after both today and the current plan's finish date. Under **Change dates**, move to a later free calendar quarter or set a custom range. Dates are inclusive: the start must be after the current plan ends, and no two drafts can share a day. Gaps are fine.
 
-Planning the next quarter only stores it. Saving writes `planned_quarter` with the quarter's books and their start and end positions, and nothing else changes: the current plan keeps its dates, books, progress and baseline, and no activation happens automatically. The Plan screen shows the queued quarter with a button that deletes it. Activating a queued quarter is left to a later change, which will carry unfinished books forward with their stable IDs and history before recalculating the baseline.
+Add books by format, title, and page or time range. **Update selected** keeps a book's ID; **Remove selected** takes it out of the draft. **Save plan** stores the dates and books without changing the current reading plan. The Plan screen lists the drafts by start date. Edit or delete each draft separately. If an older draft overlaps the current plan, edit or delete it before adding another.
+
+Only the first draft can be activated, on or after its start date. Activation carries unfinished books forward before the queued books and leaves later drafts intact. Drafts with saved end dates, or with another draft behind them, use their saved ranges. An untouched legacy calendar draft on its own still rolls forward to the calendar quarter containing today if activated late.
+
+The ordinary app archives the outgoing plan under **Settings → Plans archived on this device** before making the queued quarter current. If signed in, sync the outgoing plan before activating. The replacement then uses ordinary sync; a competing published change is reviewed before replacing it.
+
+The queue travels with bundle ZIPs and sync. Existing single drafts appear without changing their dates or books. Independent edits to different drafts can sync together. If drafts overlap, review the competing ranges before publishing. The first draft's custom finish date is also stored as `planned_quarter_end_date` in `books.json`, and an earlier single-draft app preserves that field when it rewrites the first draft, so a book-only edit there does not lose the saved dates. Update each installation before managing the queue: the earlier single-draft app only shows the first draft, treats custom dates as its calendar quarter, and rejects saving a draft whose start is not a calendar quarter boundary. Its ordinary edits retain later drafts, but older whole-plan replacements can discard them, and older date edits can create a conflict. Back up before rolling back to an older version.
 
 ## Deploy and install
 

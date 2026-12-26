@@ -242,6 +242,30 @@ test('desktop browsing includes queued quarters, all formats, preferences and re
   expect(await ownRecords(page)).toEqual(before);
 });
 
+test('a reader can open each of their partner’s queued quarters without write controls', async ({ page }) => {
+  const { library, requests } = await setup(page);
+  library.current.snapshot = changed(snapshot(), 'books.json', books => {
+    books.planned_quarter = [['2027-01-01', 'Winter draft'], ['2027-07-01', 'Summer draft']].map(([start_date, title]) => ({
+      start_date, sections: books.sections.map(({ label }) => ({ label, books: label === 'Physical books'
+        ? [{ id: title, title, start_page: 1, end_page: 30 }] : [] })),
+    }));
+  });
+  const before = await ownRecords(page);
+  await open(page);
+  const frame = page.frameLocator('#partner-library-frame');
+  await frame.getByRole('button', { name: 'Plan', exact: true }).last().click();
+  const view = frame.getByRole('button', { name: 'View queued quarter', exact: true });
+  await expect(view).toHaveCount(2);
+  for (const [index, title] of ['Winter draft', 'Summer draft'].entries()) {
+    await view.nth(index).click();
+    await expect(frame.getByRole('list', { name: 'Next-quarter books' })).toContainText(title);
+    await frame.getByRole('button', { name: 'Cancel', exact: true }).click();
+  }
+  await expect(frame.getByRole('button', { name: /Add queued|Edit queued|Delete queued|Activate queued/ })).toHaveCount(0);
+  expect(await ownRecords(page)).toEqual(before);
+  expect(requests.filter(name => /save|start|archive|offer|resolve/.test(name))).toEqual([]);
+});
+
 test('a saved partner-plan chart shows actual page numbers without writes', async ({ page }) => {
   await setFixtureTime(page);
   const { library, requests } = await setup(page);

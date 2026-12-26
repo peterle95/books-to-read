@@ -147,7 +147,7 @@ test('quarter popup keeps native horizontal bounds when Format has the full row'
   // API35 Format TextView: 81 physical px at density 3, including 4dp
   // padding on each side. CSS distributes font padding differently; assert
   // the measured overall box, not an inferred browser line-height.
-  const label = dialog.locator('label').first();
+  const label = dialog.locator('label').filter({ hasText: /^Format$/ });
   near((await label.boundingBox()).height, 27);
   await combo.click();
   const anchor = await combo.boundingBox(), popup = await page.getByRole('listbox').boundingBox();

@@ -25,7 +25,8 @@ window.validateBundleContents = (values, nonIntegers) => {
   const booksFile = values && values['books.json'];
   const sessionsFile = values && values['sessions.json'];
   if (!object(plan) || !object(booksFile) || !object(sessionsFile)) fail('bundle', 'data files must be objects');
-  if (date(plan.end_date, 'plan.json end_date') < date(plan.start_date, 'plan.json start_date')) fail('plan.json', 'finish date precedes start date');
+  const planEnd = date(plan.end_date, 'plan.json end_date');
+  if (planEnd < date(plan.start_date, 'plan.json start_date')) fail('plan.json', 'finish date precedes start date');
   if (typeof plan.end_label !== 'string' || !['Quarter end', 'Target finish date'].includes(plan.end_label.trim())) fail('plan.json end_label', 'unknown finish label');
   if (plan.stats_options != null) {
     if (!object(plan.stats_options)) fail('plan.json stats_options', 'must be an object');
@@ -234,13 +235,40 @@ window.validateBundleContents = (values, nonIntegers) => {
     const derived = active.length ? completed : sessions.length ? book.carry ?? null : book.current;
     if (derived !== book.current) fail(path, 'book progress conflicts with reading sessions');
   }
-  if (booksFile.planned_quarter != null) {
-    const planned = booksFile.planned_quarter;
-    if (!object(planned)) fail('books.json planned_quarter', 'must be an object');
+  const quarter = window.ReadingQuarter;
+  const legacyArray = Array.isArray(booksFile.planned_quarter);
+  if ('queued_quarters' in booksFile && (!Array.isArray(booksFile.queued_quarters) || legacyArray)) {
+    fail('books.json queued_quarters', 'must be a list accompanying a single first draft');
+  }
+  const queue = quarter.queueFromJson(booksFile);
+  const multiple = queue.length > 1 || legacyArray;
+  const queuedRanges = [], queuedIds = new Set(books.keys()), draftIds = new Set();
+  for (const [index, planned] of queue.entries()) {
+    const path = `books.json planned_quarter${multiple ? ` entry ${index + 1}` : ''}`;
+    if (!object(planned)) fail(path, 'must be an object');
     const start = date(planned.start_date, 'planned_quarter start_date');
-    if (start % 100 !== 1 || ![1, 4, 7, 10].includes(Math.floor(start / 100) % 100)) fail('books.json planned_quarter', 'must start at a quarter boundary');
-    for (const [id, book] of parseSections(planned, 'books.json planned_quarter')) {
-      if (books.has(id) || (book.current != null && (!book.audio || book.current > book.start))) fail('books.json planned_quarter', 'planned books must have unique IDs and no progress');
+    let end;
+    if (planned.end_date === undefined) {
+      if (!quarter.isQuarterStart(planned.start_date)) fail(path, 'must start at a quarter boundary');
+      end = date(quarter.effectiveEnd(planned.start_date), path);
+    } else {
+      end = date(planned.end_date, 'planned_quarter end_date');
+      if (end < start) fail(path, 'end date must be on or after the start date');
     }
+    // Legacy calendar-only drafts could predate the current plan. Keep them
+    // readable as single drafts, but require valid dates when adding to them.
+    if ((multiple || planned.end_date !== undefined) && start <= planEnd) fail(path, 'start date must be after the current plan ends');
+    const id = quarter.draftId(planned);
+    if (typeof id !== 'string' || !id.trim() || draftIds.has(id)) fail(path, 'queued drafts must have unique IDs');
+    draftIds.add(id);
+    queuedRanges.push({ start, end });
+    for (const [id, book] of parseSections(planned, path)) {
+      if (queuedIds.has(id) || (book.current != null && (!book.audio || book.current > book.start))) fail(path, 'planned books must have unique IDs and no progress');
+      queuedIds.add(id);
+    }
+  }
+  queuedRanges.sort((a, b) => a.start - b.start);
+  if (queuedRanges.some(({ start }, index) => index > 0 && start <= queuedRanges[index - 1].end)) {
+    fail('books.json planned_quarter', 'queued date ranges must not overlap');
   }
 };

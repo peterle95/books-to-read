@@ -53,12 +53,14 @@ test.beforeEach(async ({ page }) => {
   await page.getByRole('button', { name: 'Plan', exact: true }).click();
 });
 
-test('Add, Update and Remove change only a copy; Cancel and Escape preserve raw storage', async ({ page }) => {
+test('date and book changes are discarded by Cancel and Escape', async ({ page }) => {
   const original = await raw(page);
   for (const cancel of ['button', 'escape']) {
     await open(page);
     await expect(page.locator('#quarter-dialog-heading')).toHaveText('Next quarter — 2030-04-01 to 2030-06-30');
-    await expect(page.locator('#quarter-dialog input[type="date"]')).toHaveCount(0);
+    await expect(page.getByLabel('Queued start date')).toBeHidden();
+    await page.getByText('Change dates', { exact: true }).click();
+    await page.getByLabel('Queued start date').fill('2030-04-04');
     await fields(page);
     await page.getByRole('button', { name: 'Add', exact: true }).click();
     await page.getByRole('button', { name: 'Physical books — First', exact: true }).click();
@@ -81,6 +83,9 @@ test('one validated Save preserves other file bytes, stable IDs, positions and g
     Storage.prototype.setItem = function (key, value) { if (key === 'reading-plan-bundle-v1') window.quarterWrites++; return set.call(this, key, value); };
   });
   await open(page);
+  await page.getByText('Change dates', { exact: true }).click();
+  await page.getByLabel('Queued start date').fill('2030-04-04');
+  await page.getByLabel('Queued end date').fill('2030-06-20');
   await page.getByRole('button', { name: 'Physical books — Second', exact: true }).click();
   await fields(page, 'Renamed', 'Physical books', '2', '22');
   const density = page.locator('#quarter-dialog').getByRole('combobox', { name: 'Page density', exact: true });
@@ -107,7 +112,7 @@ test('one validated Save preserves other file bytes, stable IDs, positions and g
   for (const name of ['plan.json', 'sessions.json']) expect(saved.encoded[name]).toBe(original.encoded[name]);
   expect(saved.books.sections).toEqual(original.books.sections);
   const planned = saved.books.planned_quarter;
-  expect(planned.start_date).toBe('2030-04-01');
+  expect(planned).toMatchObject({ start_date: '2030-04-04', end_date: '2030-06-20' });
   expect(planned.sections[0].books.map((book) => [book.id, book.title, book.number])).toEqual([['Second', 'Renamed', 1]]);
   expect(planned.sections[0].books[0].page_density).toBe('dense');
   expect(planned.sections[0].simultaneous_groups).toEqual([]);
