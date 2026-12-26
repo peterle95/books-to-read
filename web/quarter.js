@@ -88,9 +88,16 @@
   const queueFromJson = (booksFile) => {
     const head = booksFile?.planned_quarter;
     if (Array.isArray(head)) return head; // Read backups from the initial queue implementation.
-    return [...(head == null ? [] : [typeof head === 'object' && booksFile.planned_quarter_id !== undefined
-      ? { ...head, id: booksFile.planned_quarter_id } : head]),
-      ...(booksFile?.queued_quarters ?? [])];
+    let restored = typeof head === 'object' && head !== null && booksFile.planned_quarter_id !== undefined
+      ? { ...head, id: booksFile.planned_quarter_id } : head;
+    // Older single-draft quarter editors rewrite planned_quarter without its
+    // end_date and id but retain unknown fields elsewhere in books.json. Keep a
+    // redundant copy of the head finish date so those saves stay lossless.
+    if (typeof restored === 'object' && restored !== null && restored.end_date === undefined &&
+        booksFile?.planned_quarter_end_date !== undefined) {
+      restored = { ...restored, end_date: booksFile.planned_quarter_end_date };
+    }
+    return [...(restored == null ? [] : [restored]), ...(booksFile?.queued_quarters ?? [])];
   };
 
   const draftId = (draft) => draft.id ?? `legacy:${iso(parseDate(draft.start_date))}`;
@@ -99,13 +106,17 @@
   const queueEntries = (booksFile) => orderedQueue(queueFromJson(booksFile));
 
   const withQueue = (booksFile, entries) => {
-    const { planned_quarter, planned_quarter_id, queued_quarters, ...books } = booksFile;
+    const { planned_quarter, planned_quarter_id, queued_quarters, planned_quarter_end_date, ...books } = booksFile;
     const [head, ...tail] = orderedQueue(entries);
     if (!head) return { ...books, planned_quarter: null };
     // Older builds still see a single editable draft. They retain the
-    // separately stored identity and tail in ordinary books-file updates.
+    // separately stored identity, finish date and tail in ordinary books-file
+    // updates; a stale quarter-editor save drops end_date from planned_quarter
+    // but leaves planned_quarter_end_date intact for queueFromJson to restore.
     const { id, ...planned } = head;
-    return { ...books, planned_quarter: planned, planned_quarter_id: id, ...(tail.length && { queued_quarters: tail }) };
+    return { ...books, planned_quarter: planned, planned_quarter_id: id,
+      ...(planned.end_date !== undefined && { planned_quarter_end_date: planned.end_date }),
+      ...(tail.length && { queued_quarters: tail }) };
   };
 
   const plannedFromJson = (planned) => ({

@@ -758,3 +758,90 @@ for (const corrupt of [false, true]) test(`sync journal ${corrupt ? 'rejects unv
   const saved = await page.evaluate(() => JSON.parse(readerStorage.getItem('reading-plan-erased-books-v1')));
   expect(saved).toEqual(corrupt ? null : { retired: '2026-11-25' });
 });
+
+test('queued date ranges merge as a pair and resolve only incompatible dates', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-11-25T12:00:00'));
+  await page.goto('./');
+  const result = await page.evaluate(async () => {
+    const sections = ReadingQuarter.blankSections();
+    const queuedSections = ReadingQuarter.blankSections();
+    queuedSections[0].books = [{ ...ReadingQuarter.newBook(queuedSections[0].label, 'Queued', 1, 50), id: 'queued', number: 1 }];
+    await writeBundleFiles({
+      'plan.json': { schema_version: 2, start_date: '2026-01-01', end_date: '2026-12-31', end_label: 'Target finish date' },
+      'books.json': ReadingQuarter.withQueue({ schema_version: 2, sections }, [
+        ReadingQuarter.plannedToJson({ startDate: '2027-07-01', endDate: '2027-09-30', sections: queuedSections }),
+      ]),
+      'sessions.json': { schema_version: 2, sessions: {} },
+    });
+    const base = readBundleFiles();
+    const branch = async edit => {
+      const books = structuredClone(base.books);
+      const drafts = ReadingQuarter.queueEntries(books);
+      edit(drafts[0]);
+      return { lineage: base.encoded.lineage, ...await encodeBundleChanges(base, {
+        'books.json': ReadingQuarter.withQueue(books, drafts),
+      }) };
+    };
+    const device = await branch(draft => { draft.start_date = '2027-09-01'; });
+    const published = await branch(draft => { draft.end_date = '2027-08-31'; });
+    const merged = await mergeReadingSnapshots(base.encoded, device, published, new Map());
+    const chosen = await mergeReadingSnapshots(base.encoded, device, published, new Map([['Quarter / queued dates', 'device']]));
+    const oneSided = await mergeReadingSnapshots(base.encoded,
+      await branch(draft => { draft.start_date = '2027-08-01'; }), base.encoded, new Map());
+    const read = snapshot => readBundleFiles(snapshot).books.planned_quarter;
+    return {
+      conflicts: merged.conflicts,
+      merged: read(merged.snapshot),
+      chosenConflicts: chosen.conflicts.map(conflict => conflict.label),
+      chosen: read(chosen.snapshot),
+      oneSidedConflicts: oneSided.conflicts,
+      oneSided: read(oneSided.snapshot),
+    };
+  });
+  expect(result.conflicts).toEqual([{
+    label: 'Quarter / queued dates', local: '2027-09-01 to 2027-09-30', remote: '2027-07-01 to 2027-08-31', prefer: 'published',
+  }]);
+  expect(result.merged).toMatchObject({ start_date: '2027-07-01', end_date: '2027-08-31' });
+  expect(result.chosenConflicts).toEqual(['Quarter / queued dates']);
+  expect(result.chosen).toMatchObject({ start_date: '2027-09-01', end_date: '2027-09-30' });
+  expect(result.oneSidedConflicts).toEqual([]);
+  expect(result.oneSided).toMatchObject({ start_date: '2027-08-01', end_date: '2027-09-30' });
+});
+
+test('concurrent queued and current book edits still merge cleanly', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-11-25T12:00:00'));
+  await page.goto('./');
+  const result = await page.evaluate(async () => {
+    const sections = ReadingQuarter.blankSections();
+    sections[0].books = [{ ...ReadingQuarter.newBook(sections[0].label, 'Current', 1, 100), id: 'current', number: 1 }];
+    const queuedSections = ReadingQuarter.blankSections();
+    queuedSections[0].books = [{ ...ReadingQuarter.newBook(queuedSections[0].label, 'Queued', 1, 50), id: 'queued', number: 1 }];
+    await writeBundleFiles({
+      'plan.json': { schema_version: 2, start_date: '2026-01-01', end_date: '2026-12-31', end_label: 'Target finish date' },
+      'books.json': ReadingQuarter.withQueue({ schema_version: 2, sections }, [
+        ReadingQuarter.plannedToJson({ startDate: '2027-07-01', endDate: '2027-09-30', sections: queuedSections }),
+      ]),
+      'sessions.json': { schema_version: 2, sessions: { current: [] } },
+    });
+    const base = readBundleFiles();
+    const branch = async edit => {
+      const books = structuredClone(base.books);
+      edit(books);
+      return { lineage: base.encoded.lineage, ...await encodeBundleChanges(base, { 'books.json': books }) };
+    };
+    const device = await branch(books => { books.planned_quarter.sections[0].books[0].title = 'Queued edited'; });
+    const published = await branch(books => { books.sections[0].books[0].title = 'Current edited'; });
+    const { conflicts, snapshot } = await mergeReadingSnapshots(base.encoded, device, published, new Map());
+    const merged = readBundleFiles(snapshot).books;
+    return {
+      conflicts,
+      current: merged.sections[0].books[0].title,
+      queued: merged.planned_quarter.sections[0].books[0].title,
+      range: { start_date: merged.planned_quarter.start_date, end_date: merged.planned_quarter.end_date },
+    };
+  });
+  expect(result).toEqual({
+    conflicts: [], current: 'Current edited', queued: 'Queued edited',
+    range: { start_date: '2027-07-01', end_date: '2027-09-30' },
+  });
+});

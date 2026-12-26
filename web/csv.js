@@ -90,7 +90,8 @@
       const quarter = window.ReadingQuarter;
       const [next] = quarter.queueEntries(current?.books);
       if (next && !quarter.startsAfterPlan(next.start_date, result.end)) {
-        throw Error('The imported dates overlap a queued quarter. Edit or delete it before importing.');
+        const end = quarter.effectiveEnd(next.start_date, next.end_date);
+        throw Error(`The imported dates would overlap a queued quarter starting ${next.start_date} (to ${end}). Move or remove the queued quarter first, then import again.`);
       }
       if (!window.confirm('Replace current books and reading history with this CSV plan? Export a bundle backup first. The next-quarter plan is retained.')) return;
       await writeBundleFiles({

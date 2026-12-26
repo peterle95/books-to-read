@@ -64,3 +64,44 @@ for (const [currentEnd, suggestedStart, suggestedEnd] of [
     await expect(page.locator('#quarter-dialog-heading')).toHaveText(`Next quarter — ${suggestedStart} to ${suggestedEnd}`);
   });
 }
+
+test('the final supported quarter opens the custom editor for legal remaining dates', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-25T12:00:00'));
+  await page.goto('./');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByLabel('Bundle files').setInputFiles(fixture(null, { currentEnd: '9999-10-15' }));
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: 'Import bundle' }).click();
+  await expect(page.getByTestId('bundle-status')).toBeEmpty();
+  await page.getByRole('button', { name: 'Plan', exact: true }).click();
+  const shortcut = page.locator('#quarter-shortcut');
+  await expect(shortcut).toBeEnabled();
+  await expect(page.getByTestId('quarter-status')).toHaveText('');
+  await shortcut.click();
+  await expect(page.locator('#quarter-dialog-heading')).toHaveText('Next quarter — 9999-10-16 to 9999-12-31');
+  await page.getByText('Change dates', { exact: true }).click();
+  const start = page.getByLabel('Queued start date'), end = page.getByLabel('Queued end date');
+  await expect(end).toHaveAttribute('max', '9999-12-31');
+  await start.fill('9999-10-15');
+  await page.getByRole('button', { name: 'Save plan', exact: true }).click();
+  const error = page.getByRole('status').filter({ hasText: /after the current plan ends/ });
+  await expect(error).toContainText('(9999-10-15)');
+  await start.fill('9999-10-16');
+  await end.fill('9999-11-30');
+  await page.getByRole('button', { name: 'Save plan', exact: true }).click();
+  await expect(page.locator('#quarter-dialog')).toBeHidden();
+  await expect(page.getByRole('list', { name: 'Queued quarters' }).getByRole('listitem')).toContainText('9999-10-16 to 9999-11-30');
+});
+
+test('the final supported day leaves no legal queued date', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-25T12:00:00'));
+  await page.goto('./');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByLabel('Bundle files').setInputFiles(fixture(null, { currentEnd: '9999-12-31' }));
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: 'Import bundle' }).click();
+  await expect(page.getByTestId('bundle-status')).toBeEmpty();
+  await page.getByRole('button', { name: 'Plan', exact: true }).click();
+  await expect(page.locator('#quarter-shortcut')).toBeDisabled();
+  await expect(page.getByTestId('quarter-status')).toHaveText('Quarter date must be within years 0001–9999.');
+});
