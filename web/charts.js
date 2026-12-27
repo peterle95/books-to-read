@@ -74,7 +74,12 @@
     if (wideMetrics.matches) menuToggle.parentElement.before(exploreToggle, resetView);
     else document.querySelector('#chart-view-actions').append(exploreToggle, resetView);
     if (focused === exploreToggle || focused === resetView) {
-      (wideMetrics.matches || !menu.hidden ? focused : menuToggle).focus({ preventScroll: true });
+      let target = focused;
+      if (!wideMetrics.matches) {
+        if (menu.hidden) target = menuToggle;
+        else if (menuList.hidden) target = menuBack;
+      }
+      target.focus({ preventScroll: true });
     }
   };
   placeViewControls();
@@ -136,7 +141,8 @@
     if (!menu.hidden) { window.closeChartMenu(); menuToggle.focus(); return; }
     menu.hidden = false;
     menuToggle.setAttribute('aria-expanded', 'true');
-    menuList.querySelector('button').focus({ preventScroll: true });
+    const firstAction = [...menuList.querySelectorAll('button:enabled')].find((button) => button.getClientRects().length);
+    firstAction?.focus({ preventScroll: true });
   });
   bookToggle.addEventListener('click', () => {
     if (!bookMenu.hidden) { closeBookMenu(); bookToggle.focus(); return; }

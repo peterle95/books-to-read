@@ -110,6 +110,32 @@ test('chart menu and book picker match toggle motion and dismiss one level at a 
   await expect(menu).toHaveCSS('animation-name', 'none');
 });
 
+test('chart menu focuses Metrics when phone view controls are disabled', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto('./');
+  await page.getByRole('button', { name: 'Charts', exact: true }).click();
+  await page.getByRole('button', { name: 'Chart menu', exact: true }).press('Enter');
+  await expect(page.getByRole('button', { name: 'Explore view', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Metrics', exact: true })).toBeFocused();
+});
+
+test('chart menu focuses Back when resizing moves Reset view into the hidden list', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await importFixture(page);
+  await page.getByRole('button', { name: 'Charts', exact: true }).click();
+  await openChartPanel(page, 'projection');
+  const back = page.getByRole('button', { name: 'Back to chart menu' });
+  const reset = page.locator('#chart-reset');
+  await expect(back).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Shift+Tab');
+  await expect(reset).toBeFocused();
+
+  await page.setViewportSize({ width: 390, height: 800 });
+  await expect(reset).toBeHidden();
+  await expect(back).toBeFocused();
+});
+
 test('charts fill available height with labelled axes while controls stay in the menu', async ({ page }) => {
   await importFixture(page);
   await page.getByRole('button', { name: 'Charts', exact: true }).click();

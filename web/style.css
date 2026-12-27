@@ -654,7 +654,7 @@ dialog:not(#entries-dialog):not(#metrics-dialog) h2 { font-size: 1.25rem; font-w
   .chart-menu-actions { display: none; }
 }
 .app-header > .chart-lines { flex: 1; justify-content: center; padding: 0; }
-.app-header:has(.chart-lines) .chart-book-bar { max-width: 16rem; }
+.app-header:has(> .chart-lines) .chart-book-bar { max-width: 16rem; }
 .app-header:has(.chart-lines) .header-actions { flex-shrink: 0; }
 @media (max-width: 36rem) { .tab-bar { gap: .25rem; } .tab-bar button { font-size: .875rem; } }
 
