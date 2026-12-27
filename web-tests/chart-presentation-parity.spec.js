@@ -153,6 +153,50 @@ test('charts fill available height with labelled axes while controls stay in the
   await expect.poll(async () => svg.evaluate((element) => Math.round(document.querySelector('.tab-bar').getBoundingClientRect().top - element.getBoundingClientRect().bottom))).toBe(8);
 });
 
+test('chart corner controls transfer expansion and restore compact panels', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await importFixture(page);
+  await page.getByRole('button', { name: 'Charts', exact: true }).click();
+  const heights = () => page.locator('#charts .chart-explore-surface').evaluateAll((panels) =>
+    panels.map((panel) => panel.height.baseVal.value));
+
+  for (const unit of ['Pages', 'Time']) {
+    if (unit === 'Time') await chooseChartBook(page, 'Audiobooks', '1. Audio');
+    const main = page.getByRole('button', { name: `${unit} chart`, exact: true });
+    const daily = page.getByRole('button', { name: `${unit} per day chart`, exact: true });
+    await expect(main).toBeVisible();
+    const compact = await heights();
+    const check = async (active) => {
+      for (const button of [main, daily]) {
+        const action = button === active ? 'Restore compact view' : 'Expand chart';
+        await expect(button).toHaveAttribute('aria-pressed', String(button === active));
+        await expect(button.locator('title')).toHaveText(action);
+        await expect(button).toHaveAccessibleDescription(action);
+      }
+      if (!active) await expect.poll(heights).toEqual(compact);
+      else await expect.poll(async () => {
+        const [upper, lower] = await heights();
+        return upper / (upper + lower);
+      }).toBeCloseTo(active === main ? .8 : .2, 4);
+    };
+
+    if (unit === 'Pages') {
+      await main.click();
+      await check(main);
+      await main.click();
+      await check(null);
+    }
+    const activate = (button, key) => unit === 'Pages' ? button.click() : button.press(key);
+    await activate(main, 'Enter');
+    await check(main);
+    await activate(daily, 'Space');
+    await check(daily);
+    await activate(daily, 'Enter');
+    await check(null);
+    await expect(daily).toBeFocused();
+  }
+});
+
 test('chart panels expand, reveal full daily range and reset without changing storage', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const before = await importFixture(page);

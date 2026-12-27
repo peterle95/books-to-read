@@ -185,6 +185,8 @@ body:has(#screen-charts:not([hidden])) .chart-line-picker:has(.chart-lines:not([
 #metrics-open { min-height: 56px; margin: 0; font-size: 1.0625rem; font-weight: 600; background: #f7ede2; border-color: #d6baa1; color: #3a241a; }
 #charts-all { display: block; width: 100%; margin: 0 0 8px; }
 .chart-panel-control { cursor: pointer; }
+.chart-panel-control[aria-pressed="true"] rect { fill: #6f4e37; fill-opacity: 1; }
+.chart-panel-control[aria-pressed="true"] path { stroke: white; }
 .reading-chart-plot.chart-crosshair-active {
   cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='25' height='25' viewBox='0 0 25 25'%3E%3Cpath d='M12 2V8M12 16V22M2 12H8M16 12H22M12 11V13' fill='none' stroke='white' stroke-width='4'/%3E%3Cpath d='M12 2V8M12 16V22M2 12H8M16 12H22M12 11V13' fill='none' stroke='black' stroke-width='2'/%3E%3C/svg%3E") 12 12, crosshair;
 }
