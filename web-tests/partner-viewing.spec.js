@@ -102,7 +102,7 @@ test('partner uses every reading view without actions, own erasures, credentials
   await frame.locator('#chart-book-toggle').click();
   await frame.getByRole('button', { name: 'Reading Now', exact: true }).click();
   await expect(frame.locator('#charts svg').first()).toBeVisible();
-  const explore = frame.getByRole('button', { name: 'Explore view', exact: true });
+  const explore = frame.locator('#chart-explore');
   const chart = frame.locator('#charts > figure > svg');
   await frame.locator('#chart-book-toggle').click();
   await chart.locator('.chart-explore-surface').first().hover();
@@ -113,6 +113,7 @@ test('partner uses every reading view without actions, own erasures, credentials
   await chart.focus();
   await chart.press('+');
   await expect.poll(async () => { const [a, b] = await dates(); return b - a; }).toBeLessThan(fullDates[1] - fullDates[0]);
+  await frame.locator('#chart-menu-toggle').click();
   await frame.getByRole('button', { name: 'Reset view', exact: true }).click();
   expect(await dates()).toEqual(fullDates);
   await expect(explore).toHaveAttribute('aria-pressed', 'true');
@@ -122,6 +123,7 @@ test('partner uses every reading view without actions, own erasures, credentials
   await explore.click();
   await expect(explore).toHaveAttribute('aria-pressed', 'true');
   const actual = frame.getByRole('button', { name: 'Actual', exact: true });
+  await frame.locator('.chart-line-picker summary').click();
   await actual.click();
   await expect(actual).toHaveAttribute('aria-pressed', 'false');
   await expect(frame.locator('[data-series="actual"]')).toHaveCount(0);

@@ -66,9 +66,19 @@
   const lineControls = document.querySelector('#chart-lines');
   const linePicker = document.querySelector('.chart-line-picker');
   const linePickerToggle = linePicker.querySelector('summary');
-  const compactToolbar = matchMedia('(700px <= width < 960px)');
+  const compactToolbar = matchMedia('(width < 960px)');
   const wideToolbar = matchMedia('(min-width: 1280px)');
   const headerActions = document.querySelector('.header-actions');
+  const placeViewControls = () => {
+    const focused = document.activeElement;
+    if (wideMetrics.matches) menuToggle.parentElement.before(exploreToggle, resetView);
+    else document.querySelector('#chart-view-actions').append(exploreToggle, resetView);
+    if (focused === exploreToggle || focused === resetView) {
+      (wideMetrics.matches || !menu.hidden ? focused : menuToggle).focus({ preventScroll: true });
+    }
+  };
+  placeViewControls();
+  wideMetrics.addEventListener('change', placeViewControls);
   const placeLineControls = () => {
     const focused = document.activeElement;
     const focusInLines = lineControls.contains(focused);
