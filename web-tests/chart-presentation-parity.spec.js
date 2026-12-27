@@ -110,6 +110,32 @@ test('chart menu and book picker match toggle motion and dismiss one level at a 
   await expect(menu).toHaveCSS('animation-name', 'none');
 });
 
+test('chart menu focuses Metrics when phone view controls are disabled', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto('./');
+  await page.getByRole('button', { name: 'Charts', exact: true }).click();
+  await page.getByRole('button', { name: 'Chart menu', exact: true }).press('Enter');
+  await expect(page.getByRole('button', { name: 'Explore view', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Metrics', exact: true })).toBeFocused();
+});
+
+test('chart menu focuses Back when resizing moves Reset view into the hidden list', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await importFixture(page);
+  await page.getByRole('button', { name: 'Charts', exact: true }).click();
+  await openChartPanel(page, 'projection');
+  const back = page.getByRole('button', { name: 'Back to chart menu' });
+  const reset = page.locator('#chart-reset');
+  await expect(back).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Shift+Tab');
+  await expect(reset).toBeFocused();
+
+  await page.setViewportSize({ width: 390, height: 800 });
+  await expect(reset).toBeHidden();
+  await expect(back).toBeFocused();
+});
+
 test('charts fill available height with labelled axes while controls stay in the menu', async ({ page }) => {
   await importFixture(page);
   await page.getByRole('button', { name: 'Charts', exact: true }).click();
@@ -151,6 +177,50 @@ test('charts fill available height with labelled axes while controls stay in the
   await expect(svg.locator('foreignObject')).toHaveCount(0);
   await expect(svg.locator('polyline')).toHaveCount(3);
   await expect.poll(async () => svg.evaluate((element) => Math.round(document.querySelector('.tab-bar').getBoundingClientRect().top - element.getBoundingClientRect().bottom))).toBe(8);
+});
+
+test('chart corner controls transfer expansion and restore compact panels', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await importFixture(page);
+  await page.getByRole('button', { name: 'Charts', exact: true }).click();
+  const heights = () => page.locator('#charts .chart-explore-surface').evaluateAll((panels) =>
+    panels.map((panel) => panel.height.baseVal.value));
+
+  for (const unit of ['Pages', 'Time']) {
+    if (unit === 'Time') await chooseChartBook(page, 'Audiobooks', '1. Audio');
+    const main = page.getByRole('button', { name: `${unit} chart`, exact: true });
+    const daily = page.getByRole('button', { name: `${unit} per day chart`, exact: true });
+    await expect(main).toBeVisible();
+    const compact = await heights();
+    const check = async (active) => {
+      for (const button of [main, daily]) {
+        const action = button === active ? 'Restore compact view' : 'Expand chart';
+        await expect(button).toHaveAttribute('aria-pressed', String(button === active));
+        await expect(button.locator('title')).toHaveText(action);
+        await expect(button).toHaveAccessibleDescription(action);
+      }
+      if (!active) await expect.poll(heights).toEqual(compact);
+      else await expect.poll(async () => {
+        const [upper, lower] = await heights();
+        return upper / (upper + lower);
+      }).toBeCloseTo(active === main ? .8 : .2, 4);
+    };
+
+    if (unit === 'Pages') {
+      await main.click();
+      await check(main);
+      await main.click();
+      await check(null);
+    }
+    const activate = (button, key) => unit === 'Pages' ? button.click() : button.press(key);
+    await activate(main, 'Enter');
+    await check(main);
+    await activate(daily, 'Space');
+    await check(daily);
+    await activate(daily, 'Enter');
+    await check(null);
+    await expect(daily).toBeFocused();
+  }
 });
 
 test('chart panels expand, reveal full daily range and reset without changing storage', async ({ page }, testInfo) => {
@@ -342,6 +412,7 @@ test('the chart legend toggles all lines, keeps Today visible, and mirrors the c
   const svg = page.locator('#charts svg');
   const legend = page.getByRole('group', { name: 'Chart lines' });
   const button = (name) => legend.getByRole('button', { name, exact: true });
+  await page.locator('.chart-line-picker summary').click();
   await expect(legend.getByRole('button')).toHaveText(['Actual', 'Target', 'Read / required', 'Projection', 'What if', 'Original plan']);
   await expect(button('What if')).toHaveAttribute('aria-pressed', 'false');
   await expect(button('Original plan')).toHaveAttribute('aria-pressed', 'false');
@@ -456,7 +527,9 @@ test.describe('reading dates', () => {
     await expect(svg.locator('.chart-left-tick')).toHaveText(['7', '37', '67', '97', '127']);
     await expect(svg.getByRole('img')).toHaveAccessibleDescription(/Page number \(top\); pages\/day \(bottom strip\)/);
 
+    await page.locator('.chart-line-picker summary').click();
     await page.getByRole('button', { name: 'Original plan', exact: true }).click();
+    await page.keyboard.press('Escape');
     await openChartPanel(page, 'view');
     await page.getByRole('button', { name: 'Metrics', exact: true }).click();
     await page.getByRole('tab', { name: 'Forecast' }).click();
@@ -716,7 +789,11 @@ test('wide Charts shares the header row with the legend and frees space for the 
 
   await actual.click();
   await page.setViewportSize({ width: 390, height: 800 });
-  await expect(page.locator('#screen-charts #chart-lines')).toBeVisible();
+  const toggle = page.locator('.chart-line-picker summary');
+  await expect(toggle).toBeFocused();
+  await expect(legend).toBeHidden();
+  await toggle.press('Enter');
+  await page.keyboard.press('Tab');
   await expect(actual).toBeFocused();
   await expect(actual).toHaveAttribute('aria-pressed', 'false');
   expect((await legend.boundingBox()).y).toBeGreaterThan((await book.boundingBox()).y);

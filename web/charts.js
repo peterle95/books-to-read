@@ -66,9 +66,24 @@
   const lineControls = document.querySelector('#chart-lines');
   const linePicker = document.querySelector('.chart-line-picker');
   const linePickerToggle = linePicker.querySelector('summary');
-  const compactToolbar = matchMedia('(700px <= width < 960px)');
+  const compactToolbar = matchMedia('(width < 960px)');
   const wideToolbar = matchMedia('(min-width: 1280px)');
   const headerActions = document.querySelector('.header-actions');
+  const placeViewControls = () => {
+    const focused = document.activeElement;
+    if (wideMetrics.matches) menuToggle.parentElement.before(exploreToggle, resetView);
+    else document.querySelector('#chart-view-actions').append(exploreToggle, resetView);
+    if (focused === exploreToggle || focused === resetView) {
+      let target = focused;
+      if (!wideMetrics.matches) {
+        if (menu.hidden) target = menuToggle;
+        else if (menuList.hidden) target = menuBack;
+      }
+      target.focus({ preventScroll: true });
+    }
+  };
+  placeViewControls();
+  wideMetrics.addEventListener('change', placeViewControls);
   const placeLineControls = () => {
     const focused = document.activeElement;
     const focusInLines = lineControls.contains(focused);
@@ -126,7 +141,8 @@
     if (!menu.hidden) { window.closeChartMenu(); menuToggle.focus(); return; }
     menu.hidden = false;
     menuToggle.setAttribute('aria-expanded', 'true');
-    menuList.querySelector('button').focus({ preventScroll: true });
+    const firstAction = [...menuList.querySelectorAll('button:enabled')].find((button) => button.getClientRects().length);
+    firstAction?.focus({ preventScroll: true });
   });
   bookToggle.addEventListener('click', () => {
     if (!bookMenu.hidden) { closeBookMenu(); bookToggle.focus(); return; }
@@ -348,16 +364,18 @@
     const controls = ['main', 'daily'].map((panel, index) => {
       const control = svgElement('g', { class: 'chart-panel-control', role: 'button', tabindex: 0,
         'aria-label': index ? (audio ? 'Time per day chart' : 'Pages per day chart') : (audio ? 'Time chart' : 'Pages chart') });
-      control.append(svgElement('title', {}, 'Expand chart; activate again to restore the default view.'),
+      const title = svgElement('title');
+      const icon = svgElement('path', { fill: 'none', stroke: '#6f4e37', 'stroke-width': 1.8,
+        'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
+      control.append(title,
         svgElement('rect', { width: 38, height: 38, rx: 11, fill: '#fff8f0', 'fill-opacity': .9, stroke: '#d6baa1' }),
-        svgElement('path', { d: 'M12 26 L26 12 M18 12 H26 V20', fill: 'none', stroke: '#6f4e37', 'stroke-width': 1.8,
-          'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
+        icon);
       control.addEventListener('click', (event) => { event.stopPropagation(); expand(panel); });
       control.addEventListener('keydown', (event) => {
         if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); if (!event.repeat) expand(panel); }
       });
       svg.append(control);
-      return control;
+      return { panel, control, title, icon };
     });
     const cappedAxis = dailyAxis(data, day, audio), fullAxis = dailyAxis(data, day, audio, true);
     const defaultHeight = Math.round(Math.max(64, (bottom - top) * .24));
@@ -386,12 +404,18 @@
       // The expanded strip splits its axis into more, still round-numbered, gridlines.
       const dailyTicks = expandedPlot === 'daily' ? axisTicks(axis.max, 8) : axis.ticks;
       const dailyScale = { max, ticks: dailyTicks.map((value) => value / axis.max * max) };
-      controls.forEach((control, index) => {
-        const pressed = expandedPlot === (index ? 'daily' : 'main');
+      controls.forEach(({ panel, control, title, icon }, index) => {
+        const pressed = expandedPlot === panel;
         const panelTop = index ? stripTop : top, panelBottom = index ? bottom : mainBottom;
         control.setAttribute('transform', `translate(${right - 40} ${Math.max(panelTop + 2, Math.min(panelBottom - 40, panelTop + 8))})`);
+        if (control.getAttribute('aria-pressed') === String(pressed)) return;
+        const action = pressed ? 'Restore compact view' : 'Expand chart';
         control.setAttribute('aria-pressed', String(pressed));
-        control.lastChild.setAttribute('transform', pressed ? 'rotate(180 19 19)' : '');
+        control.setAttribute('aria-description', action);
+        title.textContent = action;
+        icon.setAttribute('d', pressed
+          ? 'M10 28 L17 21 M10 21 H17 V28 M28 10 L21 17 M21 10 V17 H28'
+          : 'M17 21 L10 28 M10 21 V28 H17 M21 17 L28 10 M21 10 H28 V17');
       });
       const yPosition = (position) => mainBottom - (position - mainMin) / Math.max(1, progress.total) * (mainBottom - top);
       const y = (work) => yPosition(mainPosition(work));

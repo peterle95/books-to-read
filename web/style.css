@@ -96,10 +96,7 @@ body:has(#screen-charts:not([hidden])) .header-actions { margin-left: auto; }
 body:has(#screen-charts:not([hidden])) :is(#chart-explore, #chart-reset) { display: block; }
 #chart-explore[aria-pressed="true"] { background: #3a241a; border-color: #3a241a; color: #fff8f0; }
 #chart-reset { background: #9f3a2b; border-color: #9f3a2b; color: #fff8f0; }
-@media (max-width: 480px) {
-  body:has(#screen-charts:not([hidden])) .header-actions { gap: .375rem; }
-  :is(#chart-explore, #chart-reset) { width: 4.25rem; flex-shrink: 0; white-space: normal; padding: .375rem .5rem; font-size: .875rem; line-height: 1.15; }
-}
+#chart-view-actions button { white-space: normal; padding: .5rem .25rem; }
 .settings-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: .75rem; }
 .settings-heading h2 { margin: 0; }
 .tab-bar { position: fixed; bottom: 0; left: 0; right: 0; display: flex; justify-content: center; gap: .375rem; padding: .25rem .5rem .5rem; border-top: 2px solid #d6baa1; background: #f7ede2; z-index: 2; }
@@ -170,10 +167,13 @@ body:has(#screen-charts:not([hidden])) .chart-line-picker:has(.chart-lines:not([
 .chart-line-picker .chart-lines:not([hidden]) {
   position: absolute; inset-block-start: calc(100% + 8px); inset-inline-start: 0; z-index: 30;
   box-sizing: border-box; inline-size: 11rem; max-block-size: 65dvh; overflow-y: auto;
-  flex-direction: column; flex-wrap: nowrap; padding: .375rem;
+  flex-direction: column; flex-wrap: nowrap; justify-content: flex-start; padding: .375rem;
   background: #fff8f0; border: 1px solid #d6baa1; border-radius: .875rem; box-shadow: 0 12px 32px rgb(0 0 0 / 22%);
 }
 .chart-line-picker .chart-line-hint { flex-basis: auto; text-align: start; }
+@media (width < 700px) {
+  .chart-line-picker .chart-lines:not([hidden]) { inset-inline: auto 0; }
+}
 #chart-forecast { color: #7c3aed; font-size: .875rem; margin-top: 12px; }
 #chart-schedule { font-size: .75rem; color: #59616b; }
 @media (prefers-reduced-motion: reduce) {
@@ -185,6 +185,8 @@ body:has(#screen-charts:not([hidden])) .chart-line-picker:has(.chart-lines:not([
 #metrics-open { min-height: 56px; margin: 0; font-size: 1.0625rem; font-weight: 600; background: #f7ede2; border-color: #d6baa1; color: #3a241a; }
 #charts-all { display: block; width: 100%; margin: 0 0 8px; }
 .chart-panel-control { cursor: pointer; }
+.chart-panel-control[aria-pressed="true"] rect { fill: #6f4e37; fill-opacity: 1; }
+.chart-panel-control[aria-pressed="true"] path { stroke: white; }
 .reading-chart-plot.chart-crosshair-active {
   cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='25' height='25' viewBox='0 0 25 25'%3E%3Cpath d='M12 2V8M12 16V22M2 12H8M16 12H22M12 11V13' fill='none' stroke='white' stroke-width='4'/%3E%3Cpath d='M12 2V8M12 16V22M2 12H8M16 12H22M12 11V13' fill='none' stroke='black' stroke-width='2'/%3E%3C/svg%3E") 12 12, crosshair;
 }
@@ -652,7 +654,7 @@ dialog:not(#entries-dialog):not(#metrics-dialog) h2 { font-size: 1.25rem; font-w
   .chart-menu-actions { display: none; }
 }
 .app-header > .chart-lines { flex: 1; justify-content: center; padding: 0; }
-.app-header:has(.chart-lines) .chart-book-bar { max-width: 16rem; }
+.app-header:has(> .chart-lines) .chart-book-bar { max-width: 16rem; }
 .app-header:has(.chart-lines) .header-actions { flex-shrink: 0; }
 @media (max-width: 36rem) { .tab-bar { gap: .25rem; } .tab-bar button { font-size: .875rem; } }
 
