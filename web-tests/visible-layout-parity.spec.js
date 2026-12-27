@@ -54,7 +54,9 @@ test('360x732 chart controls, arrange rows and the Metrics page retain native ge
   await populate(page, true);
   const original = await page.evaluate(() => localStorage.getItem(bundleKey));
   await tab(page, 'Charts');
-  await expect(page.getByRole('group', { name: 'Chart lines' })).toBeVisible();
+  const lines = page.locator('.chart-line-picker summary');
+  await expect(lines).toBeVisible();
+  await expect(page.locator('#chart-lines')).toBeHidden();
   await page.screenshot({ path: testInfo.outputPath('chart-line-buttons.png') });
   await openChartPanel(page, 'book');
   const bookRow = page.locator('#chart-book-control .chart-book-option').first();
@@ -72,15 +74,16 @@ test('360x732 chart controls, arrange rows and the Metrics page retain native ge
   const title = await page.locator('#chart-book-summary').boundingBox();
   expect(title.y + title.height).toBeLessThanOrEqual(bookPill.y + bookPill.height);
   expect(bookPill.y + bookPill.height).toBeLessThanOrEqual(plot.y); // The Book control sits above the plot.
-  const legend = await page.getByRole('group', { name: 'Chart lines' }).boundingBox();
-  expect(bookPill.y + bookPill.height).toBeLessThanOrEqual(legend.y);
-  expect(legend.y + legend.height).toBeLessThanOrEqual(plot.y);
+  await lines.click();
+  await expect(page.getByRole('group', { name: 'Chart lines' })).toBeVisible();
+  expect((await page.locator('#charts svg').boundingBox()).y).toBe(plot.y);
   const targets = await page.locator('#chart-lines button').evaluateAll((buttons) => buttons.every((button) => {
     const rect = button.getBoundingClientRect();
     return rect.width >= 44 && rect.height >= 44 && rect.left >= 0 && rect.right <= innerWidth;
   }));
   expect(targets).toBe(true);
   await page.screenshot({ path: testInfo.outputPath('charts-control-geometry.png') });
+  await lines.click();
   await openChartPanel(page, 'view');
   await page.locator('#metrics-open').click();
   expect(await page.locator('#metrics-dialog').boundingBox()).toEqual({ x: 0, y: 0, width: 360, height: 732 });

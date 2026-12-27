@@ -386,6 +386,7 @@ test('the chart legend toggles all lines, keeps Today visible, and mirrors the c
   const svg = page.locator('#charts svg');
   const legend = page.getByRole('group', { name: 'Chart lines' });
   const button = (name) => legend.getByRole('button', { name, exact: true });
+  await page.locator('.chart-line-picker summary').click();
   await expect(legend.getByRole('button')).toHaveText(['Actual', 'Target', 'Read / required', 'Projection', 'What if', 'Original plan']);
   await expect(button('What if')).toHaveAttribute('aria-pressed', 'false');
   await expect(button('Original plan')).toHaveAttribute('aria-pressed', 'false');
@@ -500,7 +501,9 @@ test.describe('reading dates', () => {
     await expect(svg.locator('.chart-left-tick')).toHaveText(['7', '37', '67', '97', '127']);
     await expect(svg.getByRole('img')).toHaveAccessibleDescription(/Page number \(top\); pages\/day \(bottom strip\)/);
 
+    await page.locator('.chart-line-picker summary').click();
     await page.getByRole('button', { name: 'Original plan', exact: true }).click();
+    await page.keyboard.press('Escape');
     await openChartPanel(page, 'view');
     await page.getByRole('button', { name: 'Metrics', exact: true }).click();
     await page.getByRole('tab', { name: 'Forecast' }).click();
@@ -760,7 +763,11 @@ test('wide Charts shares the header row with the legend and frees space for the 
 
   await actual.click();
   await page.setViewportSize({ width: 390, height: 800 });
-  await expect(page.locator('#screen-charts #chart-lines')).toBeVisible();
+  const toggle = page.locator('.chart-line-picker summary');
+  await expect(toggle).toBeFocused();
+  await expect(legend).toBeHidden();
+  await toggle.press('Enter');
+  await page.keyboard.press('Tab');
   await expect(actual).toBeFocused();
   await expect(actual).toHaveAttribute('aria-pressed', 'false');
   expect((await legend.boundingBox()).y).toBeGreaterThan((await book.boundingBox()).y);

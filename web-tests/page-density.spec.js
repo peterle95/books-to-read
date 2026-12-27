@@ -346,6 +346,12 @@ test('a pinned rest-day start extends an earlier automatic deadline to a reading
   ]);
 });
 
+async function showOriginalLine(page) {
+  await page.locator('.chart-line-picker summary').click();
+  await page.getByRole('button', { name: 'Original plan', exact: true }).click();
+  await page.keyboard.press('Escape');
+}
+
 test('Original plan starts at the frozen replan position and holds it across rest and later reading', async ({ page }) => {
   await installPaperPlan(page, { from: 8, to: 107, position: 67, end: '2026-01-31',
     rest: [{ start_date: '2026-01-22', end_date: '2026-01-22' }] });
@@ -365,7 +371,7 @@ test('Original plan starts at the frozen replan position and holds it across res
   };
   const showOriginal = async () => {
     await nav.getByRole('button', { name: 'Charts', exact: true }).click();
-    await page.getByRole('button', { name: 'Original plan', exact: true }).click();
+    await showOriginalLine(page);
   };
   await showOriginal();
   await inspect(21);
@@ -417,7 +423,7 @@ for (const kind of ['Deadline', 'Start date']) {
       await toggleChartAll(page);
       await page.keyboard.press('Escape');
     }
-    await page.getByRole('button', { name: 'Original plan', exact: true }).click();
+    await showOriginalLine(page);
     const svg = page.locator('#charts svg');
     const x = await svg.locator('[data-series="actual"]').evaluate((line, index) => line.points[index].x, kind === 'Deadline' ? 1 : 3);
     await svg.click({ position: { x, y: 100 } });
@@ -451,7 +457,7 @@ test('a deadline override refreshes a zero opening from an unread density replan
   });
 
   await nav.getByRole('button', { name: 'Charts', exact: true }).click();
-  await page.getByRole('button', { name: 'Original plan', exact: true }).click();
+  await showOriginalLine(page);
   const svg = page.locator('#charts svg');
   const x = await svg.locator('[data-series="actual"]').evaluate(line => line.points[3].x);
   await svg.click({ position: { x, y: 100 } });

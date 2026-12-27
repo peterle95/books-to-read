@@ -159,7 +159,9 @@ test('mouse crosshair follows both plots without selecting data or blocking navi
   const expanded = await position(page, .5, true);
   await page.mouse.move(expanded.x, expanded.y);
   await checkGuides(expanded);
+  await page.locator('#chart-menu-toggle').click();
   await page.getByRole('button', { name: 'Explore view', exact: true }).click();
+  await page.keyboard.press('Escape');
   await expect(plot(page)).toHaveCSS('touch-action', 'auto');
   const disabled = await position(page, .3);
   await page.mouse.move(disabled.x, disabled.y);
@@ -169,7 +171,7 @@ test('mouse crosshair follows both plots without selecting data or blocking navi
   await expect(crosshair).toHaveCount(1);
   await page.mouse.move(disabled.x + 1, disabled.y);
   await checkGuides({ x: disabled.x + 1, y: disabled.y });
-  await page.getByRole('button', { name: 'Reset view', exact: true }).hover();
+  await page.locator('#chart-menu-toggle').hover();
   await expect(crosshair).toBeHidden();
   expect(await storage(page)).toEqual(before);
 });
@@ -332,16 +334,31 @@ test('header controls and responsive/offline charts have no overflow or errors',
   for (const width of [1440, 1024, 768, 390, 320]) {
     await page.setViewportSize({ width, height: 900 });
     await paint(page);
+    const phone = width < 700;
+    if (phone) {
+      await expect(page.locator('#chart-explore')).toBeHidden();
+      await expect(page.locator('#chart-reset')).toBeHidden();
+      await page.locator('#chart-menu-toggle').click();
+      await page.locator('#chart-menu #chart-reset').click({ trial: true });
+    }
     const button = await page.locator('#chart-explore').boundingBox(), resetButton = await page.locator('#chart-reset').boundingBox();
     const menu = await page.locator('#chart-menu-toggle').boundingBox();
     const book = await page.locator('#chart-book-toggle').boundingBox(), svg = await plot(page).boundingBox();
     expect(button.height).toBeGreaterThanOrEqual(44);
     expect(resetButton.height).toBeGreaterThanOrEqual(44);
     expect(button.x + button.width).toBeLessThanOrEqual(resetButton.x);
-    expect(resetButton.x + resetButton.width).toBeLessThanOrEqual(menu.x);
-    expect(book.x + book.width).toBeLessThanOrEqual(button.x);
-    expect(button.y + button.height).toBeLessThanOrEqual(svg.y);
-    expect(resetButton.y + resetButton.height).toBeLessThanOrEqual(svg.y);
+    if (phone) {
+      await page.locator('#chart-menu-toggle').click();
+      const lines = await page.locator('.chart-line-picker summary').boundingBox();
+      expect(book.x + book.width).toBeLessThanOrEqual(lines.x);
+      expect(lines.x + lines.width).toBeLessThanOrEqual(menu.x);
+      expect(svg.y - book.y - book.height).toBeLessThanOrEqual(10);
+    } else {
+      expect(resetButton.x + resetButton.width).toBeLessThanOrEqual(menu.x);
+      expect(book.x + book.width).toBeLessThanOrEqual(button.x);
+      expect(button.y + button.height).toBeLessThanOrEqual(svg.y);
+      expect(resetButton.y + resetButton.height).toBeLessThanOrEqual(svg.y);
+    }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await wheel(page);
     await paint(page);
